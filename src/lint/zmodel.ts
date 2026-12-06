@@ -7,6 +7,7 @@ import {
   defaultTypes,
   loadResolvedZModel,
   literal,
+  implicitManyToManyJoin,
   mapped,
   nativeType,
   projectResolvedZModel,
@@ -193,12 +194,7 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
               (item) => referenced.get(item) ?? item,
             ),
           })
-        } else if (
-          field.type.array &&
-          getAllFields(target, true).some(
-            (other) => other.type.array && other.type.reference?.ref === declaration,
-          )
-        ) {
+        } else if (implicitManyToManyJoin(declaration, field)) {
           gaps.push({
             source: location(field, path, hashes),
             identity: identity(schema, table),

@@ -243,7 +243,7 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
   for (const exception of exceptions) {
     record(exception, 'lint exception')
     if (
-      !rules.has(exception.ruleId) ||
+      (exception.ruleId !== 'zenlev/coverage' && !rules.has(exception.ruleId)) ||
       typeof exception.reason !== 'string' ||
       !exception.reason.trim() ||
       (exception.identity === undefined && exception.fingerprint === undefined) ||
@@ -277,10 +277,30 @@ async function evaluate(
   lintOptions(options)
   const diagnostics: LintDiagnostic[] = []
   const gaps: LintGap[] = []
+  const gapRules = new Map<LintGap, string>()
   const capabilities = new Set<string>()
   const fileHashes = new Map<string, Promise<string | undefined>>()
   let suppressed = 0
   const appliedExceptions = new Set<LintException>()
+  const remember = (gap: LintGap, ruleId: string) => {
+    gapRules.set(gap, ruleId)
+    gaps.push(gap)
+  }
+  const fileHash = async (source: LintSource): Promise<string | undefined> => {
+    if (source.fingerprint || source.path.startsWith('<')) return
+    const path = resolve(cwd, source.path)
+    let cached = fileHashes.get(path)
+    if (!cached) {
+      cached = Bun.file(path)
+        .arrayBuffer()
+        .then(
+          (content) => createHash('sha256').update(new Uint8Array(content)).digest('hex'),
+          () => undefined,
+        )
+      fileHashes.set(path, cached)
+    }
+    return cached
+  }
   for (const batch of batches) {
     const catalog = structuredClone(batch.context ?? [])
     const nodes = resolveIndexDrops(structuredClone(batch.nodes), catalog)
@@ -288,7 +308,10 @@ async function evaluate(
     const available = batch.capabilities ?? []
     for (const capability of available) capabilities.add(capability)
     for (const gap of batch.gaps)
-      gaps.push(gap.source ? { ...gap, source: relativeSource(cwd, gap.source) } : gap)
+      remember(
+        gap.source ? { ...gap, source: relativeSource(cwd, gap.source) } : gap,
+        'zenlev/coverage',
+      )
 
     for (const { id, rule, setting, selectors } of groups) {
       const partitions = new Map<Setting, LintNode[]>()
@@ -325,11 +348,14 @@ async function evaluate(
           gap(message, node, anchor) {
             const target = anchor ?? node
             if (target && !candidates.has(target)) return
-            gaps.push({
-              message: id + ': ' + message,
-              ...(target?.source ? { source: relativeSource(cwd, target.source) } : {}),
-              ...(node ? { identity: identity(node) } : {}),
-            })
+            remember(
+              {
+                message: id + ': ' + message,
+                ...(target?.source ? { source: relativeSource(cwd, target.source) } : {}),
+                ...(node ? { identity: identity(node) } : {}),
+              },
+              id,
+            )
           },
         })
         for (const node of partition) {
@@ -339,21 +365,7 @@ async function evaluate(
         for (const { node, message } of pending) {
           const objectId = identity(node)
           const source = node.source && relativeSource(cwd, node.source)
-          let sourceHash: string | undefined
-          if (source && !source.fingerprint && !source.path.startsWith('<')) {
-            const path = resolve(cwd, source.path)
-            let cached = fileHashes.get(path)
-            if (!cached) {
-              cached = Bun.file(path)
-                .arrayBuffer()
-                .then(
-                  (content) => createHash('sha256').update(new Uint8Array(content)).digest('hex'),
-                  () => undefined,
-                )
-              fileHashes.set(path, cached)
-            }
-            sourceHash = await cached
-          }
+          const sourceHash = source ? await fileHash(source) : undefined
           const key = source && fingerprint(source, id, objectId, sourceHash)
           const matching = exceptions.filter(
             (entry) =>
@@ -390,7 +402,25 @@ async function evaluate(
     diagnostics,
     (item) => order(item) + '\u0000' + item.ruleId + '\u0000' + item.severity,
   )
-  const coverage = unique(gaps, order)
+  const coverage: LintGap[] = []
+  for (const gap of unique(gaps, order)) {
+    const ruleId = gapRules.get(gap) ?? 'zenlev/coverage'
+    const objectId = gap.identity ?? ''
+    const sourceHash = gap.source ? await fileHash(gap.source) : undefined
+    const key = gap.source && fingerprint(gap.source, ruleId, objectId, sourceHash)
+    const matching = exceptions.filter(
+      (entry) =>
+        entry.ruleId === ruleId &&
+        (entry.identity === undefined || entry.identity === objectId) &&
+        (entry.fingerprint === undefined || entry.fingerprint === key),
+    )
+    if (matching.length) {
+      suppressed += 1
+      for (const exception of matching) appliedExceptions.add(exception)
+      continue
+    }
+    coverage.push(gap)
+  }
   const staleExceptions = exceptions.filter((item) => !appliedExceptions.has(item))
   const warnings =
     coverage.length +

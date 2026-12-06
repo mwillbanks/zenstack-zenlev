@@ -59,6 +59,7 @@ const rls = defineRule('Check configured PostgreSQL native row security.', (cont
   const evaluated = new Set<string>()
   return {
     '*': (node) => {
+      if (node.origin === 'zmodel') return
       if (node.dialect !== 'postgresql' || (node.kind === 'table' && node.action === 'drop')) return
       const key = tableIdentity(node)
       if (evaluated.has(key)) return

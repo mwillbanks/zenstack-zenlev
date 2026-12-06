@@ -8,7 +8,9 @@ import {
   isEnum,
   isReferenceExpr,
   type AstNode,
+  type DataField,
   type DataFieldAttribute,
+  type DataModel,
   type DataModelAttribute,
   type Expression,
   type Model,
@@ -168,6 +170,28 @@ function namespace(target: AttributeTarget, dialect: Dialect): string | undefine
 export function references(expression: Expression | undefined): string[] {
   if (!expression || !isArrayExpr(expression)) return []
   return expression.items.map((item) => (isReferenceExpr(item) ? item.target.$refText : ''))
+}
+
+/** A self one-to-many stores the foreign key on the singular side. Its array opposite is required by ZModel and is not an implicit join table. */
+export function implicitManyToManyJoin(declaration: DataModel, field: DataField): boolean {
+  const target = field.type.reference?.ref
+  if (!field.type.array || !target || !isDataModel(target)) return false
+  if (explicitSelfOneToMany(declaration, field)) return false
+  return getAllFields(target, true).some(
+    (other) => other.type.array && other.type.reference?.ref === declaration,
+  )
+}
+
+function explicitSelfOneToMany(declaration: DataModel, field: DataField): boolean {
+  if (field.type.reference?.ref !== declaration) return false
+  const name = literal(attr(field, '@relation'), 'name')
+  return getAllFields(declaration, true).some((other) => {
+    if (other === field || other.type.array || other.type.reference?.ref !== declaration)
+      return false
+    const relation = attr(other, '@relation')
+    if (!references(arg(relation, 'fields')).length) return false
+    return literal(relation, 'name') === name
+  })
 }
 
 function source(node: AstNode, fallback: string): SchemaSource {
@@ -404,12 +428,7 @@ function project(
             onDelete: onDelete ?? (field.type.optional ? 'SetNull' : 'Restrict'),
             onUpdate: onUpdate ?? 'Cascade',
           })
-        } else if (
-          field.type.array &&
-          getAllFields(target, true).some(
-            (item) => item.type.array && item.type.reference?.ref === declaration,
-          )
-        ) {
+        } else if (implicitManyToManyJoin(declaration, field)) {
           report(
             field,
             'IMPLICIT_MANY_TO_MANY',

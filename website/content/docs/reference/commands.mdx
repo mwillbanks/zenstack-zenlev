@@ -30,7 +30,7 @@ bun run zenlev lint --max-warnings 0 --json
 bun run zenlev lint --live --env staging
 ```
 
-The offline command inspects ZModel, migration handlers, and configured SQL files. It uses ZenStack's parser and skips migration module imports and database acquisition. `--live` reads the configured database catalog. `--max-warnings <n>` sets a nonnegative warning budget, including coverage gaps and stale exceptions.
+The offline command inspects ZModel, migration handlers, and configured SQL files. It uses ZenStack's parser and skips migration module imports and database acquisition. `--live` reads the configured database catalog. `--max-warnings <n>` sets a nonnegative warning budget, including unmatched coverage gaps and stale exceptions. A documented exception removes the matching coverage gap from that budget.
 
 Lint returns exit code 0 on success, 1 on rule or warning-budget failure, and 2 on configuration, input, plugin, or audit execution errors. JSON follows the command's structured output contract.
 

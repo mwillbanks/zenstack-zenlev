@@ -436,6 +436,82 @@ test('blocks definite SQL routine calls when configured', async () => {
   expect(unresolved.coverage.gaps).toHaveLength(1)
 })
 
+test('suppresses a documented coverage gap and still fails the warning budget for a real gap', async () => {
+  await write('schema.sql', 'ALTER TABLE orders FORCE ROW LEVEL SECURITY;')
+  await write('calls.sql', 'SELECT forbidden_routine();')
+  const reviewed: LintConfig = {
+    zmodel: false,
+    migrations: false,
+    dialect: 'postgresql',
+    sql: ['schema.sql'],
+    presets: [],
+    rules: { 'zenlev/postgres/rls': ['error', { enabled: true, force: true }] },
+  }
+  expect(
+    (await lintProject({ cwd, lint: reviewed }, { maxWarnings: 0 })).coverage.gaps,
+  ).toHaveLength(1)
+  expect(
+    await lintProject(
+      {
+        cwd,
+        lint: {
+          ...reviewed,
+          exceptions: [
+            {
+              ruleId: 'zenlev/postgres/rls',
+              identity: 'orders',
+              reason: 'Enabled state is declared on the following statement in this migration.',
+            },
+          ],
+        },
+      },
+      { maxWarnings: 0 },
+    ),
+  ).toMatchObject({ status: 'ok', suppressed: 1, staleExceptions: [], coverage: { gaps: [] } })
+  const missed = await lintProject(
+    {
+      cwd,
+      lint: {
+        ...reviewed,
+        exceptions: [
+          {
+            ruleId: 'zenlev/postgres/rls',
+            identity: 'other',
+            reason: 'This object is not the table with the unavailable enabled state.',
+          },
+        ],
+      },
+    },
+    { maxWarnings: 0 },
+  )
+  expect(missed.status).toBe('failed')
+  expect(missed.coverage.gaps).toHaveLength(1)
+  expect(missed.staleExceptions).toHaveLength(1)
+  expect(
+    await lintProject(
+      {
+        cwd,
+        lint: {
+          zmodel: false,
+          migrations: false,
+          dialect: 'postgresql',
+          sql: ['calls.sql'],
+          presets: [],
+          rules: {},
+          exceptions: [
+            {
+              ruleId: 'zenlev/coverage',
+              identity: 'forbidden_routine',
+              reason: 'The migration role search_path resolves this function.',
+            },
+          ],
+        },
+      },
+      { maxWarnings: 0 },
+    ),
+  ).toMatchObject({ status: 'ok', suppressed: 1, staleExceptions: [], coverage: { gaps: [] } })
+})
+
 test('applies exact object exceptions and leaves warnings available to CI', async () => {
   await write('schema.zmodel', datasource + 'model Row { id String @id @@map("BadTable") }')
   expect(
@@ -550,6 +626,79 @@ view OwnerView {
   )
   expect(result.gaps.some(({ message }) => message.includes('generated join table'))).toBe(true)
   await expect(lintProject({ cwd, lint: { dialect: 'sqlite' } })).rejects.toThrow('does not match')
+})
+
+test('keeps a self one-to-many with an explicit foreign key out of join-table coverage', async () => {
+  await write(
+    'schema.zmodel',
+    `
+datasource db { provider = "postgresql" }
+model Organization {
+  id String @id
+  parentOrganizationId String? @map("organization_id")
+  parent Organization? @relation("OrganizationTree", fields: [parentOrganizationId], references: [id], map: "fk_organizations_organization_id")
+  children Organization[] @relation("OrganizationTree")
+  @@map("organizations")
+}
+`,
+  )
+  const result = await readZModelLintInput({ cwd })
+  expect(result.gaps.filter(({ message }) => message.includes('generated join table'))).toEqual([])
+  expect(result.nodes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: 'foreign-key',
+        columns: ['organization_id'],
+        targetTable: 'organizations',
+        targetColumns: ['id'],
+      }),
+    ]),
+  )
+  await write(
+    'schema.zmodel',
+    `
+datasource db { provider = "postgresql" }
+model Person {
+  id String @id
+  friends Person[] @relation("Friends")
+  friendOf Person[] @relation("Friends")
+  @@map("people")
+}
+`,
+  )
+  const many = await readZModelLintInput({ cwd })
+  expect(many.gaps.some(({ message }) => message.includes('generated join table'))).toBe(true)
+})
+
+test('does not report unavailable row security for ZModel tables', async () => {
+  await write(
+    'schema.zmodel',
+    `
+datasource db { provider = "postgresql" }
+model Item {
+  id String @id @map("id")
+  @@map("items")
+}
+`,
+  )
+  const result = await lintProject(
+    {
+      cwd,
+      lint: {
+        presets: [],
+        rules: {
+          'zenlev/postgres/rls': [
+            'error',
+            { enabled: true, force: true, explicitUsing: true, explicitWriteCheck: true },
+          ],
+        },
+      },
+    },
+    { maxWarnings: 0 },
+  )
+  expect(result.diagnostics).toEqual([])
+  expect(result.coverage.gaps.filter(({ message }) => message.includes('RLS'))).toEqual([])
+  expect(result.status).toBe('ok')
 })
 
 test('plain SQLite ZModel integer PK implies a rowid sequence', async () => {
