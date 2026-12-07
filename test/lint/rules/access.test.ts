@@ -86,6 +86,19 @@ test('RLS state includes enable, force, disable, no-force, ALTER omissions, and 
 
 test('RLS coverage respects default deny, command-specific checks, role applicability, and capability gaps', () => {
   expect(inspect('postgres/rls', [table], { force: true }).gaps).toHaveLength(2)
+  expect(
+    inspect('postgres/rls', [node('table', 'orders', { origin: 'zmodel' })], {
+      enabled: true,
+      force: true,
+    }).gaps,
+  ).toEqual([])
+  expect(
+    inspect('postgres/rls', [node('table', 'orders', { origin: 'migration' })], { force: true })
+      .gaps,
+  ).toHaveLength(2)
+  expect(
+    inspect('postgres/rls', [node('table', 'orders', { origin: 'catalog' })], { force: true }).gaps,
+  ).toHaveLength(2)
   expect(inspect('postgres/rls', [{ ...table, action: 'create' }]).reports).toHaveLength(1)
   expect(
     inspect(

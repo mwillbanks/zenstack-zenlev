@@ -8,7 +8,9 @@ import {
   isEnum,
   isReferenceExpr,
   type AstNode,
+  type DataField,
   type DataFieldAttribute,
+  type DataModel,
   type DataModelAttribute,
   type Expression,
   type Model,
@@ -168,6 +170,19 @@ function namespace(target: AttributeTarget, dialect: Dialect): string | undefine
 export function references(expression: Expression | undefined): string[] {
   if (!expression || !isArrayExpr(expression)) return []
   return expression.items.map((item) => (isReferenceExpr(item) ? item.target.$refText : ''))
+}
+
+export function implicitManyToManyJoin(declaration: DataModel, field: DataField): boolean {
+  const target = field.type.reference?.ref
+  if (!field.type.array || !target || !isDataModel(target)) return false
+  const name = literal(attr(field, '@relation'), 'name')
+  return getAllFields(target, true).some(
+    (other) =>
+      other !== field &&
+      other.type.array &&
+      other.type.reference?.ref === declaration &&
+      literal(attr(other, '@relation'), 'name') === name,
+  )
 }
 
 function source(node: AstNode, fallback: string): SchemaSource {
@@ -404,12 +419,7 @@ function project(
             onDelete: onDelete ?? (field.type.optional ? 'SetNull' : 'Restrict'),
             onUpdate: onUpdate ?? 'Cascade',
           })
-        } else if (
-          field.type.array &&
-          getAllFields(target, true).some(
-            (item) => item.type.array && item.type.reference?.ref === declaration,
-          )
-        ) {
+        } else if (implicitManyToManyJoin(declaration, field)) {
           report(
             field,
             'IMPLICIT_MANY_TO_MANY',

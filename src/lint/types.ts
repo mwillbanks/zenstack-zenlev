@@ -173,10 +173,18 @@ export interface LintDiagnostic extends LintGap {
   readonly fingerprint?: string
 }
 
+export interface LintCoverageGap extends LintGap {
+  readonly ruleId: string
+  readonly fingerprint: string
+}
+
 export interface LintResult {
   readonly status: 'ok' | 'failed'
   readonly diagnostics: readonly LintDiagnostic[]
-  readonly coverage: { readonly capabilities: readonly string[]; readonly gaps: readonly LintGap[] }
+  readonly coverage: {
+    readonly capabilities: readonly string[]
+    readonly gaps: readonly LintCoverageGap[]
+  }
   readonly suppressed: number
   readonly staleExceptions: readonly LintException[]
   readonly files: number

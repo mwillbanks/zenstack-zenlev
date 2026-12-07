@@ -6,6 +6,7 @@ import {
 } from '../../migrate/files'
 import type { LintInput, LintNode, LintGap, LintSource } from '../types'
 import { memberName, readKyselyBuilder, staticString } from './kysely'
+import { isRawSql, staticSql } from './kysely/ast'
 import { parseSqlLintInput } from './sql'
 import { sourceAt } from './tokens'
 
@@ -96,11 +97,6 @@ export async function readMigrationLintInputs(
     else children(node, visitTemplateImports)
   }
   const isSql = (node: Node) => node.type === 'Identifier' && sqlAliases.has(node.name)
-  const isRawSql = (node: Node) =>
-    node.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    memberName(node.callee) === 'raw' &&
-    isSql(node.callee.object)
   const builder = readKyselyBuilder(dialect, isSql, gap, location, (input) => {
     operations.push(input)
   })
@@ -116,12 +112,7 @@ export async function readMigrationLintInputs(
           const valuePosition = /(?:=|<>|!=|<=|>=|<|>|\bVALUES\s*\(|,|\bIN\s*\()\s*$/i.test(
             sql.trimEnd(),
           )
-          const fragment =
-            expression.type === 'TaggedTemplateExpression' && isSql(expression.tag)
-              ? staticString(expression.quasi)
-              : expression.type === 'CallExpression' && isRawSql(expression)
-                ? staticString(expression.arguments[0])
-                : undefined
+          const fragment = staticSql(expression, isSql)
           if (
             fragment === undefined &&
             (!valuePosition ||
@@ -139,7 +130,7 @@ export async function readMigrationLintInputs(
     if (node.type === 'ImportExpression')
       gap(node, 'Dynamically imported migration module cannot be inspected.')
     if (node.type === 'CallExpression') {
-      if (isRawSql(node)) {
+      if (isRawSql(node, isSql)) {
         const argument = node.arguments[0]
         const sql = staticString(argument)
         if (sql === undefined) gap(node, 'Dynamic SQL text cannot be analyzed.')
@@ -150,7 +141,7 @@ export async function readMigrationLintInputs(
         const receiver = node.callee.object
         if (receiver.type === 'CallExpression' && builder(receiver)) return
         const knownTag = receiver.type === 'TaggedTemplateExpression' && isSql(receiver.tag)
-        if (!knownTag && !isRawSql(receiver))
+        if (!knownTag && !isRawSql(receiver, isSql))
           gap(node, 'Executed query is outside supported static analysis.')
       } else if (memberName(node.callee) !== 'raw') {
         gap(node, 'Migration call may contain database effects outside static analysis.')
