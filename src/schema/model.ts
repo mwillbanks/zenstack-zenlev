@@ -172,26 +172,17 @@ export function references(expression: Expression | undefined): string[] {
   return expression.items.map((item) => (isReferenceExpr(item) ? item.target.$refText : ''))
 }
 
-/** A self one-to-many stores the foreign key on the singular side. Its array opposite is required by ZModel and is not an implicit join table. */
 export function implicitManyToManyJoin(declaration: DataModel, field: DataField): boolean {
   const target = field.type.reference?.ref
   if (!field.type.array || !target || !isDataModel(target)) return false
-  if (explicitSelfOneToMany(declaration, field)) return false
-  return getAllFields(target, true).some(
-    (other) => other.type.array && other.type.reference?.ref === declaration,
-  )
-}
-
-function explicitSelfOneToMany(declaration: DataModel, field: DataField): boolean {
-  if (field.type.reference?.ref !== declaration) return false
   const name = literal(attr(field, '@relation'), 'name')
-  return getAllFields(declaration, true).some((other) => {
-    if (other === field || other.type.array || other.type.reference?.ref !== declaration)
-      return false
-    const relation = attr(other, '@relation')
-    if (!references(arg(relation, 'fields')).length) return false
-    return literal(relation, 'name') === name
-  })
+  return getAllFields(target, true).some(
+    (other) =>
+      other !== field &&
+      other.type.array &&
+      other.type.reference?.ref === declaration &&
+      literal(attr(other, '@relation'), 'name') === name,
+  )
 }
 
 function source(node: AstNode, fallback: string): SchemaSource {

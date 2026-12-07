@@ -121,7 +121,6 @@ export function lintPlugin() {
           ...result.diagnostics,
           ...result.coverage.gaps.map((gap) => ({
             ...gap,
-            ruleId: 'zenlev/coverage',
             severity: 'warn' as const,
           })),
         ]

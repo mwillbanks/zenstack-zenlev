@@ -9,10 +9,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 ### Fixed
 
 - Recognize foreign key coverage from leading plain columns in PostgreSQL B-tree expression indexes. Exclude expression keys and included columns from coverage.
-- Keep a self one-to-many with an explicit foreign key on the singular side. The required array opposite is no longer reported as an implicit join table.
-- Let a documented lint exception suppress the matching coverage gap, so a reviewed gap can satisfy `--max-warnings`. Unmatched gaps and stale exceptions still count.
-- Stop reporting row-level security state as unavailable on ZModel evidence. SQL migrations and live catalog evidence still report those gaps.
-- Accept PostgreSQL array column types in Kysely schema builders when the type is a type assertion or a static `sql` fragment, including `text[]` and the same array pattern on other types.
+- Match the named opposite of each ZModel relation. A one-to-many no longer reports an implicit join table when the same models share another relation.
+- Report each coverage gap's rule ID and available exception fingerprint. An exact exception can remove the gap from `--max-warnings`; unmatched gaps and stale exceptions still count.
+- Skip native row-level security checks on ZModel-only evidence. Keep checks backed by SQL migrations or the live catalog, including during schema writes.
+- Analyze PostgreSQL array column types in Kysely schema builders, including qualified custom types in static `sql` fragments. Type assertions do not make unsupported Kysely strings executable.
 - Read `schema.createSchema()`, including `ifNotExists()`, as schema evidence.
 
 ## [0.4.0] - 2026-11-26

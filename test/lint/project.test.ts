@@ -11,6 +11,7 @@ import {
 import { runCli } from '../../src/cli'
 import { createLintRunner } from '../../src/lint/runner'
 import { readZModelLintInput } from '../../src/lint/zmodel'
+import { loadSchemaModel } from '../../src/schema/model'
 
 let cwd: string
 beforeEach(async () => {
@@ -512,6 +513,42 @@ test('suppresses a documented coverage gap and still fails the warning budget fo
   ).toMatchObject({ status: 'ok', suppressed: 1, staleExceptions: [], coverage: { gaps: [] } })
 })
 
+test('reports distinct fingerprints for gaps on the same object and source', async () => {
+  await write('schema.sql', 'CREATE POLICY visible ON orders USING (true);')
+  const config: LintConfig = {
+    zmodel: false,
+    migrations: false,
+    dialect: 'postgresql',
+    sql: ['schema.sql'],
+    presets: [],
+    rules: { 'zenlev/postgres/rls': ['error', { force: true }] },
+  }
+  const initial = await lintProject({ cwd, lint: config })
+  expect(initial.coverage.gaps).toHaveLength(2)
+  const [first, second] = initial.coverage.gaps
+  expect(first!.ruleId).toBe('zenlev/postgres/rls')
+  expect(first!.fingerprint).toMatch(/^[a-f0-9]{64}$/)
+  expect(second!.fingerprint).not.toBe(first!.fingerprint)
+  const result = await lintProject(
+    {
+      cwd,
+      lint: {
+        ...config,
+        exceptions: [
+          { ruleId: first!.ruleId, fingerprint: first!.fingerprint!, reason: 'Reviewed' },
+        ],
+      },
+    },
+    { maxWarnings: 0 },
+  )
+  expect(result).toMatchObject({
+    status: 'failed',
+    suppressed: 1,
+    staleExceptions: [],
+    coverage: { gaps: [second] },
+  })
+})
+
 test('applies exact object exceptions and leaves warnings available to CI', async () => {
   await write('schema.zmodel', datasource + 'model Row { id String @id @@map("BadTable") }')
   expect(
@@ -670,6 +707,61 @@ model Person {
   expect(many.gaps.some(({ message }) => message.includes('generated join table'))).toBe(true)
 })
 
+test('pairs named relations between the same models in lint and schema planning', async () => {
+  await write(
+    'schema.zmodel',
+    `
+datasource db { provider = "postgresql" }
+model User {
+  id String @id
+  posts Post[] @relation("Owned")
+  liked Post[] @relation("Likes")
+}
+model Post {
+  id String @id
+  ownerId String
+  owner User @relation("Owned", fields: [ownerId], references: [id])
+  likers User[] @relation("Likes")
+}
+`,
+  )
+  const lint = await readZModelLintInput({ cwd })
+  const schema = await loadSchemaModel({ cwd })
+  expect(lint.gaps.filter(({ message }) => message.includes('generated join table'))).toHaveLength(
+    2,
+  )
+  expect(schema.unsupported.filter(({ code }) => code === 'IMPLICIT_MANY_TO_MANY')).toHaveLength(2)
+})
+
+test('keeps proven catalog row security facts for a ZModel write candidate', async () => {
+  const run = await createLintRunner(
+    { presets: [], rules: { 'zenlev/postgres/rls': ['error', { force: true }] } },
+    cwd,
+  )
+  const result = await run([
+    {
+      nodes: [{ kind: 'table', name: 'orders', dialect: 'postgresql', origin: 'zmodel' }],
+      gaps: [],
+      context: [
+        {
+          kind: 'rls',
+          name: 'orders',
+          table: 'orders',
+          dialect: 'postgresql',
+          origin: 'catalog',
+          enabled: false,
+          forced: false,
+        },
+      ],
+    },
+  ])
+  expect(result.diagnostics.map(({ message }) => message)).toEqual([
+    'Enable row-level security on orders.',
+    'Force row-level security on orders.',
+  ])
+  expect(result.coverage.gaps).toEqual([])
+})
+
 test('does not report unavailable row security for ZModel tables', async () => {
   await write(
     'schema.zmodel',
@@ -706,6 +798,36 @@ test('plain SQLite ZModel integer PK implies a rowid sequence', async () => {
   expect((await lintProject({ cwd })).diagnostics).toEqual([
     expect.objectContaining({ ruleId: 'zenlev/keys/no-sequential' }),
   ])
+})
+
+test('takes an anonymous scanner exception from JSON and marks it stale after source edits', async () => {
+  const config = {
+    zmodel: false,
+    migrations: false,
+    dialect: 'sqlite',
+    sql: ['bad.sql'],
+  }
+  await write('lint.json', { lint: config })
+  await write('bad.sql', 'CREATE TABLE')
+  let stdout = ''
+  const cli = () =>
+    runCli(['lint', '--cwd', cwd, '--config', 'lint.json', '--json', '--max-warnings', '0'], {
+      stdout: (value) => {
+        stdout = value
+      },
+    })
+  expect(await cli()).toBe(1)
+  const [gap] = JSON.parse(stdout).result.coverage.gaps
+  expect(gap.ruleId).toBe('zenlev/coverage')
+  expect(gap.identity).toBeUndefined()
+  expect(gap.fingerprint).toMatch(/^[a-f0-9]{64}$/)
+  expect(gap.fingerprint).not.toBe(gap.source.fingerprint)
+  const exceptions = [{ ruleId: gap.ruleId, fingerprint: gap.fingerprint, reason: 'Reviewed' }]
+  await write('lint.json', { lint: { ...config, exceptions } })
+  expect(await cli(), stdout).toBe(0)
+  await write('bad.sql', 'CREATE TABLE ')
+  expect(await cli()).toBe(1)
+  expect(JSON.parse(stdout).result.staleExceptions).toEqual(exceptions)
 })
 
 test('prints coverage gaps and stale exceptions in plain CLI output', async () => {

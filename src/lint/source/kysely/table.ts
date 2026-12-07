@@ -1,10 +1,31 @@
 import type { CallExpression, Node } from 'oxc-parser'
 import { serialType } from '../tokens'
 import { constraint, emit, expression, sequentialDefault, type BuilderContext } from './context'
-import { memberName, methodOf, modifierCalls, qualified, staticString, strings } from './ast'
+import { methodOf, modifierCalls, qualified, staticSql, staticString, strings } from './ast'
 
-const postgresArrayType =
-  /^(?:text|varchar|char|tinytext|mediumtext|longtext|uuid|citext|xml|inet|boolean|integer|int|smallint|bigint|tinyint|mediumint|real|double precision|double|float|decimal|numeric|money|date|time|timetz|timestamp|timestamptz|datetime|year|json|jsonb|bytea|binary|varbinary|blob|tinyblob|mediumblob|longblob|bit|varbit|oid)(?: unsigned)?(?:\(\d+(?:,\d+)?\))?(?:\[\])+$/i
+const typeIdentifier = /(?:[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|"(?:[^"]|"")+")/
+const typeName =
+  typeIdentifier.source +
+  '(?:\\.' +
+  typeIdentifier.source +
+  ')?' +
+  '|double precision|(?:character|char|bit) varying|national (?:character|char)(?: varying)?'
+const typeModifier = /\([+-]?\d+(?:,[+-]?\d+)?\)/
+const postgresArrayType = new RegExp(
+  '^(?:(?:' +
+    typeName +
+    ')(?:' +
+    typeModifier.source +
+    ')?' +
+    '|(?:time|timestamp)(?:' +
+    typeModifier.source +
+    ')? (?:with|without) time zone' +
+    '|interval (?:year(?: to month)?|month|day(?: to (?:hour|minute|second))?|hour(?: to (?:minute|second))?|minute(?: to second)?|second)(?:' +
+    typeModifier.source +
+    ')?)' +
+    '(?:\\[\\d*\\])+$',
+  'i',
+)
 
 function unwrap(node: Node | undefined): Node | undefined {
   let current = node
@@ -21,29 +42,20 @@ function unwrap(node: Node | undefined): Node | undefined {
   return current
 }
 
-function sqlFragment(node: Node | undefined, context: BuilderContext): string | undefined {
-  if (!node) return
-  if (node.type === 'TaggedTemplateExpression' && context.isSql(node.tag))
-    return staticString(node.quasi)
-  if (
-    node.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    memberName(node.callee) === 'raw' &&
-    context.isSql(node.callee.object)
-  )
-    return staticString(node.arguments[0])
-}
-
 function columnType(argument: Node | undefined, context: BuilderContext): string | undefined {
   const node = unwrap(argument)
   const literal = staticString(node)
   if (literal !== undefined) return literal
-  const fragment = sqlFragment(node, context)
+  if (context.dialect && context.dialect !== 'postgresql') return
+  const fragment = staticSql(node, context.isSql)
   if (fragment === undefined) return
   const compact = fragment
     .trim()
-    .replace(/\s*([(),.[\]])\s*/g, '$1')
-    .replace(/\s+/g, ' ')
+    .replace(
+      /"(?:[^"]|"")*"|\s*([,(.[\]])\s*|\s*(\))|\s+/g,
+      (match, punctuation: string | undefined, close: string | undefined) =>
+        match.startsWith('"') ? match : (punctuation ?? close ?? ' '),
+    )
   return postgresArrayType.test(compact) ? compact : undefined
 }
 

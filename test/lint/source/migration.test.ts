@@ -753,6 +753,41 @@ describe('migration source inspection', () => {
     )
   })
 
+  test('reads qualified PostgreSQL array types and leaves dynamic clauses opaque', async () => {
+    const body = `
+      import { sql } from 'kysely'
+      export async function up(ctx) {
+        await ctx.db.schema.createTable('records')
+          .addColumn('states', sql.raw('"App"."Status  Code"[]'))
+          .addColumn('dates', sql\`timestamp(3) with time zone []\`)
+          .addColumn('lengths', sql\`interval[]\`)
+          .addColumn('unsafe', sql\`text[] DEFAULT \${ctx.fallback}\`)
+          .execute()
+      }
+    `
+    const input = await migration(body, 'postgresql')
+    expect(node(input, 'column', 'states').type).toBe('"App"."Status  Code"[]')
+    expect(node(input, 'column', 'dates').type).toBe('timestamp(3) with time zone[]')
+    expect(node(input, 'column', 'lengths').type).toBe('interval[]')
+    expect(input.gaps).toHaveLength(1)
+    const mysql = await migration(body, 'mysql')
+    expect(mysql.nodes.filter(({ kind }) => kind === 'column')).toEqual([])
+    expect(mysql.gaps).toHaveLength(4)
+  })
+
+  test('reports unknown createSchema modifiers and dynamic schema qualifiers', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createSchema('app').unknown().execute(); await ctx.db.schema.withSchema(ctx.namespace).createTable('records').execute(); }",
+      'postgresql',
+    )
+    expect(node(input, 'schema', 'app').identity).toBe('app')
+    expect(input.nodes.filter(({ kind }) => kind === 'table')).toEqual([])
+    expect(input.gaps.map(({ message }) => message)).toEqual([
+      'Kysely schema modifier is outside static analysis: unknown',
+      'Dynamic Kysely schema cannot be analyzed.',
+    ])
+  })
+
   test('reads createSchema as schema evidence', async () => {
     const input = await migration(
       "export async function up(ctx) { await ctx.db.schema.createSchema('identity').ifNotExists().execute(); }",

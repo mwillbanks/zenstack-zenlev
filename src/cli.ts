@@ -285,13 +285,7 @@ function diagnosticLine(diagnostic: WriteDiagnostic): string {
 function lintSummary(result: LintResult): string {
   return [
     ...result.diagnostics.map(diagnosticLine),
-    ...result.coverage.gaps.map((gap) =>
-      diagnosticLine({
-        ...gap,
-        ruleId: 'zenlev/coverage',
-        severity: 'warn',
-      }),
-    ),
+    ...result.coverage.gaps.map((gap) => diagnosticLine({ ...gap, severity: 'warn' })),
     ...result.staleExceptions.map(
       (entry) =>
         'Stale exception · ' + entry.ruleId + ' · ' + (entry.identity ?? entry.fingerprint),

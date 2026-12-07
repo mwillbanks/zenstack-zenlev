@@ -6,6 +6,7 @@ export type {
   LintCatalogContext,
   LintCatalogProvider,
   LintConfig,
+  LintCoverageGap,
   LintDiagnostic,
   LintException,
   LintGap,

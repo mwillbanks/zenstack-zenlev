@@ -7,6 +7,7 @@ import { resolveIndexDrops } from './indexes'
 import { builtinPresets, builtinRules } from './rules'
 import type {
   LintConfig,
+  LintCoverageGap,
   LintDiagnostic,
   LintException,
   LintGap,
@@ -98,6 +99,7 @@ function fingerprint(
   ruleId: string,
   objectId: string,
   fileHash?: string,
+  gapMessage?: string,
 ): string {
   return createHash('sha256')
     .update(
@@ -110,6 +112,7 @@ function fingerprint(
         source.fingerprint ?? fileHash,
         ruleId,
         objectId,
+        ...(gapMessage === undefined ? [] : ['coverage', gapMessage]),
       ]),
     )
     .digest('hex')
@@ -276,15 +279,13 @@ async function evaluate(
 ): Promise<LintResult> {
   lintOptions(options)
   const diagnostics: LintDiagnostic[] = []
-  const gaps: LintGap[] = []
-  const gapRules = new Map<LintGap, string>()
+  const gaps: LintCoverageGap[] = []
   const capabilities = new Set<string>()
   const fileHashes = new Map<string, Promise<string | undefined>>()
   let suppressed = 0
   const appliedExceptions = new Set<LintException>()
   const remember = (gap: LintGap, ruleId: string) => {
-    gapRules.set(gap, ruleId)
-    gaps.push(gap)
+    gaps.push({ ...gap, ruleId })
   }
   const fileHash = async (source: LintSource): Promise<string | undefined> => {
     if (source.fingerprint || source.path.startsWith('<')) return
@@ -402,12 +403,12 @@ async function evaluate(
     diagnostics,
     (item) => order(item) + '\u0000' + item.ruleId + '\u0000' + item.severity,
   )
-  const coverage: LintGap[] = []
-  for (const gap of unique(gaps, order)) {
-    const ruleId = gapRules.get(gap) ?? 'zenlev/coverage'
+  const coverage: LintCoverageGap[] = []
+  for (const gap of unique(gaps, (item) => order(item) + '\u0000' + item.ruleId)) {
+    const { source, ruleId, message } = gap
     const objectId = gap.identity ?? ''
-    const sourceHash = gap.source ? await fileHash(gap.source) : undefined
-    const key = gap.source && fingerprint(gap.source, ruleId, objectId, sourceHash)
+    const sourceHash = source ? await fileHash(source) : undefined
+    const key = source && fingerprint(source, ruleId, objectId, sourceHash, message)
     const matching = exceptions.filter(
       (entry) =>
         entry.ruleId === ruleId &&
@@ -419,7 +420,7 @@ async function evaluate(
       for (const exception of matching) appliedExceptions.add(exception)
       continue
     }
-    coverage.push(gap)
+    coverage.push(key ? { ...gap, fingerprint: key } : gap)
   }
   const staleExceptions = exceptions.filter((item) => !appliedExceptions.has(item))
   const warnings =
