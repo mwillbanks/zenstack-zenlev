@@ -53,7 +53,11 @@ Keep the root and website manifests and Bun lockfiles in sync. Verify CI with fr
 
 Update `CHANGELOG.md` under `[Unreleased]` for each user-visible change. Describe the behavior and operator impact directly. Squash merges can lose commit detail.
 
-When preparing a release, curate the shipped entries under the version heading. Add versioned notes under `website/content/docs/releases/` and link them in that section's navigation. Release Please manages the version, release pull request, tag, and GitHub release. The trusted GitHub workflow publishes the qualified archive.
+Release Please selects the version and updates the release pull request, tag, and GitHub release. Its candidate generator replaces the `[Unreleased]` placeholder with the selected version, opens a fresh draft section, and generates the website page, index link, and navigation in the same commit. Keep draft notes compatible with MDX, including code spans around literal angle brackets and braces. Never hand-edit versioned release artifacts on the generated release branch.
+
+- On the release candidate, run `bun scripts/check-release-notes.ts` and the website build checks. The existing Package on Linux job runs the same notes check for release manifest changes.
+- Validate requirements that depend only on checked-in files before merge. Reuse the validator during release qualification. Reserve release-only checks for facts that require a tag, a GitHub release, or the publishable archive.
+- Never move an existing release tag to repair missing files. Publish only the archive qualified from its exact tagged commit.
 
 ## Agent Skills
 

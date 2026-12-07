@@ -36,6 +36,18 @@ jobs:
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          skip-github-pull-request: true
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Generate the release pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+        run: bun scripts/create-release-pr.ts
 
   qualify:
     needs: release
@@ -90,9 +102,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Qualify documentation
-        working-directory: website
-        run: bun install --frozen-lockfile --ignore-scripts && bun run typecheck && bun run lint && bun run build && bun run verify:build
       - name: Verify exact release revision
         if: env.RELEASE_TAG != ''
         uses: actions/github-script@v9
@@ -107,12 +116,16 @@ jobs:
             git('merge-base','--is-ancestor','HEAD','origin/main');
             const {data:release}=await github.rest.repos.getReleaseByTag({...context.repo,tag});
             if(release.draft || release.tag_name!==tag) throw Error('Expected a published GitHub release');
-            const versions=require(process.cwd()+'/.release-please-manifest.json');
-            if(versions['.']!==manifest.version) throw Error('Release Please manifest differs from the tagged package');
-            const {existsSync,readFileSync}=require('node:fs');
-            const entries=readFileSync('CHANGELOG.md','utf8').split(/\r?\n/);
-            if(!entries.some(line=>line===`## [${manifest.version}]` || line.startsWith(`## [${manifest.version}] - `))) throw Error('Missing authored changelog entry');
-            if(!existsSync(`website/content/docs/releases/${manifest.version}.mdx`)) throw Error('Missing authored documentation release notes');
+      - name: Check versioned release notes
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        # Historical tags supply the release files but may not contain the validator.
+        run: git show "$WORKFLOW_SHA:scripts/check-release-notes.ts" | bun -
+      - name: Qualify documentation
+        working-directory: website
+        run: bun install --frozen-lockfile --ignore-scripts && bun run typecheck && bun run lint && bun run build && bun run verify:build
       - name: Validate package skills
         run: |
           if node -e 'process.exit(require("./package.json").scripts["skills:check"] ? 0 : 1)'; then

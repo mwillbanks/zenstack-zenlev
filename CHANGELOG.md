@@ -12,6 +12,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ### Fixed
 
+- Generate the versioned changelog and website release notes in the Release Please commit so the release pull request needs no manual version edits.
 - Recognize foreign key coverage from leading plain columns in PostgreSQL B-tree expression indexes. Exclude expression keys and included columns from coverage.
 - Match the named opposite of each ZModel relation. A one-to-many no longer reports an implicit join table when the same models share another relation.
 - Report a rule ID and exception fingerprint for every coverage gap, including gaps without a source location or object identity. An exact exception removes the gap from the warning budget; unmatched gaps and stale exceptions still count.
