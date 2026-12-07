@@ -769,7 +769,10 @@ describe('migration source inspection', () => {
     expect(node(input, 'column', 'states').type).toBe('"App"."Status  Code"[]')
     expect(node(input, 'column', 'dates').type).toBe('timestamp(3) with time zone[]')
     expect(node(input, 'column', 'lengths').type).toBe('interval[]')
-    expect(input.gaps).toHaveLength(1)
+    expect(input.nodes.some(({ kind, name }) => kind === 'column' && name === 'unsafe')).toBe(false)
+    expect(input.gaps.map(({ message }) => message)).toEqual([
+      'Dynamic Kysely column definition cannot be analyzed.',
+    ])
     const mysql = await migration(body, 'mysql')
     expect(mysql.nodes.filter(({ kind }) => kind === 'column')).toEqual([])
     expect(mysql.gaps).toHaveLength(4)

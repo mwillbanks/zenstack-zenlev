@@ -244,9 +244,9 @@ lint: {
 }
 ```
 
-Copy an exact identity or source fingerprint from a diagnostic. Exceptions require a reason. Source fingerprints reopen review when source changes. Reports include suppressed counts and stale exceptions.
+In JSON output, copy the exact `ruleId` and either the `identity` or the top-level `fingerprint` from a diagnostic or coverage gap. Do not use `source.fingerprint`; that field identifies the source content. Add a reason. If you supply both selectors, both must match. Fingerprint exceptions become stale when the source changes.
 
-For a coverage gap, copy its `ruleId` and either its exact `identity` or its top-level `fingerprint` from `coverage.gaps` in JSON output. Do not use `source.fingerprint`; that field identifies the source content. Scanner gaps use `zenlev/coverage`. If you supply both selectors, both must match. A suppressed gap does not consume `--max-warnings`. An exception that matches nothing stays stale and still counts.
+Scanner gaps use `zenlev/coverage`. A suppressed gap does not consume `--max-warnings`. An exception that matches nothing stays stale and still counts. Reports include suppressed counts and stale exceptions.
 
 Use rule errors for proven violations. Review coverage gaps before claiming full policy compliance. Exit code `0` means the configured checks passed. Exit code `1` means a policy error or warning budget failed. Exit code `2` means configuration, input, plugin, or audit execution failed.
 

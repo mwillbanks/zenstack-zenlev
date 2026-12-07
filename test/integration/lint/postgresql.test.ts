@@ -9,6 +9,52 @@ import { readBuiltinLintCatalog } from '../../../src/lint/catalog'
 
 const postgresUrl = process.env.ZENLEV_TEST_POSTGRES_URL
 describe.skipIf(postgresUrl === undefined)('PostgreSQL lint catalog', () => {
+  test('blocks db push when a new ZModel table has no native row security', async () => {
+    const cwd = await mkdtemp(join(import.meta.dir, '.zenlev-rls-'))
+    const schema = 'zenlev_lint_rls_' + randomUUID().replaceAll('-', '')
+    const db = new Kysely<any>({
+      dialect: new PostgresDialect({ pool: new Pool({ connectionString: postgresUrl!, max: 2 }) }),
+    })
+    try {
+      await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(db)
+      await Bun.write(
+        join(cwd, 'schema.zmodel'),
+        `
+datasource db { provider = "postgresql" schemas = ["${schema}"] }
+model Order {
+  id Int @id
+  @@map("orders")
+  @@schema("${schema}")
+}
+`,
+      )
+      const service = await createZenlev({
+        cwd,
+        adapter: createKyselyAdapter(db, 'postgresql'),
+        store: { schemaName: schema },
+        lint: { presets: [], rules: { 'zenlev/postgres/rls': ['error', { force: true }] } },
+        plugins: [lintPlugin()],
+      })
+      try {
+        const result = await service.db.push({ dropMissingTables: 'skip' })
+        expect(result.status).toBe('blocked')
+        expect(result.diagnostics?.map(({ message }) => message)).toEqual([
+          'Enable row-level security on ' + schema + '.orders.',
+          'Force row-level security on ' + schema + '.orders.',
+        ])
+      } finally {
+        await service.close()
+      }
+    } finally {
+      try {
+        await sql`DROP SCHEMA IF EXISTS ${sql.id(schema)} CASCADE`.execute(db)
+      } finally {
+        await db.destroy()
+        await rm(cwd, { recursive: true, force: true })
+      }
+    }
+  })
+
   test('uses only contiguous plain index keys for foreign key coverage', async () => {
     const db = new Kysely<any>({
       dialect: new PostgresDialect({ pool: new Pool({ connectionString: postgresUrl!, max: 2 }) }),
