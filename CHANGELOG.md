@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Changed
+
+- Use OpenTelemetry OTLP/HTTP trace exporter 0.302.x when enabling HTTP trace export.
+
 ### Fixed
 
 - Recognize foreign key coverage from leading plain columns in PostgreSQL B-tree expression indexes. Exclude expression keys and included columns from coverage.
