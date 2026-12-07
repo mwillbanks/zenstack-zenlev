@@ -47,7 +47,9 @@ Group related source and tests in directories by responsibility. Use dialect dir
 
 ## Dependencies and release
 
-Keep the root and website manifests and Bun lockfiles in sync. Verify CI with frozen installs. Use major tags for GitHub Actions. Keep Codecov downstream of successful main validation.
+Use dependency ranges that allow compatible minor and patch updates. Keep narrower bounds where the public peer contract requires them. Pin GitHub Actions to major tags only.
+
+Keep the root and website manifests and Bun lockfiles in sync. Verify CI with frozen installs. Keep Codecov downstream of successful main validation.
 
 Update `CHANGELOG.md` under `[Unreleased]` for each user-visible change. Describe the behavior and operator impact directly. Squash merges can lose commit detail.
 
