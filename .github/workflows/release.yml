@@ -109,6 +109,7 @@ jobs:
         shell: bash
         env:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
+        # Historical tags supply the release files but may not contain the validator.
         run: git show "$WORKFLOW_SHA:scripts/check-release-notes.ts" | bun -
       - name: Qualify documentation
         working-directory: website
