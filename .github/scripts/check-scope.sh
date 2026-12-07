@@ -9,6 +9,7 @@ website=false
 templates=false
 markdown=false
 skills=false
+release_candidate=false
 
 all_checks() {
   package=true
@@ -19,8 +20,8 @@ all_checks() {
 }
 
 report() {
-  printf 'package=%s\nwebsite=%s\ntemplates=%s\nmarkdown=%s\nskills=%s\n' \
-    "$package" "$website" "$templates" "$markdown" "$skills"
+  printf 'package=%s\nwebsite=%s\ntemplates=%s\nmarkdown=%s\nskills=%s\nrelease_candidate=%s\n' \
+    "$package" "$website" "$templates" "$markdown" "$skills" "$release_candidate"
 }
 
 # Dispatches and pushes without a known base need full validation.
@@ -52,7 +53,10 @@ git diff --no-renames --name-only -z "$base" "$head" -- | {
         package=true
         website=true
         skills=true ;;
-      .github/workflows/*|.github/dependabot.yml|LICENSE|logo.svg|release-please-config.json|.release-please-manifest.json)
+      .release-please-manifest.json)
+        release_candidate=true
+        package=true ;;
+      .github/workflows/*|.github/dependabot.yml|LICENSE|logo.svg|release-please-config.json)
         ;;
       src/*|test/*|scripts/*)
         package=true ;;
