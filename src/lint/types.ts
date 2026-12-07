@@ -175,7 +175,7 @@ export interface LintDiagnostic extends LintGap {
 
 export interface LintCoverageGap extends LintGap {
   readonly ruleId: string
-  readonly fingerprint?: string
+  readonly fingerprint: string
 }
 
 export interface LintResult {

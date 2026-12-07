@@ -67,7 +67,12 @@ test('checks the final transformed apply plan and warns when catalog evidence is
     const result = await zenlev.migrate.apply()
     expect(result.status).toBe('ok')
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({ ruleId: 'zenlev/coverage', severity: 'warn' }),
+      expect.objectContaining({
+        ruleId: 'zenlev/coverage',
+        severity: 'warn',
+        message: 'Live catalog evidence is unavailable for this write plan',
+        fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
     ])
     expect(
       sqlite.query("SELECT name FROM sqlite_schema WHERE name IN ('items','BadTable')").all(),

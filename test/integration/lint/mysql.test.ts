@@ -140,10 +140,31 @@ await ctx.db.kysely.schema.createTable('${namespace}.BadTable').addColumn('id', 
         db,
       )
       expect(Number(unchanged.rows[0]?.count)).toBe(0)
-      expect(
-        (await lintProject({ cwd, adapter, lint: { namespaces: [namespace] } }, { live: true }))
-          .coverage.capabilities,
-      ).toContain('events')
+      const lint = { namespaces: [namespace] }
+      const audit = await lintProject({ cwd, adapter, lint }, { live: true })
+      expect(audit.coverage.capabilities).toContain('events')
+      const visibility = audit.coverage.gaps.find((gap) =>
+        gap.message.includes('metadata privileges'),
+      )
+      expect(visibility).toEqual({
+        ruleId: 'zenlev/coverage',
+        message: expect.stringContaining('metadata privileges'),
+        fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      })
+      const { ruleId, fingerprint } = visibility!
+      const excepted = await lintProject(
+        {
+          cwd,
+          adapter,
+          lint: { ...lint, exceptions: [{ ruleId, fingerprint, reason: 'Reviewed' }] },
+        },
+        { live: true },
+      )
+      expect(excepted.coverage.gaps).toEqual(
+        audit.coverage.gaps.filter((gap) => gap !== visibility),
+      )
+      expect(excepted.diagnostics).toEqual(audit.diagnostics)
+      expect(excepted.suppressed).toBe(audit.suppressed + 1)
     } finally {
       try {
         await zenlev?.close()

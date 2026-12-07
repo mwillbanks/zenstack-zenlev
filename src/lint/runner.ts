@@ -279,7 +279,7 @@ async function evaluate(
 ): Promise<LintResult> {
   lintOptions(options)
   const diagnostics: LintDiagnostic[] = []
-  const gaps: LintCoverageGap[] = []
+  const gaps: Omit<LintCoverageGap, 'fingerprint'>[] = []
   const capabilities = new Set<string>()
   const fileHashes = new Map<string, Promise<string | undefined>>()
   let suppressed = 0
@@ -408,7 +408,11 @@ async function evaluate(
     const { source, ruleId, message } = gap
     const objectId = gap.identity ?? ''
     const sourceHash = source ? await fileHash(source) : undefined
-    const key = source && fingerprint(source, ruleId, objectId, sourceHash, message)
+    const key = source
+      ? fingerprint(source, ruleId, objectId, sourceHash, message)
+      : createHash('sha256')
+          .update(JSON.stringify(['coverage-without-source', ruleId, objectId, message]))
+          .digest('hex')
     const matching = exceptions.filter(
       (entry) =>
         entry.ruleId === ruleId &&
@@ -420,7 +424,7 @@ async function evaluate(
       for (const exception of matching) appliedExceptions.add(exception)
       continue
     }
-    coverage.push(key ? { ...gap, fingerprint: key } : gap)
+    coverage.push({ ...gap, fingerprint: key })
   }
   const staleExceptions = exceptions.filter((item) => !appliedExceptions.has(item))
   const warnings =

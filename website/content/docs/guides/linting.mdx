@@ -244,7 +244,9 @@ lint: {
 }
 ```
 
-In JSON output, copy the exact `ruleId` and either the `identity` or the top-level `fingerprint` from a diagnostic or coverage gap. Do not use `source.fingerprint`; that field identifies the source content. Add a reason. If you supply both selectors, both must match. Fingerprint exceptions become stale when the source changes.
+In JSON output, copy the exact `ruleId` and either the `identity` or the top-level `fingerprint` from a diagnostic or coverage gap. Do not use `source.fingerprint`; that field identifies the source content. Add a reason. If you supply both selectors, both must match.
+
+Every coverage gap has a fingerprint, even without a source location or object identity. A gap without a source uses its rule ID, any object identity, and the exact message. Keep exceptions for these gaps environment-specific when the same gap can occur in several environments. A fingerprint tied to source content becomes stale when that content changes.
 
 Scanner gaps use `zenlev/coverage`. A suppressed gap does not consume `--max-warnings`. An exception that matches nothing stays stale and still counts. Reports include suppressed counts and stale exceptions.
 

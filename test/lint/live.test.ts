@@ -60,6 +60,45 @@ test('audits SQLite rowid, CHECK names, index and view catalogs through a borrow
   expect(sqlite.query('SELECT count(*) AS count FROM "WrongTable"').get()).toEqual({ count: 0 })
 })
 
+test('matches a source-less coverage exception without hiding a different gap', async () => {
+  const adapter = createKyselyAdapter(db, 'sqlite')
+  const lint: LintConfig = {
+    presets: [],
+    catalog: {
+      dialect: 'sqlite',
+      read() {
+        return {
+          nodes: [],
+          gaps: [
+            { message: 'Index metadata is unavailable' },
+            { message: 'Views are unavailable' },
+          ],
+        }
+      },
+    },
+  }
+  const options = { live: true, maxWarnings: 1 }
+  const audit = await lintProject({ cwd, adapter, lint }, options)
+  expect(audit.status).toBe('failed')
+  const [indexes, views] = audit.coverage.gaps
+  expect(indexes).toEqual({
+    ruleId: 'zenlev/coverage',
+    message: 'Index metadata is unavailable',
+    fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+  })
+  expect(views!.fingerprint).not.toBe(indexes!.fingerprint)
+
+  const { ruleId, fingerprint } = indexes!
+  const excepted = await lintProject(
+    { cwd, adapter, lint: { ...lint, exceptions: [{ ruleId, fingerprint, reason: 'Reviewed' }] } },
+    options,
+  )
+  expect(excepted.status).toBe('ok')
+  expect(excepted.coverage.gaps).toEqual([views!])
+  expect(excepted.suppressed).toBe(1)
+  expect(excepted.staleExceptions).toEqual([])
+})
+
 test('keeps quoted qualified identities distinct', () => {
   expect(identity('app', 'a.b', 'c')).toBe('app."a.b".c')
   expect(identity('app', 'a', 'b.c')).toBe('app.a."b.c"')
