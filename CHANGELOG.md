@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-07
+
 ### Changed
 
 - Use OpenTelemetry OTLP/HTTP trace exporter 0.302.x when enabling HTTP trace export.
