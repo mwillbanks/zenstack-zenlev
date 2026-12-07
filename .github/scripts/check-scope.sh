@@ -27,6 +27,7 @@ report() {
 # Dispatches and pushes without a known base need full validation.
 if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   all_checks
+  release_candidate=true
   report
   exit 0
 fi

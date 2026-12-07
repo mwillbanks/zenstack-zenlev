@@ -12,7 +12,7 @@ const notes = `website/content/docs/releases/${version}.mdx`
 const errors: string[] = []
 if (versions['.'] !== version) errors.push('Match the Release Please manifest to package.json.')
 if (!entries.some((line) => line === heading || line.startsWith(heading + ' - '))) {
-  errors.push(`Add the ${heading} heading and reviewed entries to CHANGELOG.md.`)
+  errors.push(`Add the ${heading} heading to CHANGELOG.md.`)
 }
 if (!existsSync(notes)) errors.push(`Add versioned release notes at ${notes}.`)
 
