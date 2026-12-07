@@ -15,8 +15,7 @@
     "resolveJsonModule": true,
     "types": ["bun", "vite/client"],
     "paths": {
-      "@/*": ["./src/*"],
-      "collections/*": ["./.source/*"]
+      "@/*": ["./src/*"]
     }
   }
 }

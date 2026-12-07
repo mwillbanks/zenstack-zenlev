@@ -10,11 +10,12 @@ const heading = `## [${version}]`
 const notes = `website/content/docs/releases/${version}.mdx`
 
 const errors: string[] = []
-if (versions['.'] !== version) errors.push('Match the Release Please manifest to package.json.')
+if (versions['.'] !== version)
+  errors.push('The Release Please manifest does not match package.json.')
 if (!entries.some((line) => line === heading || line.startsWith(heading + ' - '))) {
-  errors.push(`Add the ${heading} heading to CHANGELOG.md.`)
+  errors.push(`CHANGELOG.md is missing the ${heading} heading.`)
 }
-if (!existsSync(notes)) errors.push(`Add versioned release notes at ${notes}.`)
+if (!existsSync(notes)) errors.push(`Versioned release notes are missing at ${notes}.`)
 
 if (errors.length) {
   console.error(errors.join('\n'))

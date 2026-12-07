@@ -110,7 +110,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Check authored release notes before merge
+      - name: Check versioned release notes before merge
         if: github.event_name == 'pull_request' && needs.scope.outputs.release_candidate == 'true'
         run: bun scripts/check-release-notes.ts
       - run: bun run build

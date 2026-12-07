@@ -36,6 +36,18 @@ jobs:
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          skip-github-pull-request: true
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Generate the release pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+        run: bun scripts/create-release-pr.ts
 
   qualify:
     needs: release
@@ -104,7 +116,7 @@ jobs:
             git('merge-base','--is-ancestor','HEAD','origin/main');
             const {data:release}=await github.rest.repos.getReleaseByTag({...context.repo,tag});
             if(release.draft || release.tag_name!==tag) throw Error('Expected a published GitHub release');
-      - name: Check authored release notes
+      - name: Check versioned release notes
         if: env.RELEASE_TAG != ''
         shell: bash
         env:

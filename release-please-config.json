@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "pull-request-title-pattern": "chore: release Zenlev ${version}",
   "pull-request-header": "## Zenlev release candidate",
-  "pull-request-footer": "Before merging, move the shipped entries under the matching version in CHANGELOG.md, add the matching website release notes, and link the notes from the release index and navigation. Run `bun scripts/check-release-notes.ts` and verify the required checks. Release Please does not author these files.",
+  "pull-request-footer": "This commit includes the versioned changelog and website notes. Review the generated files and required checks before merging. To correct draft notes, edit [Unreleased] on the base branch.",
   "packages": {
     ".": {
       "release-type": "node",
