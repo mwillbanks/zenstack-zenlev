@@ -63,7 +63,7 @@
   },
   "peerDependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/exporter-trace-otlp-http": ">=0.301.0 <1",
+    "@opentelemetry/exporter-trace-otlp-http": ">=0.301.0 <0.303.0",
     "@opentelemetry/resources": "^3.1.0",
     "@opentelemetry/sdk-trace": "^3.1.0",
     "@zenstackhq/language": ">=3.10.0 <4",
@@ -89,7 +89,7 @@
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/exporter-trace-otlp-http": ">=0.302.0 <1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "@tanstack/intent": ">=0.5.7 <1",

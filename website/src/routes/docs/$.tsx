@@ -18,7 +18,7 @@ export const Route = createFileRoute('/docs/$')({
   loader: async ({ params }) => {
     const slugs = params._splat?.split('/') ?? []
     const data = await loadPage({ data: slugs })
-    docs.getPage(data.path)?.preload()
+    await docs.getPage(data.path)?.preload()
     return data
   },
   head: ({ loaderData }) =>
