@@ -47,7 +47,7 @@ Group related source and tests in directories by responsibility. Use dialect dir
 
 ## Dependencies and release
 
-Use dependency ranges that allow compatible minor and patch updates. Keep narrower bounds where the public peer contract requires them. Pin GitHub Actions to major tags only.
+Use `^VERSION` for dependencies, including pre-1.0 packages and peer dependencies. Pin GitHub Actions to major tags only.
 
 Keep the root and website manifests and Bun lockfiles in sync. Verify CI with frozen installs. Keep Codecov downstream of successful main validation.
 
