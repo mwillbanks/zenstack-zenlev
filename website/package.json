@@ -13,29 +13,29 @@
   },
   "dependencies": {
     "@tanstack/react-router": "1.170.46",
-    "@tanstack/react-start": "1.169.7",
+    "@tanstack/react-start": "1.170.0",
     "@tanstack/start-static-server-functions": "1.167.44",
-    "fumadocs-core": "16.19.7",
-    "fumadocs-mdx": "15.6.4",
-    "fumadocs-ui": "16.19.7",
-    "lucide-react": "1.80.0",
+    "fumadocs-core": "16.19.10",
+    "fumadocs-mdx": "15.6.5",
+    "fumadocs-ui": "16.19.10",
+    "lucide-react": "1.87.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "seroval": "1.8.2",
+    "seroval": "1.8.5",
     "zbsearch": "4.0.4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@tanstack/router-generator": "1.168.0",
+    "@tanstack/router-generator": "1.169.0",
     "@types/bun": "1.4.5",
     "@types/mdx": "2.0.14",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "nitro": "3.0.261103-rc",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.4.1"
   }
 }
