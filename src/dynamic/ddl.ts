@@ -1,0 +1,603 @@
+import { CompiledQuery, sql, type Kysely } from 'kysely'
+import type { SchemaDef } from '@zenstackhq/orm/schema'
+import { alignCatalogSchema, readCatalog, tableKey } from '../schema/catalog'
+import { buildChangeSet, type SchemaOperation, type SqlStatement } from '../schema/diff'
+import {
+  comparableDefault,
+  foreignSignature,
+  indexSignature,
+  physicalType,
+  same,
+} from '../schema/diff/comparison'
+import { foreignName, indexName, qualified, tableSchema } from '../schema/diff/sql'
+import type { SchemaEnum, SchemaModel, SchemaTable } from '../schema/model'
+import type { Dialect } from '../types'
+import { digest, retentionFor } from './definition'
+import type { DynamicChange, DynamicDefinition, DynamicRetention } from './types'
+
+type TableName = Pick<SchemaTable, 'name' | 'namespace'>
+
+interface CatalogCheck {
+  readonly table: TableName
+  readonly kind: 'table' | 'column' | 'index' | 'foreign' | 'rows' | 'nullable'
+  readonly value?: string
+  readonly column?: string
+  readonly exists: boolean
+}
+
+export interface DynamicStep {
+  readonly statement: SqlStatement
+  readonly check: CatalogCheck
+}
+
+interface PlanInput {
+  readonly db: Kysely<any>
+  readonly dialect: Dialect
+  readonly id: string
+  readonly actual: { readonly schema: SchemaDef; readonly tables: readonly SchemaTable[] }
+  readonly desired: {
+    readonly schema: SchemaDef
+    readonly tables: readonly SchemaTable[]
+    readonly enums: readonly SchemaEnum[]
+  }
+  readonly previous?: DynamicDefinition
+  readonly next?: DynamicDefinition
+  readonly defaultRetention: DynamicRetention | undefined
+  readonly retention: DynamicRetention | undefined
+  readonly applying?: boolean
+  readonly repair?: boolean
+}
+
+function model(
+  dialect: Dialect,
+  tables: readonly SchemaTable[],
+  namespaces: readonly string[] = [],
+): SchemaModel {
+  return {
+    dialect,
+    sourcePath: 'dynamicModels',
+    namespaces,
+    tables,
+    enums: [],
+    unsupported: [],
+    warnings: [],
+  }
+}
+
+function compiled(
+  db: Kysely<any>,
+  builder: { compile(db: Kysely<any>): CompiledQuery },
+): SqlStatement {
+  const { sql: text, parameters } = builder.compile(db)
+  return { sql: text, parameters }
+}
+
+function compatibleColumns(before: SchemaTable, after: SchemaTable, dialect: Dialect) {
+  return before.columns.every((column) => {
+    const next = after.columns.find(({ name }) => name === column.name)
+    return (
+      !next ||
+      (physicalType(next.type, dialect) === physicalType(column.type, dialect) &&
+        (next.nullable || !column.nullable))
+    )
+  })
+}
+
+async function catalog(db: Kysely<any>, shape: SchemaModel) {
+  const aligned = await alignCatalogSchema(db, shape)
+  return { aligned, live: await readCatalog(db, aligned, []) }
+}
+
+function hasUnsupportedStorage(catalog: SchemaModel, table: SchemaTable): boolean {
+  return catalog.unsupported.some(({ message }) => message.startsWith(tableKey(table) + ' '))
+}
+
+function withoutNamespaces(value: SchemaModel, tables: readonly SchemaTable[]): SchemaModel {
+  return { ...value, namespaces: [], tables }
+}
+
+function targetOf(foreign: SchemaTable['foreignKeys'][number]): TableName {
+  return {
+    name: foreign.targetTable,
+    ...(foreign.targetNamespace ? { namespace: foreign.targetNamespace } : {}),
+  }
+}
+
+function incoming(tables: readonly SchemaTable[], name: TableName): SchemaTable[] {
+  return tables.filter(
+    (item) =>
+      tableKey(item) !== tableKey(name) &&
+      item.foreignKeys.some((fk) => tableKey(targetOf(fk)) === tableKey(name)),
+  )
+}
+
+function relevantValues(table: SchemaTable, kind: CatalogCheck['kind']): readonly string[] {
+  if (kind === 'column') return table.columns.map(({ name }) => name)
+  if (kind === 'index') return table.indexes.map(indexSignature)
+  return table.foreignKeys.map(foreignSignature)
+}
+
+function changeCheck(
+  operation: SchemaOperation,
+  old: SchemaTable | undefined,
+  next: SchemaTable | undefined,
+): CatalogCheck {
+  const target = next ?? old!
+  const { name, namespace } = target
+  const table = { name, ...(namespace === undefined ? {} : { namespace }) }
+  if (operation.kind === 'alter-column') {
+    const value = operation.id.split(':').at(-1)!
+    return { table, kind: 'nullable', value, exists: true }
+  }
+  const adding = !operation.kind.startsWith('drop-')
+  if (operation.kind.endsWith('table')) return { table, kind: 'table', exists: adding }
+  const kind = operation.kind.endsWith('column')
+    ? 'column'
+    : operation.kind.endsWith('index')
+      ? 'index'
+      : 'foreign'
+  const source = adding ? next! : old!
+  const opposite = adding ? old : next
+  const oppositeValues = opposite ? relevantValues(opposite, kind) : []
+  const value =
+    kind === 'column'
+      ? operation.id.split(':').at(-1)
+      : relevantValues(source, kind).find(
+          (entry) =>
+            !oppositeValues.includes(entry) &&
+            (kind === 'index'
+              ? source.indexes.some(
+                  (index) =>
+                    indexSignature(index) === entry &&
+                    operation.id.endsWith(':' + indexName(source, index)),
+                )
+              : source.foreignKeys.some(
+                  (fk) =>
+                    foreignSignature(fk) === entry &&
+                    operation.id.endsWith(':' + foreignName(source, fk)),
+                )),
+        )
+  return { table, kind, ...(value ? { value } : {}), exists: adding }
+}
+
+export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: DynamicStep) {
+  const { check } = step
+  if (check.kind === 'table') {
+    return (
+      (await db.introspection.getTables()).some(
+        (item) =>
+          item.name === check.table.name &&
+          (check.table.namespace === undefined || item.schema === check.table.namespace),
+      ) === check.exists
+    )
+  }
+  if (check.kind === 'rows') {
+    const result =
+      await sql`SELECT 1 FROM ${qualified(check.table)} WHERE ${sql.id(check.column!)} = ${check.value} LIMIT 1`.execute(
+        db,
+      )
+    return result.rows.length > 0 === check.exists
+  }
+  if (check.value === undefined) return undefined
+  const seed: SchemaTable = {
+    ...check.table,
+    model: '',
+    isView: false,
+    columns: [],
+    primaryKey: [],
+    indexes: [],
+    foreignKeys: [],
+  }
+  const { live } = await catalog(db, model(dialect, [seed]))
+  const table = live.tables.find((item) => tableKey(item) === tableKey(check.table))
+  if (check.kind === 'nullable')
+    return table?.columns.find(({ name }) => name === check.value)?.nullable
+  return table && relevantValues(table, check.kind).includes(check.value) === check.exists
+}
+
+export async function executeDynamicStep(db: Kysely<any>, step: DynamicStep): Promise<void> {
+  await db.executeQuery(CompiledQuery.raw(step.statement.sql, [...step.statement.parameters]))
+}
+
+export async function inspectDynamicStorage(
+  db: Kysely<any>,
+  dialect: Dialect,
+  tables: readonly SchemaTable[],
+) {
+  if (!tables.length) return []
+  const { aligned, live } = await catalog(db, model(dialect, tables))
+  return aligned.tables.flatMap<{
+    table: string
+    model: string
+    reason: 'missing' | 'shape-mismatch'
+  }>((expected) => {
+    const actual = live.tables.find((entry) => tableKey(entry) === tableKey(expected))
+    if (!actual)
+      return [{ table: tableKey(expected), model: expected.model, reason: 'missing' as const }]
+    const expectedIndexes = new Set(expected.indexes.map(indexSignature))
+    const actualIndexes = new Set(actual.indexes.map(indexSignature))
+    const columns = (entry: SchemaTable) =>
+      entry.columns
+        .map((column) =>
+          JSON.stringify([
+            column.name,
+            column.enumName ? column.type : physicalType(column.type, dialect),
+            column.nullable,
+            column.autoIncrement,
+            comparableDefault(column, dialect),
+          ]),
+        )
+        .sort()
+    if (
+      !same(columns(actual), columns(expected)) ||
+      !same(actual.primaryKey, expected.primaryKey) ||
+      !same(
+        actual.foreignKeys.map(foreignSignature).sort(),
+        expected.foreignKeys.map(foreignSignature).sort(),
+      ) ||
+      !expectedIndexes.isSubsetOf(actualIndexes) ||
+      actual.indexes.some((index) => index.unique && !expectedIndexes.has(indexSignature(index))) ||
+      hasUnsupportedStorage(live, expected)
+    )
+      return [
+        { table: tableKey(expected), model: expected.model, reason: 'shape-mismatch' as const },
+      ]
+    return []
+  })
+}
+
+/** Confirm final storage before releasing a nontransactional migration fence. */
+export async function verifyDynamicOutcome(
+  db: Kysely<any>,
+  table: SchemaTable | undefined,
+  steps: readonly DynamicStep[],
+) {
+  const dialect = 'mysql'
+  const mismatch = () =>
+    new Error('Dynamic migration final catalog does not match the reviewed revision')
+  if (table && (await inspectDynamicStorage(db, dialect, [table])).length) {
+    throw mismatch()
+  }
+  for (const step of steps) {
+    if (
+      (step.check.kind === 'table' || step.check.kind === 'rows') &&
+      !(await checkDynamicStep(db, dialect, step))
+    )
+      throw mismatch()
+  }
+}
+
+function archive(
+  input: PlanInput,
+  steps: DynamicStep[],
+  changes: DynamicChange[],
+  table: TableName,
+  columns?: readonly string[],
+  predicate?: ReturnType<typeof sql>,
+) {
+  const name = 'zlv_archive_' + digest([input.id, table.name, columns]).slice(0, 32)
+  const names = columns ? sql.join(columns.map((column) => sql.id(column))) : sql`*`
+  const query = sql`CREATE TABLE ${sql.id(name)} AS SELECT ${names} FROM ${qualified(table)} ${predicate ?? sql``}`
+  const statement = compiled(input.db, query)
+  steps.push({ statement, check: { kind: 'table', table: { name }, exists: true } })
+  changes.push({
+    kind: 'archive',
+    table: table.name,
+    archive: name,
+    retention: 'retain',
+    sql: [statement.sql],
+  })
+  return name
+}
+
+function delegatedRows(input: PlanInput, child: SchemaTable, tables: readonly SchemaTable[]) {
+  const definition = input.previous!
+  if (definition.spec.kind !== 'delegate') return undefined
+  const base = input.actual.schema.models[definition.spec.base]!
+  const mappedBase = base.attributes?.find(({ name }) => name === '@@map')?.args?.[0]?.value
+  const expectedTable = mappedBase && 'value' in mappedBase ? mappedBase.value : base.name
+  const link = child.foreignKeys.find(
+    (fk) => fk.targetTable === expectedTable && same(fk.columns, child.primaryKey),
+  )
+  const parent = link && tables.find((table) => tableKey(table) === tableKey(targetOf(link)))
+  const field = Object.values(base.fields).find((item) => item.isDiscriminator)
+  if (!parent || !field)
+    throw new Error('Unable to identify the physical delegate base and discriminator')
+  const mappedField = field.attributes?.find(({ name }) => name === '@map')?.args?.[0]?.value
+  const column = mappedField && 'value' in mappedField ? String(mappedField.value) : field.name
+  const value =
+    input.actual.schema.models[definition.modelName]?.delegateMap ?? definition.modelName
+  return { parent, column, value }
+}
+
+async function assertNoBaseReferences(
+  input: PlanInput,
+  rows: NonNullable<ReturnType<typeof delegatedRows>>,
+  child: SchemaTable,
+  catalogSchema: SchemaModel,
+  observed: SchemaModel,
+) {
+  const { db, dialect } = input
+  let live = observed
+  if (dialect === 'postgresql') {
+    if (input.applying) {
+      // Prevent concurrent foreign key creation and references while checking and deleting.
+      await sql`LOCK TABLE ${qualified(rows.parent)} IN EXCLUSIVE MODE`.execute(db)
+      live = await readCatalog(db, catalogSchema, [])
+    }
+    const base = sql`pg_catalog.to_regclass(pg_catalog.format('%I.%I', ${rows.parent.namespace}::text, ${rows.parent.name}::text))`
+    const { rows: secured } = await sql`SELECT 1 WHERE pg_catalog.row_security_active(${base})
+      OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+        WHERE contype = 'f' AND confrelid = ${base} AND pg_catalog.row_security_active(conrelid))`.execute(
+      db,
+    )
+    if (secured.length)
+      throw new Error('Delegate deletion requires an operator that can see all referenced rows')
+  }
+  if (dialect !== 'sqlite') {
+    const { rows: external } = await (
+      dialect === 'postgresql'
+        ? sql`SELECT 1 FROM pg_catalog.pg_constraint c
+          JOIN pg_catalog.pg_class t ON t.oid = c.confrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+          JOIN pg_catalog.pg_class source ON source.oid = c.conrelid
+          JOIN pg_catalog.pg_namespace s ON s.oid = source.relnamespace
+          WHERE c.contype = 'f' AND c.confdeltype IN ('c', 'n', 'd')
+          AND n.nspname = ${rows.parent.namespace} AND t.relname = ${rows.parent.name}
+          AND (c.conrelid = c.confrelid OR s.nspname NOT IN (${sql.join(live.namespaces)})) LIMIT 1`
+        : sql`SELECT 1 FROM information_schema.referential_constraints
+          WHERE unique_constraint_schema = ${rows.parent.namespace}
+          AND referenced_table_name = ${rows.parent.name}
+          AND delete_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
+          AND ((constraint_schema = unique_constraint_schema AND table_name = referenced_table_name)
+            OR constraint_schema NOT IN (${sql.join(live.namespaces)})) LIMIT 1`
+    ).execute(db)
+    if (external.length)
+      throw new Error(
+        'Delegate base may have inbound references through a self-referencing or external cascading foreign key',
+      )
+  }
+  for (const reference of incoming(live.tables, rows.parent)) {
+    if (tableKey(reference) === tableKey(child)) continue
+    for (const fk of reference.foreignKeys.filter(
+      (item) => tableKey(targetOf(item)) === tableKey(rows.parent),
+    )) {
+      const join = fk.columns.map(
+        (column, index) =>
+          sql`${sql.id('ref', column)} = ${sql.id('base', fk.targetColumns[index]!)}`,
+      )
+      const result = await sql`SELECT 1 FROM ${qualified(reference)} AS ${sql.id('ref')}
+        JOIN ${qualified(rows.parent)} AS ${sql.id('base')} ON ${sql.join(join, sql` AND `)}
+        WHERE ${sql.id('base', rows.column)} = ${rows.value} LIMIT 1`.execute(db)
+      if (result.rows.length)
+        throw new Error('Delegate base rows still have inbound references from ' + reference.name)
+    }
+  }
+}
+
+export async function planDynamicDdl(input: PlanInput) {
+  const { db, dialect, previous, next } = input
+  const targetNames = new Set(input.desired.tables.map(({ name }) => name))
+  const tables = [
+    ...input.desired.tables,
+    ...input.actual.tables.filter(({ name }) => !targetNames.has(name)),
+  ]
+  const namespaces = tables.flatMap((table) => [
+    ...(table.namespace ? [table.namespace] : []),
+    ...table.foreignKeys.flatMap(({ targetNamespace }) =>
+      targetNamespace ? [targetNamespace] : [],
+    ),
+  ])
+  const { aligned, live } = await catalog(db, {
+    ...model(dialect, tables, namespaces),
+    enums: input.desired.enums,
+  })
+  const tableName = (next ?? previous)!.tableName
+  const identity = aligned.tables.find(({ name }) => name === tableName)
+  if (!identity) throw new Error('Missing projected dynamic model: ' + tableName)
+  const target = next ? identity : undefined
+  const projected = input.actual.tables.find(({ name }) => name === tableName)
+  const old = live.tables.find((item) => tableKey(item) === tableKey(identity))
+  if (Boolean(old) !== Boolean(previous && !input.repair))
+    throw new Error(
+      'Dynamic table is missing or already belongs to another definition: ' + tableName,
+    )
+  if (
+    old &&
+    projected &&
+    (!same(
+      old.columns.map(({ name }) => name).sort(),
+      projected.columns.map(({ name }) => name).sort(),
+    ) ||
+      hasUnsupportedStorage(live, old))
+  ) {
+    throw new Error(
+      'Dynamic migration catalog changed after preview or differs from its active definition',
+    )
+  }
+  if (input.repair) {
+    for (const fk of identity.foreignKeys) {
+      const target = tableKey(targetOf(fk))
+      if (target !== tableKey(identity) && !live.tables.some((table) => tableKey(table) === target))
+        throw new Error(
+          'Cannot recreate dynamic table with a missing foreign key target: ' + target,
+        )
+    }
+    const mysqlReferences =
+      dialect === 'mysql' &&
+      (
+        await sql`SELECT 1
+      FROM information_schema.key_column_usage
+      WHERE referenced_table_schema = ${identity.namespace} AND referenced_table_name = ${identity.name}
+      LIMIT 1`.execute(db)
+      ).rows.length
+    if (mysqlReferences || incoming(live.tables, identity).length)
+      throw new Error(
+        'Cannot recreate dynamic table while existing tables reference it: ' + tableName,
+      )
+    const base = delegatedRows(input, identity, live.tables)
+    if (base) {
+      await assertNoBaseReferences(input, base, identity, aligned, live)
+      const { rows } = await sql`SELECT 1 FROM ${qualified(base.parent)}
+        WHERE ${sql.id(base.column)} = ${base.value} LIMIT 1`.execute(db)
+      if (rows.length)
+        throw new Error('Cannot recreate a delegate child while matching base rows remain')
+    }
+  }
+  const steps: DynamicStep[] = []
+  const changes: DynamicChange[] = []
+  const archives: string[] = []
+  if (old && !target) {
+    if (incoming(live.tables, old).length)
+      throw new Error('Dynamic model still has inbound foreign keys: ' + tableName)
+    const retention = retentionFor('table', input.defaultRetention, input.retention)
+    const base = delegatedRows(input, old, live.tables)
+    if (base) await assertNoBaseReferences(input, base, old, aligned, live)
+    if (retention === 'retain') {
+      archives.push(archive(input, steps, changes, old))
+      if (base)
+        archives.push(
+          archive(
+            input,
+            steps,
+            changes,
+            base.parent,
+            undefined,
+            sql`WHERE ${sql.id(base.column)} = ${base.value}`,
+          ),
+        )
+    }
+    const drop = compiled(db, tableSchema(db, old).dropTable(old.name))
+    steps.push({ statement: drop, check: { table: old, kind: 'table', exists: false } })
+    changes.push({ kind: 'drop-table', table: tableName, retention, sql: [drop.sql] })
+    if (base) {
+      const deletion = compiled(
+        db,
+        sql`DELETE FROM ${qualified(base.parent)} WHERE ${sql.id(base.column)} = ${base.value}`,
+      )
+      steps.push({
+        statement: deletion,
+        check: {
+          table: base.parent,
+          kind: 'rows',
+          column: base.column,
+          value: base.value,
+          exists: false,
+        },
+      })
+      changes.push({
+        kind: 'delete-delegate-rows',
+        table: base.parent.name,
+        retention,
+        sql: [deletion.sql],
+      })
+    }
+    return { steps, changes, archives }
+  }
+  if (!target) throw new Error('Missing projected dynamic model: ' + tableName)
+  if (old && !compatibleColumns(old, target, dialect)) {
+    throw new Error('Changing dynamic field types or nullability requires an explicit migration')
+  }
+  const dropped =
+    old?.columns
+      .filter(({ name }) => !target.columns.some((column) => column.name === name))
+      .map(({ name }) => name) ?? []
+  const retention = retentionFor('column', input.defaultRetention, input.retention)
+  if (old && dropped.length && retention === 'retain') {
+    archives.push(archive(input, steps, changes, old, [...old.primaryKey, ...dropped]))
+  }
+  if (
+    old &&
+    target.columns.some(
+      (column) => !column.nullable && !old.columns.some(({ name }) => name === column.name),
+    )
+  ) {
+    const { rows } = await sql`SELECT 1 FROM ${qualified(old)} LIMIT 1`.execute(db)
+    if (rows.length) throw new Error('New dynamic fields must be nullable on populated tables')
+  }
+
+  // Static migrations own schemas and enum types. Supply their metadata only to render columns.
+  const from = withoutNamespaces(aligned, old ? [old] : [])
+  const to = withoutNamespaces(aligned, [target])
+  const plan = buildChangeSet(from, to, { db })
+  if (
+    plan.blockers.length > 0 &&
+    dialect === 'sqlite' &&
+    old &&
+    plan.blockers.every(({ code }) =>
+      [
+        'SQLITE_FOREIGN_KEY',
+        'FOREIGN_KEY_REWRITE',
+        'SQLITE_TABLE_REWRITE',
+        'COLUMN_REWRITE',
+        'COLUMN_BACKFILL',
+      ].includes(code),
+    )
+  ) {
+    const { rows: blockers } = await sql`SELECT type FROM sqlite_schema
+      WHERE (type = 'trigger' AND tbl_name = ${old.name}) OR
+      (type = 'table' AND name <> ${old.name} AND EXISTS (
+        SELECT 1 FROM pragma_foreign_key_list(sqlite_schema.name) AS fk WHERE fk."table" = ${old.name} COLLATE NOCASE
+      )) LIMIT 1`.execute(db)
+    if (blockers.length)
+      throw new Error('SQLite cannot rebuild a dynamic table with triggers or inbound foreign keys')
+    const replacement = {
+      ...target,
+      name: 'zlv_rebuild_' + digest(input.id).slice(0, 24),
+      indexes: [],
+    }
+    const create = buildChangeSet(
+      withoutNamespaces(aligned, []),
+      withoutNamespaces(aligned, [replacement]),
+      { db },
+    )
+    const retained = target.columns.filter((item) =>
+      old.columns.some(({ name }) => name === item.name),
+    )
+    const retainedSql = sql.join(retained.map(({ name }) => sql.id(name)))
+    const dataCopy = compiled(
+      db,
+      sql`INSERT INTO ${qualified(replacement)} (${retainedSql}) SELECT ${retainedSql} FROM ${qualified(old)}`,
+    )
+    const drop = compiled(db, tableSchema(db, old).dropTable(old.name))
+    const rename = compiled(
+      db,
+      tableSchema(db, replacement).alterTable(replacement.name).renameTo(old.name),
+    )
+    const indexes = buildChangeSet(withoutNamespaces(aligned, [{ ...target, indexes: [] }]), to, {
+      db,
+    })
+    if (create.blockers.length || indexes.blockers.length)
+      throw new Error('SQLite dynamic rebuild cannot preserve constraints')
+    const statements = [
+      ...create.operations.flatMap(({ up }) => up),
+      dataCopy,
+      drop,
+      rename,
+      ...indexes.operations.flatMap(({ up }) => up),
+    ]
+    for (const statement of statements)
+      steps.push({ statement, check: { table: target, kind: 'table', exists: true } })
+    changes.push({
+      kind: 'rebuild-table',
+      table: tableName,
+      columns: dropped,
+      retention,
+      sql: statements.map((item) => item.sql),
+    })
+  } else {
+    if (plan.blockers.length)
+      throw new Error(plan.blockers.map(({ message }) => message).join('\n'))
+    for (const operation of plan.operations) {
+      const check = changeCheck(operation, old, target)
+      for (const statement of operation.up) steps.push({ statement, check })
+      changes.push({
+        kind: operation.kind,
+        table: tableName,
+        ...(operation.kind === 'drop-column' ? { columns: dropped, retention } : {}),
+        sql: operation.up.map((item) => item.sql),
+      })
+    }
+  }
+  return { steps, changes, archives }
+}

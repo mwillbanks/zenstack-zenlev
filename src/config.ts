@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ClientFactory, HashAlgorithm, ZenlevConfig } from './types'
+import { validateDynamicConfig } from './dynamic/definition'
 
 const configNames = ['zenlev.config.ts', 'zenlev.config.js', 'zenlev.config.json']
 const nested = ['store', 'namespaces', 'diff', 'hashing', 'telemetry', 'lint'] as const
@@ -144,6 +145,7 @@ export async function loadProjectConfig(
   const dedicated = dedicatedPath ? await dedicatedLayer(dedicatedPath) : {}
   const combined = merge(merge(fromPackage, dedicated), { ...overrides })
   validate(combined)
+  validateDynamicConfig(combined.dynamicModels as ZenlevConfig['dynamicModels'])
   if (
     options.loadClientModule !== false &&
     !(options.lintCatalogConnection && (combined.lint as ZenlevConfig['lint'])?.catalog?.connect) &&

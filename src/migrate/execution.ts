@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { CommandContext } from '../engine'
-import type { PlannedMigrationHandler } from '../plugins'
+import type { PlannedMigrationHandler, WritePlan } from '../plugins'
 import { baselineMode, buildGraph, planMigrations, type MigrationGraph } from './graph'
 import { discoverMigrations, verifyMigrationFile, type LoadedMigration } from './files'
 import { createStore, type MigrationStore, type RecoveryOptions } from './store'
@@ -27,6 +27,40 @@ export function database(context: CommandContext) {
 interface ExecutionOptions {
   readonly report?: Reporter
   readonly now?: () => number
+  readonly registry?: (session: DatabaseSession) => Promise<RegistryMigration>
+}
+
+/** Internal executable source for one immutable, registry-owned migration revision. */
+export interface RegistryMigration {
+  readonly migration: LoadedMigration
+  readonly writePlan?: WritePlan
+  verify(session: DatabaseSession): Promise<void>
+  up(context: MigrationCtx, session: DatabaseSession): Promise<void>
+  finalize?(session: DatabaseSession): Promise<void>
+}
+
+export function applyRegistryMigration(
+  context: CommandContext,
+  load: (session: DatabaseSession) => Promise<RegistryMigration>,
+): Promise<ApplyResult> {
+  return apply(context, {}, { registry: load })
+}
+
+function registryOwned(migration: MigrationIdentity | { custom?: MigrationIdentity['custom'] }) {
+  return migration.custom?.zenlevDynamic === true
+}
+
+function assertFileNamespace(context: CommandContext, migrations: readonly LoadedMigration[]) {
+  const dynamic = context.config.dynamicModels
+  if (
+    migrations.some(
+      (migration) =>
+        registryOwned(migration) ||
+        (dynamic && migration.namespace === (dynamic.namespace ?? 'zenlev-dynamic')),
+    )
+  ) {
+    throw new Error('Registry-owned migrations must be managed through dynamicModels')
+  }
 }
 
 function summaryError(error: unknown): string {
@@ -82,8 +116,33 @@ export async function apply(
 
   const readPlan = (session: DatabaseSession) =>
     reporter.span('zenlev.plan', async () => {
-      const local = await discoverMigrations(context.config.migrationsDir, context.config.hashing)
+      const files = await discoverMigrations(context.config.migrationsDir, context.config.hashing)
+      assertFileNamespace(context, files)
+      const registry = await runtime.registry?.(session)
+      if (registry) {
+        if (
+          !registryOwned(registry.migration) ||
+          registry.migration.baseline ||
+          registry.migration.rollback
+        ) {
+          throw new Error(
+            'Registry migrations require dynamic ownership without baseline or rollback metadata',
+          )
+        }
+        await registry.verify(session)
+      }
+      const local = registry ? [...files, registry.migration] : files
       const history = await store.read(session)
+      const registryIds = new Set(
+        history.filter((record) => registryOwned(record.meta)).map((record) => record.meta.id),
+      )
+      if (
+        files.some(
+          (file) => registryIds.has(file.id) || file.supersedes?.some((id) => registryIds.has(id)),
+        )
+      ) {
+        throw new Error('A file migration cannot replace or supersede registry-owned history')
+      }
       await plugins.storeRead(
         history.map(({ meta, hash, status }) => ({
           id: meta.id,
@@ -96,7 +155,10 @@ export async function apply(
         local.map(({ up: _up, down: _down, ...identity }) => identity),
         history,
       )
-      const original = planMigrations(graph, options, adapter.transactionalDdl, adapter.dialect)
+      const selection = registry
+        ? { namespace: [registry.migration.namespace], only: [registry.migration.id] }
+        : options
+      const original = planMigrations(graph, selection, adapter.transactionalDdl, adapter.dialect)
       const initial =
         adapter.dialect === 'mysql' && original.migrations.length > 0
           ? {
@@ -114,7 +176,12 @@ export async function apply(
       const plan = await plugins.plan(initial, (proposal) =>
         validateReplacement(initial, proposal, graph),
       )
-      return { local: new Map(local.map((migration) => [migration.id, migration])), graph, plan }
+      return {
+        local: new Map(local.map((migration) => [migration.id, migration])),
+        graph,
+        plan,
+        registry,
+      }
     })
 
   if (options.dryRun || options.planOnly) {
@@ -123,8 +190,13 @@ export async function apply(
   }
 
   return store.withLock(async (owner) => {
-    const { graph, local, plan } = await readPlan(adapter.root)
+    const { graph, local, plan, registry } = await readPlan(adapter.root)
     if (plan.blockers.length > 0) return { plan, migrations: [], status: 'failed' }
+    if (registry && plan.migrations.length === 0) {
+      const previous = graph.nodes.get(registry.migration.id)?.record
+      const applied = previous?.status === 'applied' && previous.hash === registry.migration.hash
+      return { plan, migrations: [], status: applied ? 'ok' : 'failed' }
+    }
     const handlers: PlannedMigrationHandler[] = []
     if (plugins.hasBeforeWrite) {
       for (const identity of plan.migrations) {
@@ -141,7 +213,7 @@ export async function apply(
       }
     }
     const diagnostics = await plugins.beforeWrite(
-      { command: 'migrate apply', handlers },
+      registry?.writePlan ?? { command: 'migrate apply', handlers },
       { config: context.config, adapter },
     )
     const findings = diagnostics.length ? { diagnostics } : {}
@@ -198,7 +270,11 @@ export async function apply(
         const start = now()
         let attempted = false
         try {
-          await verifyMigrationFile(migration, context.config.hashing)
+          const verify = () =>
+            registry && migration.id === registry.migration.id
+              ? registry.verify(session)
+              : verifyMigrationFile(migration, context.config.hashing)
+          await verify()
           const reversals = await loadReversals(migration, graph, local, context)
           const scoped = migrationContext(session, identity, true)
           if (!(await plugins.beforeMigration(scoped))) {
@@ -206,7 +282,7 @@ export async function apply(
             results.push({ id: identity.id, status: 'skipped', durationMs: elapsed(now, start) })
             continue
           }
-          await verifyMigrationFile(migration, context.config.hashing)
+          await verify()
           await store.start(session, owner, executed, randomUUID())
           attempted = true
           await reporter.span('zenlev.migration', async (span) => {
@@ -215,17 +291,28 @@ export async function apply(
               await reversal.down!(plugins.scope(migrationContext(session, reversal, true)))
             }
             if (!migration.baseline || baselineMode(graph, migration) === 'bootstrap') {
-              await migration.up(plugins.scope(scoped))
+              if (registry && migration.id === registry.migration.id) {
+                await registry.up(plugins.scope(scoped), session)
+              } else {
+                await migration.up(plugins.scope(scoped))
+              }
             }
           })
           const durationMs = elapsed(now, start)
-          await store.apply(
-            session,
-            owner,
-            executed,
-            reversals.map(({ id }) => id),
-            durationMs,
-          )
+          const complete = async (completionSession: DatabaseSession) => {
+            if (registry && migration.id === registry.migration.id) {
+              await registry.finalize?.(completionSession)
+            }
+            await store.apply(
+              completionSession,
+              owner,
+              executed,
+              reversals.map(({ id }) => id),
+              durationMs,
+            )
+          }
+          if (registry && !plan.transactional) await adapter.transaction(complete)
+          else await complete(session)
           reversed.push(...reversals.map(({ up: _up, down: _down, ...reversal }) => reversal))
           results.push({ id: identity.id, status: 'applied', durationMs })
         } catch (error) {
@@ -271,10 +358,11 @@ export async function apply(
     for (const warning of runtimeWarnings) await plugins.warning(warning)
     const applied = plan.migrations.filter(({ id }) => actual.get(id)?.status === 'applied')
     if (applied.length > 0) await plugins.storeWrite({ applied, rolledBack: reversed })
+    const skippedRegistry = registry && actual.get(registry.migration.id)?.status === 'skipped'
     return {
       plan: { ...plan, warnings: [...plan.warnings, ...runtimeWarnings] },
       migrations,
-      status: rolledBack ? 'failed' : failed.size === 0 ? 'ok' : 'partial',
+      status: rolledBack || skippedRegistry ? 'failed' : failed.size === 0 ? 'ok' : 'partial',
       ...findings,
     }
   })
@@ -337,6 +425,10 @@ export async function resolveHash(context: CommandContext, options: ResolveOptio
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
   return store.withLock(async (owner) => {
+    const record = (await store.read()).find((item) => item.meta.id === options.id)
+    if (record && registryOwned(record.meta)) {
+      throw new Error('Registry-owned hashes must be managed through dynamicModels')
+    }
     const local = await discoverMigrations(context.config.migrationsDir, context.config.hashing)
     const migration = local.find((item) => item.id === options.id)
     if (!migration)
@@ -366,6 +458,10 @@ export async function reshapeHash(context: CommandContext, options: ReshapeOptio
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
   return store.withLock(async (owner) => {
+    const record = (await store.read()).find((item) => item.meta.id === options.id)
+    if (record && registryOwned(record.meta)) {
+      throw new Error('Registry-owned hashes must be managed through dynamicModels')
+    }
     if (options.accept) {
       await store.acceptHash(adapter.root, owner, options.id, options.accept, audit(options))
       return { id: options.id, added: options.accept }
@@ -377,5 +473,12 @@ export async function reshapeHash(context: CommandContext, options: ReshapeOptio
 
 export async function recover(context: CommandContext, options: RecoveryOptions) {
   const adapter = database(context)
-  await createStore(adapter, context.config.store).recover(options)
+  const store = createStore(adapter, context.config.store)
+  if (options.action !== 'release-lock') {
+    const record = (await store.read()).find((item) => item.meta.id === options.id)
+    if (record && registryOwned(record.meta)) {
+      throw new Error('Registry-owned attempts require dynamicModels recovery')
+    }
+  }
+  await store.recover(options)
 }

@@ -1,0 +1,275 @@
+---
+title: 'Dynamic Models'
+description: 'Register standalone runtime tables or ZenStack delegate models with the shared migration engine.'
+---
+
+Dynamic models are an opt-in feature for applications that need to add database models at runtime. Publish definitions with a fluent builder or JSON. Zenlev saves them in the registry and applies them with `sync()`. You can also stage and apply an exact migration revision. The runtime client is generated for the active revision.
+
+Start with the [runnable PostgreSQL example](./dynamic-models/quickstart). Then use [the operator API and synchronization guide](./dynamic-models/operations) and [permissions and policies](./dynamic-models/permissions) when deploying.
+
+Zenlev supports two shapes:
+
+| Model kind   | Storage                                                                          | Query behavior                                                                               |
+| ------------ | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `standalone` | A table with its own generated string ID. It has no base model or discriminator. | Query it with `getDynamicModel(key)`. It appears only through its declared relations.        |
+| `delegate`   | A child table linked to an approved static ZenStack `@@delegate` base.           | Query it directly or through base queries and relations, alongside static delegate children. |
+
+A standalone model does not need a base table. Delegation is a separate option for models that should participate in a static model family's polymorphic queries.
+
+## Enable the feature
+
+Configure `dynamicModels` and initialize its registry once in each database environment. The feature remains disabled when this setting is absent. The registry table defaults to `_zenlev_dynamic_models`; use `tableName` to select another valid identifier. The migration namespace defaults to `zenlev-dynamic`.
+
+Install `@zenstackhq/sdk` and `@zenstackhq/schema` at the same compatible version as your ZenStack ORM. Zenlev uses the SDK to compile the registered definitions. It does not require a new ZenStack runtime plugin or write generated files into your project.
+
+```ts
+// zenlev.config.ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  env: 'development',
+  createClient: createZenStackClient,
+  migrationsDir: 'migrations',
+  dynamicModels: {
+    schema: './zenstack/schema.zmodel',
+    tableName: '_zenlev_dynamic_models',
+    namespace: 'zenlev-dynamic',
+    bases: ['Content'], // Omit this for standalone-only applications.
+    relationTargets: ['Category'],
+    retention: { default: 'destroy', column: 'retain' },
+    clientOptions: (schema, env) => createRuntimeClientOptions(schema, env),
+  },
+})
+```
+
+`clientOptions` supplies the dialect and options for the ZenStack client that Zenlev creates. Include `PolicyPlugin` only if the application uses ZenStack Access Policies. Dynamic registration does not install or require it.
+
+Open the programmatic API for the intended environment, then initialize the registry as an explicit deployment step. This creates control metadata; it does not register an application model.
+
+```ts
+import { createZenlev } from '@mwillbanks/zenstack-zenlev'
+
+const zenlev = await createZenlev({ env: 'staging' })
+try {
+  await zenlev.dynamicModels.init()
+} finally {
+  await zenlev.close()
+}
+```
+
+The environment comes from the same Zenlev client factory and database configuration as ordinary migrations. A delegate child and its base must use the same database. Dynamic registrations use the migration ledger in that environment and the dedicated namespace. `zenlev.migrate.apply()` remains the programmatic API for checked-in migration files; it does not apply dynamic registrations. Use `dynamicModels.sync()` to deploy saved definitions or `dynamicModels.apply(plan)` to apply one exact preview.
+
+## Registration and query flow
+
+The ZenStack SDK compiles the active ZModel and registered definitions into logical ORM metadata and physical table shapes. Zenlev applies the physical changes and records the revision through its migration engine. The runtime opens a transaction, pins the active revision, and binds optional PostgreSQL request identity before the callback runs.
+
+```text title="Registration lifecycle in Mermaid"
+sequenceDiagram
+    participant App as Application
+    participant Lev as Zenlev
+    participant SDK as ZenStack SDK
+    participant DB as Database
+    participant ORM as ZenStack Runtime
+    App->>Lev: Save builder or published JSON
+    Lev->>SDK: Validate the desired schema
+    Lev->>DB: Store the desired definition
+    App->>Lev: Sync the selected environment
+    Lev->>DB: Read saved definitions
+    Lev->>SDK: Compile the next model revision
+    Lev->>DB: Run migration and activate revision
+    App->>Lev: Open scoped client callback
+    Lev->>ORM: Open transaction for active schema
+    ORM->>DB: Pin revision and bind optional identity
+    ORM->>DB: Query with optional policies and database RLS
+```
+
+| Type                                         | Role                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `DynamicModelsConfig`                        | Selects the registry, namespace, allowed bases, and optional policy hooks.     |
+| `DynamicActor` and `DynamicModelKey`         | Identify the authorized operator and a shared or owner-scoped definition.      |
+| `DynamicModelJSON` and `DynamicModelBuilder` | Publish model definitions from JSON or fluent schema operations.               |
+| `DynamicSyncResult`                          | Reports applied plans, empty repairs, and remaining saved work.                |
+| `DynamicModelSpec`                           | Describes a standalone or delegated model with fields, indexes, and relations. |
+| `DynamicModelPlan` and `DynamicRevision`     | Describe a preview and identify the exact revision to apply.                   |
+| `DynamicClient` and `DynamicDelegate`        | Expose scoped ZenStack queries inside `withClient`.                            |
+
+## Register a standalone model
+
+The scope identifies who may administer and look up the **definition**. A shared definition is available to authorized application code. A tenant-owned definition is scoped to the owner key supplied by trusted server code. This key does not create a tenant column or automatically filter data rows.
+
+```ts
+const actor = {
+  id: session.userId,
+  owners: [session.workspaceKey],
+}
+const admin = zenlev.dynamicModels.forActor(actor)
+const ticket = {
+  name: 'CustomTicket',
+  scope: { kind: 'tenant', owner: session.workspaceKey },
+} as const
+
+const plan = await admin.createDynamicModel(ticket, {
+  kind: 'standalone',
+  fields: {
+    workspaceKey: { type: 'String' },
+    subject: { type: 'String' },
+  },
+  indexes: [['workspaceKey']],
+})
+
+// Inspect plan.changes before applying this exact revision.
+const result = await admin.apply({ id: plan.id, revision: plan.revision })
+if (result.status !== 'ok') throw new Error('Dynamic model migration did not complete')
+
+const tickets = await admin.withClient(session.auth, (db) =>
+  db.getDynamicModel(ticket).findMany({
+    where: { workspaceKey: session.workspaceKey },
+  }),
+)
+```
+
+The application chooses whether to add a scope field and how to filter it. Without an Access Policy plugin or PostgreSQL RLS policy, the application must constrain all tenant-facing reads and writes itself. This includes queries through static models, base delegates, and nested relations. Registry ownership checks do not enforce row authorization.
+
+```text title="Query authorization in Mermaid"
+flowchart TD
+    A[Trusted application code] --> B[Pin the active model revision]
+    B --> C[Check model and relation scopes]
+    C --> D{Policy plugin installed}
+    D -->|Yes| E[Evaluate ZenStack access policies]
+    D -->|No| F[Send the query to the database]
+    E -->|Allowed| F
+    F --> G{PostgreSQL RLS configured}
+    G -->|Yes| H[Enforce database row policies]
+    G -->|No| I[Use application supplied query constraints]
+```
+
+The generated `id` field is reserved on standalone models. Model definitions support `String`, `Int`, `Boolean`, and `DateTime` fields. Use optional indexes and relations to approved static models or active dynamic models. Relations use optional foreign keys and can define `fields` and `references`. Nested dynamic writes are not supported.
+
+## Allow relation targets
+
+By default, dynamic definitions cannot reference static models. In your `dynamicModels` configuration, list model names with `relationTargets: ['Category']` or allow all supported static models with `relationTargets: '*'`. The wildcard uses model names from your ZModel schema, not arbitrary database tables or views.
+
+```ts
+// In the dynamic model specification:
+relations: [{ name: 'category', target: { kind: 'static', model: 'Category' } }]
+```
+
+The wildcard does not change dynamic target scoping. Shared definitions can reference shared targets. Tenant-owned definitions can reference shared targets and targets owned by the same tenant. It also does not change `bases`, grant database privileges, or authorize reads and writes to linked rows.
+
+## Register a delegated model
+
+Delegation requires a static base declared with `@@delegate` and listed in `dynamicModels.bases`. Its discriminator must be a `String` field. Zenlev compiles the active ZenStack schema with the dynamic child, so native base queries and inverse relations can include it.
+
+```prisma
+model Content {
+  id        String @id @default(cuid())
+  type      String
+  title     String
+
+  @@delegate(type)
+  @@allow('read', true)
+}
+```
+
+```ts
+const blogPost = { name: 'BlogPost', scope: { kind: 'shared' } } as const
+const plan = await zenlev.dynamicModels
+  .forActor({ id: 'schema-operator', shared: true })
+  .createDynamicModel(blogPost, {
+    kind: 'delegate',
+    base: 'Content',
+    fields: { slug: { type: 'String' } },
+  })
+
+await zenlev.dynamicModels
+  .forActor({ id: 'schema-operator', shared: true })
+  .apply({ id: plan.id, revision: plan.revision })
+
+const posts = await zenlev.dynamicModels.withClient(session.auth, (db) =>
+  db.getDynamicModel(blogPost).findMany(),
+)
+```
+
+The discriminator uses the generated `modelName` from `dynamicModels.status()`, not the registration name `BlogPost`. Base queries use that runtime string, which cannot become a new compile-time TypeScript union member. Continue to use explicit tenant filters unless the application has configured an enforcing policy layer.
+
+## Access Policies and row security
+
+ZenStack Access Policies are optional. Zenlev preserves the plugins returned by `clientOptions`; it does not add `PolicyPlugin`. When the application installs that plugin, ZenStack evaluates policies on ORM queries. Delegated models use the base model's policy behavior. For standalone models, provide trusted ZModel policy rules with `dynamicModels.policies`:
+
+```ts
+const dynamicModels = {
+  policies: (definition) =>
+    definition.key.scope.kind === 'tenant'
+      ? ["@@allow('all', auth() != null && auth().workspaceKey == workspaceKey)"]
+      : [],
+}
+```
+
+A policy string is application configuration, never registration input. Rules do nothing unless the generated client also uses ZenStack's policy plugin. Choose a predicate and auth shape that match the application's schema; Zenlev does not impose a tenant field or auth syntax.
+
+For PostgreSQL, applications can separately configure native row-level security in `postgresRls.migrate`. This trusted hook receives the current environment, a transactional Kysely connection, the previous and next definition, and the reviewed changes. Use it to issue application-owned grants and policies before the model revision activates. Write predicates for the actual application data model. For example, a standalone table may use a scope column:
+
+```ts
+postgresRls: {
+  async migrate({ db, next, changes }) {
+    const table = next?.tableName
+    if (!table) return
+    const policy = sql.id('workspace_scope')
+    const relation = sql.id(table)
+    const predicate = sql`${sql.id('workspaceKey')} = current_setting('app.workspace_key', true)`
+    await sql`ALTER TABLE ${relation} ENABLE ROW LEVEL SECURITY`.execute(db)
+    await sql`DROP POLICY IF EXISTS ${policy} ON ${relation}`.execute(db)
+    await sql`CREATE POLICY ${policy} ON ${relation}
+      USING (${predicate}) WITH CHECK (${predicate})`.execute(db)
+  },
+  async bind(db, auth) {
+    const workspaceKey = requireWorkspace(auth)
+    await sql`select set_config('app.workspace_key', ${workspaceKey}, true)`.execute(db)
+  },
+}
+```
+
+For a delegated model, apply suitable policies to both the base table (which owns common fields) and the child table (which owns subtype fields). If a policy reads request identity from connection state, set it within the same data transaction using `postgresRls.bind`. If policies use database roles instead, author the grants and role-specific policies in the migration hook. Test effective behavior under the application's data role: PostgreSQL table owners and `BYPASSRLS` roles bypass ordinary row-security policies unless configured otherwise.
+
+For example, if the static `Content` table owns `workspaceKey`, the application can protect that table directly and check the parent row from the delegated child policy:
+
+```ts
+const contentTable = 'content' // The table's configured physical name.
+const child = sql.id(next.tableName)
+const parent = sql.id(contentTable)
+const parentScope = sql`EXISTS (
+  SELECT 1 FROM ${parent} AS content
+  WHERE content.id = ${sql.id(next.tableName, 'id')}
+    AND ${sql.id('content', 'workspaceKey')} = current_setting('app.workspace_key', true)
+)`
+
+// Configure RLS on both relations inside postgresRls.migrate.
+await enableContentPolicy(db, contentTable)
+await enableChildPolicy(db, child, parentScope)
+```
+
+PostgreSQL RLS is optional and specific to PostgreSQL. SQLite and MySQL do not gain native row security from dynamic model registration. ZenStack policies are also optional. When neither is enabled, the application owns row-level authorization on every query path.
+
+Grant the runtime database role only the required registry reads for request setup. Reserve registry writes and schema DDL for the trusted registration and migration role. Do not grant application CRUD access to the registry control state.
+
+## Evolve, retain, and recover
+
+The builder saves desired definitions for `sync()`. The low-level create, update, and delete methods stage exact previews instead. Review `plan.changes`, then apply the exact `id` and `revision`. Dynamic changes use the active Zenlev environment and shared migration ledger, under a dedicated namespace; ordinary file-based applies do not select staged revisions. Check `dynamicModels.status()` for active definitions and pending plans.
+
+Schema changes can add or remove supported fields, indexes, and relations. New fields must be nullable when adding them to populated tables. Use reviewed migrations for backfills, renames, and type changes. Block model deletion while references remain.
+
+Retention defaults to `destroy`. Resolve a requested value in this order:
+
+1. Operation-level table or column override.
+2. Operation-level default.
+3. Configured table or column override.
+4. Configured global default.
+5. `destroy`.
+
+Choose `retain` to archive dropped values with stable row IDs or archive removed table data. A delegated deletion affects the selected child and its matching base rows, not other discriminator values. Zenlev blocks external cascading foreign keys to the base when it cannot verify their references. Your application owns archive grants. Use explicit grants for application data tables; broad schema-wide grants or default privileges can expose newly created archives even when you do not grant them by name. Keep registry writes, DDL, and archive reads restricted to the operator role.
+
+PostgreSQL and SQLite support transactional DDL. MySQL DDL may commit before a migration finishes. Zenlev keeps an operation journal and fences requests during an incomplete schema change. After interruption, inspect the catalog and journal, then use the reported plan and evidence with `dynamicModels.recover()`. Do not retry ambiguous DDL blindly. Recovery requires explicit operator evidence and verifies the attempted revision before clearing its fence.
+
+Code that uses a separate client or writes directly to these tables does not participate in the revision fence. Coordinate those writers with dynamic schema changes, especially when removing delegated rows on MySQL.
+
+See [Namespaces and environments](./guides/namespaces) for routing. See [Programmatic API](./reference/api) for file-based migrations and the shared command service.

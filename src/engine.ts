@@ -17,6 +17,8 @@ import { squash, type SquashOptions, type SquashResult } from './migrate/baselin
 import { createDiffMigration, push, type PushOptions, type PushResult } from './schema/commands'
 import type { RecoveryOptions } from './migrate/store'
 import { loadProjectConfig, type ResolvedProjectConfig } from './config'
+import { createDynamicModels } from './dynamic/service'
+import type { DynamicModels } from './dynamic/types'
 import type {
   ApplyOptions,
   ApplyResult,
@@ -62,6 +64,7 @@ export type ZenlevMigrationContext<Config> = MigrationCtx<
 
 export interface Zenlev<Context extends object = any> {
   readonly environment: Environment
+  readonly dynamicModels: DynamicModels
   defineMigration(definition: MigrationDefinition<Context>): MigrationDefinition<Context>
   readonly db: {
     push(options?: PushOptions): Promise<PushResult>
@@ -138,6 +141,7 @@ export async function createCommandService(overrides: ZenlevConfig, configPath?:
 
   return {
     environment: env,
+    config,
     run<T>(
       command: (context: CommandContext) => T | Promise<T>,
       info: CommandInfo = { name: 'api', args: [], options: {} },
@@ -190,10 +194,13 @@ export async function createZenlev<const Config extends ZenlevConfig = {}>(
     options: object,
     command: (context: CommandContext) => T | Promise<T>,
   ) => service.run(command, { name, options: { ...options }, args: [] })
+  const dynamic = createDynamicModels(dispatch, service.config.dynamicModels)
+  let closed: Promise<void> | undefined
   return {
     environment: service.environment,
     defineMigration,
-    close: service.close,
+    dynamicModels: dynamic.models,
+    close: () => (closed ??= service.close().finally(dynamic.close)),
     db: {
       push: (options = {}) => dispatch('db push', options, (context) => push(context, options)),
     },

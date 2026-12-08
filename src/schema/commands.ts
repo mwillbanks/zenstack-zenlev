@@ -8,8 +8,14 @@ import { authorMigration, type AuthorMigrationInput } from '../migrate/files'
 import { alignCatalogSchema, readCatalog } from './catalog'
 import { buildChangeSet, type SchemaChangeSet, type SqlStatement } from './diff'
 import { readStatementEvidence } from './diff/evidence'
-import { loadResolvedZModel, loadSchemaModel, projectResolvedZModel } from './model'
+import {
+  loadResolvedZModel,
+  loadSchemaModel,
+  projectResolvedZModel,
+  type SchemaModel,
+} from './model'
 import { createStore } from '../migrate/store'
+import { dynamicCatalogExclusions } from '../dynamic/service'
 import type { MigrationIdentity } from '../types'
 
 export interface DropOptions {
@@ -129,9 +135,32 @@ function sourceOptions(
   }
 }
 
-function exclusions(context: CommandContext) {
+async function schemaCatalog(context: CommandContext, target: SchemaModel, excludeViews: boolean) {
   const store = createStore(database(context), context.config.store)
-  return [...store.tables, { name: '_prisma_migrations' }, { name: '_Migration' }]
+  const managed = await dynamicCatalogExclusions(context)
+  const exclusions = [
+    ...store.tables,
+    { name: '_prisma_migrations' },
+    { name: '_Migration' },
+    ...managed.filter((table) => !('preserve' in table)),
+  ]
+  const preserved = managed.filter((table) => 'preserve' in table)
+  const live = await readCatalog(
+    database(context).root.physical,
+    target,
+    exclusions,
+    excludeViews,
+    preserved,
+  )
+  const managedTable = (table: SchemaModel['tables'][number]) =>
+    preserved.some(
+      ({ name, namespace }) =>
+        name === table.name && (namespace === undefined || namespace === table.namespace),
+    )
+  return {
+    live: { ...live, tables: live.tables.filter((table) => !managedTable(table)) },
+    preservedTables: live.tables.filter(managedTable),
+  }
 }
 
 export async function push(context: CommandContext, options: PushOptions): Promise<PushResult> {
@@ -145,13 +174,16 @@ export async function push(context: CommandContext, options: PushOptions): Promi
     if (adapter.dialect !== desired.dialect)
       throw new Error('ZModel provider does not match the configured client')
     const target = await alignCatalogSchema(physical, desired)
-    const live = await readCatalog(physical, target, exclusions(context), excludeViews)
-    return { live, target, source }
+    return { ...(await schemaCatalog(context, target, excludeViews)), target, source }
   }
   const compare = (
-    { live, target }: Awaited<ReturnType<typeof snapshot>>,
+    { live, target, preservedTables }: Awaited<ReturnType<typeof snapshot>>,
     drops?: readonly string[],
-  ) => buildChangeSet(live, target, changeSettings(physical, options, drops, excludeViews))
+  ) =>
+    buildChangeSet(live, target, {
+      ...changeSettings(physical, options, drops, excludeViews),
+      preservedTables,
+    })
   const initial = compare(await snapshot())
   if (options.dryRun || options.sql) return { status: 'planned', changes: initial }
   if (initial.blockers.length > 0) return { status: 'blocked', changes: initial }
@@ -242,18 +274,26 @@ export async function createDiffMigration(
     if (adapter.dialect !== baseline.dialect)
       throw new Error('ZModel provider does not match the configured client')
     const from = await alignCatalogSchema(physical, baseline)
+    const catalog =
+      options.toDb || context.config.dynamicModels
+        ? await schemaCatalog(context, from, excludeViews)
+        : undefined
     const current = options.toDb
-      ? await readCatalog(physical, from, exclusions(context), excludeViews)
+      ? catalog!.live
       : await alignCatalogSchema(
           physical,
           await loadSchemaModel(sourceOptions(context, excludeViews)),
         )
-    return { from, current }
+    return { from, current, preservedTables: catalog?.preservedTables ?? [] }
   }
   const compare = (
-    { from, current }: Awaited<ReturnType<typeof snapshot>>,
+    { from, current, preservedTables }: Awaited<ReturnType<typeof snapshot>>,
     drops?: readonly string[],
-  ) => buildChangeSet(from, current, changeSettings(physical, options, drops, excludeViews))
+  ) =>
+    buildChangeSet(from, current, {
+      ...changeSettings(physical, options, drops, excludeViews),
+      preservedTables,
+    })
   const initial = compare(await snapshot())
   if (initial.blockers.length > 0) throw blocked(initial)
   const drops = await confirm(initial, options)

@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { WriteDiagnostic, ZenlevPlugin } from './plugins'
 import type { LintConfig } from './lint/types'
+import type { DynamicModelsConfig } from './dynamic/types'
 
 export type Dialect = 'sqlite' | 'postgresql' | 'mysql'
 export type HashAlgorithm = 'sha256' | 'sha512' | 'sha1' | 'md5'
@@ -123,6 +124,7 @@ export interface ZenlevSettings {
   readonly schema?: string
   readonly store?: StoreConfig
   readonly namespaces?: Readonly<Record<string, { readonly description?: string }>>
+  readonly dynamicModels?: DynamicModelsConfig
   readonly diff?: { readonly excludeViews?: boolean }
   readonly hashing?: { readonly algorithm?: HashAlgorithm; readonly normalizeLineEndings?: boolean }
   readonly telemetry?: {

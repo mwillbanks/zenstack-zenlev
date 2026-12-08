@@ -1,0 +1,1388 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { PolicyPlugin } from '@zenstackhq/plugin-policy'
+import { CompiledQuery, Kysely, MysqlDialect, PostgresDialect, sql } from 'kysely'
+import { createPool } from 'mysql2'
+import { Pool } from 'pg'
+import {
+  createKyselyAdapter,
+  createZenlev,
+  type DynamicModelsConfig,
+  type DynamicModelKey,
+  type Zenlev,
+} from '../../src'
+import type { Dialect } from '../../src/types'
+import type { ApplyResult } from '../../src/types'
+import { createBunSqliteDialect } from '../fixtures/sqlite'
+
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+const shared = (name: string): DynamicModelKey => ({ name, scope: { kind: 'shared' } })
+const operator = { id: 'operator', shared: true }
+
+function expectApplied(result: ApplyResult) {
+  expect(result.migrations.map(({ error }) => error).filter(Boolean)).toEqual([])
+  expect(result.plan.blockers).toEqual([])
+  expect(result.status).toBe('ok')
+}
+
+interface Fixture {
+  readonly db: Kysely<any>
+  readonly zenlev: Zenlev
+  readonly namespace: string
+  readonly registry: string
+  readonly dialect: Dialect
+  readonly url: string | undefined
+  readonly options: DynamicModelsConfig
+  readonly cwd: string
+}
+
+async function fixture(
+  dialect: Dialect,
+  policy = false,
+  overrides: Partial<DynamicModelsConfig> = {},
+): Promise<Fixture> {
+  const cwd = await mkdtemp(resolve(import.meta.dir, '../.zenlev-dynamic-models-'))
+  cleanups.push(() => rm(cwd, { recursive: true, force: true }))
+  const namespace = 'zlv_dynamic_' + randomUUID().replaceAll('-', '').slice(0, 16)
+  const registry = '_zenlev_dynamic_models'
+  const url =
+    dialect === 'postgresql'
+      ? process.env.ZENLEV_TEST_POSTGRES_URL
+      : process.env.ZENLEV_TEST_MYSQL_URL
+  let db: Kysely<any>
+  let dataDialect: () => ReturnType<typeof createBunSqliteDialect> | PostgresDialect | MysqlDialect
+  if (dialect === 'sqlite') {
+    const path = resolve(cwd, 'test.sqlite')
+    dataDialect = () => createBunSqliteDialect(new Database(path))
+    db = new Kysely({ dialect: dataDialect() })
+  } else if (dialect === 'postgresql') {
+    const bootstrap = new Kysely({
+      dialect: new PostgresDialect({
+        pool: new Pool({ connectionString: url!, options: '-c search_path=public' }),
+      }),
+    })
+    await sql`CREATE SCHEMA ${sql.id(namespace)}`.execute(bootstrap)
+    cleanups.push(async () => {
+      try {
+        await sql`DROP SCHEMA ${sql.id(namespace)} CASCADE`.execute(bootstrap)
+      } finally {
+        await bootstrap.destroy()
+      }
+    })
+    dataDialect = () =>
+      new PostgresDialect({
+        pool: new Pool({ connectionString: url!, max: 2, options: '-c search_path=' + namespace }),
+      })
+    db = new Kysely({ dialect: dataDialect() })
+  } else {
+    const bootstrap = new Kysely({
+      dialect: new MysqlDialect({ pool: createPool({ uri: url!, connectionLimit: 2 }) }),
+    })
+    await sql`CREATE DATABASE ${sql.id(namespace)}`.execute(bootstrap)
+    cleanups.push(async () => {
+      try {
+        await sql`DROP DATABASE ${sql.id(namespace)}`.execute(bootstrap)
+      } finally {
+        await bootstrap.destroy()
+      }
+    })
+    const selected = new URL(url!)
+    selected.pathname = '/' + namespace
+    dataDialect = () =>
+      new MysqlDialect({ pool: createPool({ uri: selected.href, connectionLimit: 2 }) })
+    db = new Kysely({ dialect: dataDialect() })
+  }
+  cleanups.push(() => db.destroy())
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    `
+datasource db { provider = "${dialect}" }
+${policy ? 'plugin policy { provider = "@zenstackhq/plugin-policy" }' : ''}
+model Content {
+  id String @id @default(uuid())
+  type String
+  workspace String
+  @@delegate(type)
+  ${policy ? '@@allow("all", workspace == "a")' : ''}
+}
+model StaticPost extends Content { title String }
+model Category { id String @id }
+`,
+  )
+  await db.schema
+    .createTable('Content')
+    .addColumn('id', 'varchar(191)', (column) => column.primaryKey())
+    .addColumn('type', 'varchar(191)', (column) => column.notNull())
+    .addColumn('workspace', 'text', (column) => column.notNull())
+    .execute()
+  await db.schema
+    .createTable('StaticPost')
+    .addColumn('id', 'varchar(191)', (column) => column.primaryKey())
+    .addColumn('title', 'text', (column) => column.notNull())
+    .addForeignKeyConstraint('static_post_base', ['id'], 'Content', ['id'])
+    .execute()
+  await db.schema
+    .createTable('Category')
+    .addColumn('id', 'varchar(191)', (column) => column.primaryKey())
+    .execute()
+  await db.insertInto('Category').values({ id: 'category' }).execute()
+  const options: DynamicModelsConfig = {
+    schema: './schema.zmodel',
+    bases: ['Content'],
+    relationTargets: ['Category'],
+    clientOptions: () => ({
+      dialect: dataDialect(),
+      ...(policy ? { plugins: [new PolicyPlugin()] } : {}),
+    }),
+    ...(policy ? { policies: () => ['@@allow("all", workspace == "a")'] } : {}),
+    ...overrides,
+  }
+  const zenlev = await createZenlev({
+    cwd,
+    env: 'dynamic-test',
+    adapter: createKyselyAdapter(db, dialect),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: options,
+  })
+  cleanups.push(() => zenlev.close())
+  return { db, zenlev, namespace, registry, dialect, url, options, cwd }
+}
+
+test('keeps the opt-in registry and actor permissions separate from static migration commands', async () => {
+  const f = await fixture('sqlite', false, { tableName: '_custom_registry', namespace: 'models' })
+  const disabled = await createZenlev({ cwd: f.cwd, adapter: createKyselyAdapter(f.db, 'sqlite') })
+  cleanups.push(() => disabled.close())
+  await expect(disabled.dynamicModels.init()).rejects.toThrow('not enabled')
+  expect(
+    (await f.zenlev.db.push({ dryRun: true, dropMissingTables: 'skip' })).changes.missingTables,
+  ).not.toContainEqual(expect.objectContaining({ name: '_custom_registry' }))
+  await f.db.schema
+    .createTable('_custom_registry')
+    .addColumn('id', 'text')
+    .addColumn('payload', 'text')
+    .execute()
+  await expect(f.zenlev.dynamicModels.init()).rejects.toThrow('not initialized')
+  await f.db.schema.dropTable('_custom_registry').execute()
+  await f.zenlev.dynamicModels.init()
+  await f.zenlev.dynamicModels.init()
+  const conflict = await createZenlev({
+    cwd: f.cwd,
+    adapter: createKyselyAdapter(f.db, 'sqlite'),
+    dynamicModels: f.options,
+    store: { location: 'table', tableName: '_custom_registry' },
+  })
+  cleanups.push(() => conflict.close())
+  await expect(conflict.dynamicModels.init()).rejects.toThrow('conflicts with migration ledger')
+
+  const { dynamicModels } = f.zenlev
+  expect(() => dynamicModels.forActor({ id: ' ' })).toThrow('Invalid dynamic model actor')
+  const admin = dynamicModels.forActor(operator)
+  const key = { name: 'Private', scope: { kind: 'tenant', owner: 'workspace' } } as const
+  const editor = dynamicModels.forActor({ id: 'editor', owners: ['workspace'] })
+  const spec = { kind: 'standalone', fields: { subject: { type: 'String' } } } as const
+  await expect(admin.createDynamicModel(key, spec)).rejects.toThrow('cannot manage')
+  await expect(editor.createDynamicModel(shared('Shared'), spec)).rejects.toThrow('cannot manage')
+  await expect(editor.deleteDynamicModel(key)).rejects.toThrow('does not exist')
+  const first = await editor.createDynamicModel(key, spec)
+  const stale = await admin.createDynamicModel(shared('Shared'), spec)
+  expect((await admin.status()).pending).toEqual([stale])
+  expect((await editor.status()).pending).toEqual([first])
+  await expect(admin.apply(first)).rejects.toThrow('unknown or unavailable')
+  expectApplied(await editor.apply(first))
+  await expect(admin.apply(stale)).rejects.toThrow('Stale dynamic migration')
+  await expect(editor.createDynamicModel(key, spec)).rejects.toThrow('already exists')
+  await expect(editor.updateDynamicModel(key, spec)).rejects.toThrow('unchanged')
+  await expect(
+    editor.updateDynamicModel(key, { kind: 'delegate', base: 'Content', fields: {} }),
+  ).rejects.toThrow('cannot change its storage kind')
+  const status = await dynamicModels.status()
+  const plan = await f.zenlev.db.push({ dryRun: true, dropMissingTables: 'apply' })
+  expect(JSON.stringify(plan.changes)).not.toContain(status.definitions[0]!.tableName)
+  expect(JSON.stringify(plan.changes)).not.toContain('_custom_registry')
+  expect((await f.zenlev.migrate.status({ namespace: ['models'] })).map(({ id }) => id)).toEqual([
+    first.migrationId,
+  ])
+})
+
+test('blocks cross-tenant base queries and generated inverse relations without row policies', async () => {
+  const { zenlev } = await fixture('sqlite')
+  const models = zenlev.dynamicModels
+  await models.init()
+  const owner = models.forActor({ id: 'owner', owners: ['alpha'] })
+  const other = models.forActor({ id: 'other', owners: ['beta'] })
+  const article = { name: 'Article', scope: { kind: 'tenant', owner: 'alpha' } } as const
+  expect(
+    await owner
+      .fromJSON([
+        {
+          kind: 'delegate',
+          base: 'Content',
+          owner: 'alpha',
+          name: 'Article',
+          fields: {},
+          relations: [{ name: 'category', target: { kind: 'static', model: 'Category' } }],
+        },
+      ])
+      .sync(),
+  ).toMatchObject({ status: 'ok' })
+  const [definition] = (await owner.status()).definitions
+  const inverse = 'zenlev_' + definition!.modelName + '_category'
+  const row = await owner.withClient(undefined, (db) =>
+    db.getDynamicModel(article).create({
+      data: { workspace: 'alpha', category: { connect: { id: 'category' } } },
+    }),
+  )
+  await owner.withClient(undefined, async (db) => {
+    expect(await db.content!.findMany()).toHaveLength(1)
+    expect(await db.category!.findMany({ include: { [inverse]: true } })).toMatchObject([
+      { [inverse]: [{ id: row.id }] },
+    ])
+  })
+  await other.withClient(undefined, async (db) => {
+    expect(await db.category!.findMany()).toEqual([{ id: 'category' }])
+    const include: Record<string, boolean> = {}
+    const query = db.category!.findMany({ include })
+    include[inverse] = true
+    expect(await query).toEqual([{ id: 'category' }])
+    expect(() => db.getDynamicModel(article)).toThrow('not available in this scope')
+    await expect(db.content!.findMany()).rejects.toThrow('outside this scope')
+    await expect(db.content!.delete({ where: { id: row.id } })).rejects.toThrow(
+      'outside this scope',
+    )
+    for (const args of [
+      { include: { [inverse]: true } },
+      { select: { _count: { select: { [inverse]: true } } } },
+      { where: { OR: [{ [inverse]: { some: { id: row.id } } }] } },
+    ]) {
+      await expect(db.category!.findMany(args)).rejects.toThrow('outside this scope')
+    }
+  })
+  expect(
+    await owner.withClient(undefined, (db) => db.getDynamicModel(article).findMany()),
+  ).toHaveLength(1)
+})
+
+test('blocks static schema drops that would cascade into dynamic delegate rows', async () => {
+  const f = await fixture('sqlite')
+  const models = f.zenlev.dynamicModels
+  await models.init()
+  const key = shared('Article')
+  expect(
+    await models.create({ name: key.name, kind: 'delegate', base: 'Content' }).apply(),
+  ).toMatchObject({ status: 'ok' })
+  await models.withClient(undefined, (db) =>
+    db.getDynamicModel(key).create({ data: { workspace: 'a' } }),
+  )
+  const [definition] = (await models.status()).definitions
+  await Bun.write(
+    resolve(f.cwd, 'before.zmodel'),
+    'datasource db { provider = "sqlite" }\nmodel Content { id String @id }\nmodel Category { id String @id }',
+  )
+  await Bun.write(
+    resolve(f.cwd, 'schema.zmodel'),
+    `
+datasource db { provider = "sqlite" }
+model Category { id String @id }
+`,
+  )
+  expect(await f.zenlev.db.push({ dropMissingTables: 'apply' })).toMatchObject({
+    status: 'blocked',
+    changes: {
+      blockers: expect.arrayContaining([
+        expect.objectContaining({ code: 'DROP_TABLE_DEPENDENCY', table: 'Content' }),
+      ]),
+    },
+  })
+  expect(await f.db.selectFrom(definition!.tableName).selectAll().execute()).toHaveLength(1)
+  await expect(
+    f.zenlev.migrate.create({
+      fromSchema: 'before.zmodel',
+      name: 'remove_base',
+      dropMissingTables: 'apply',
+    }),
+  ).rejects.toThrow('A preserved table references the selected table drop')
+})
+
+test('blocks removing a static unique key used by a dynamic foreign key', async () => {
+  const f = await fixture('sqlite')
+  const models = f.zenlev.dynamicModels
+  const path = resolve(f.cwd, 'schema.zmodel')
+  const original = await Bun.file(path).text()
+  await Bun.write(
+    path,
+    original.replace(
+      'model Category { id String @id }',
+      'model Category { id String @id slug String? @unique }',
+    ),
+  )
+  await f.db.schema.alterTable('Category').addColumn('slug', 'text').execute()
+  await f.db.schema.createIndex('category_slug').unique().on('Category').column('slug').execute()
+  await models.init()
+  expect(
+    await models
+      .create({ kind: 'standalone', name: 'Article' })
+      .addRelation('category', {
+        target: { kind: 'static', model: 'Category' },
+        references: ['slug'],
+      })
+      .apply(),
+  ).toMatchObject({ status: 'ok' })
+  await Bun.write(
+    path,
+    original.replace(
+      'model Category { id String @id }',
+      'model Category { id String @id slug String? }',
+    ),
+  )
+  expect(await f.zenlev.db.push({ dropMissingTables: 'apply' })).toMatchObject({
+    status: 'blocked',
+    changes: {
+      blockers: expect.arrayContaining([
+        expect.objectContaining({ code: 'INDEX_DEPENDENCY', table: 'Category' }),
+      ]),
+    },
+  })
+})
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'keeps same-named tables in another schema visible to static planning',
+  async () => {
+    const f = await fixture('postgresql')
+    const models = f.zenlev.dynamicModels
+    await models.init()
+    expect(await models.create({ name: 'Article', kind: 'standalone' }).apply()).toMatchObject({
+      status: 'ok',
+    })
+    const [definition] = (await models.status()).definitions
+    const external = f.namespace + '_external'
+    const table = definition!.tableName
+    await f.db.schema.createSchema(external).execute()
+    cleanups.push(() => f.db.schema.dropSchema(external).cascade().execute())
+    await f.db.schema
+      .withSchema(external)
+      .createTable(table)
+      .addColumn('id', 'text', (column) => column.primaryKey())
+      .execute()
+    await Bun.write(
+      resolve(f.cwd, 'schema.zmodel'),
+      `
+datasource db { provider = "postgresql" schemas = ["${external}"] }
+model Anchor { id String @id @@schema("${external}") }
+`,
+    )
+    const plan = await f.zenlev.db.push({ dryRun: true, dropMissingTables: 'apply' })
+    expect(plan.changes.missingTables).toEqual([
+      { id: external + '.' + table, name: table, namespace: external, referencedBy: [] },
+    ])
+  },
+)
+
+test('preserves SQLite custom triggers and refuses a colliding physical table', async () => {
+  const f = await fixture('sqlite')
+  await f.zenlev.dynamicModels.init()
+  const admin = f.zenlev.dynamicModels.forActor(operator)
+  const key = shared('Triggered')
+  const spec = { kind: 'standalone', fields: { title: { type: 'String' } } } as const
+  const plan = await admin.createDynamicModel(key, spec)
+  const table = plan.changes[0]!.table
+  await f.db.schema.createTable(table).addColumn('foreign_id', 'text').execute()
+  await expect(admin.createDynamicModel(key, spec)).rejects.toThrow('already belongs')
+  await f.db.schema.dropTable(table).execute()
+  expectApplied(await admin.apply(plan))
+  await sql`CREATE TRIGGER keep_trigger AFTER INSERT ON ${sql.id(table)} BEGIN SELECT 1; END`.execute(
+    f.db,
+  )
+  await expect(
+    admin.updateDynamicModel(key, {
+      ...spec,
+      relations: [{ name: 'category', target: { kind: 'static', model: 'Category' } }],
+    }),
+  ).rejects.toThrow('triggers or inbound foreign keys')
+  const present = await sql`SELECT name FROM sqlite_schema WHERE name = 'keep_trigger'`.execute(
+    f.db,
+  )
+  expect(present.rows).toHaveLength(1)
+  expect((await admin.status()).revision).toBe(plan.revision)
+  await sql`CREATE INDEX custom_expression ON ${sql.id(table)} (lower(title))`.execute(f.db)
+  await expect(admin.deleteDynamicModel(key)).rejects.toThrow('differs from its active definition')
+})
+
+test('resolves wildcard relation targets from the project ZModel path', async () => {
+  const f = await fixture('sqlite')
+  const custom = resolve(f.cwd, 'custom.zmodel')
+  await Bun.write(custom, 'datasource db { provider = "sqlite" }\nmodel Custom { id String @id }')
+  await f.db.schema
+    .createTable('Custom')
+    .addColumn('id', 'text', (column) => column.primaryKey())
+    .execute()
+  const zenlev = await createZenlev({
+    cwd: f.cwd,
+    schema: custom,
+    adapter: createKyselyAdapter(f.db, 'sqlite'),
+    dynamicModels: { relationTargets: '*' },
+  })
+  cleanups.push(() => zenlev.close())
+  await zenlev.dynamicModels.init()
+  const admin = zenlev.dynamicModels.forActor(operator)
+  await expect(
+    admin.createDynamicModel(shared('UnknownTarget'), {
+      kind: 'standalone',
+      fields: {},
+      relations: [{ name: 'missing', target: { kind: 'static', model: 'Missing' } }],
+    }),
+  ).rejects.toThrow('Missing')
+  const linked = shared('Linked')
+  const plan = await admin.createDynamicModel(linked, {
+    kind: 'standalone',
+    fields: {},
+    relations: [{ name: 'custom', target: { kind: 'static', model: 'Custom' } }],
+  })
+  expect(
+    plan.changes.some(({ sql }) => sql?.some((statement) => statement.includes('"Custom"'))),
+  ).toBe(true)
+  expectApplied(await admin.apply(plan))
+  const dependent = await admin.createDynamicModel(shared('Dependent'), {
+    kind: 'standalone',
+    fields: {},
+    relations: [{ name: 'linked', target: { kind: 'dynamic', key: linked } }],
+  })
+  expectApplied(await admin.apply(dependent))
+  expect(await zenlev.dynamicModels.verify()).toMatchObject({ ready: true, revision: 2 })
+})
+
+test('keeps an initialized registry out of SQLite baselines and initializes the destination separately', async () => {
+  const f = await fixture('sqlite')
+  await f.zenlev.migrate.create({ name: 'static', empty: true })
+  expectApplied(await f.zenlev.migrate.apply())
+  await f.zenlev.dynamicModels.init()
+  await expect(f.zenlev.migrate.squash({ namespace: 'zenlev-dynamic' })).rejects.toThrow(
+    'managed through dynamicModels',
+  )
+  const baseline = await f.zenlev.migrate.squash()
+  expect(baseline.statements.join('\n')).not.toContain(f.registry)
+  const db = new Kysely({ dialect: createBunSqliteDialect(new Database(':memory:')) })
+  cleanups.push(() => db.destroy())
+  const destination = await createZenlev({
+    cwd: f.cwd,
+    adapter: createKyselyAdapter(db, 'sqlite'),
+    dynamicModels: f.options,
+  })
+  cleanups.push(() => destination.close())
+  expectApplied(await destination.migrate.apply({ only: [baseline.migration!.id] }))
+  await destination.dynamicModels.init()
+  expect(await destination.dynamicModels.status()).toMatchObject({ revision: 0, definitions: [] })
+})
+
+test('reports a missing active table and missing ledger entry without repairing either', async () => {
+  const f = await fixture('sqlite')
+  await f.zenlev.dynamicModels.init()
+  const admin = f.zenlev.dynamicModels.forActor(operator)
+  const plan = await admin.createDynamicModel(shared('Lost'), { kind: 'standalone', fields: {} })
+  expectApplied(await admin.apply(plan))
+  const table = plan.changes[0]!.table
+  await f.db.schema.dropTable(table).execute()
+  await f.db.deleteFrom('dynamic_migrations').where('id', '=', plan.migrationId).execute()
+  expect(await f.zenlev.dynamicModels.verify()).toMatchObject({
+    ready: false,
+    pending: [],
+    drift: [{ table, reason: 'missing' }],
+    ledgerIssues: [{ migrationId: plan.migrationId }],
+  })
+  expect(await f.zenlev.dynamicModels.push()).toMatchObject({
+    status: 'blocked',
+    recreated: [],
+    issues: [{ message: expect.stringContaining('history requires reconciliation') }],
+  })
+  expect((await f.db.introspection.getTables()).some(({ name }) => name === table)).toBe(false)
+})
+
+test('rejects unauthorized or invalid JSON publication atomically and scopes tenant work', async () => {
+  const { zenlev } = await fixture('sqlite')
+  const models = zenlev.dynamicModels
+  await models.init()
+  const actor = models.forActor({ id: 'user-a', owners: ['a'] })
+  const valid = { name: 'Article', owner: 'a', kind: 'standalone', fields: {} }
+  await expect(actor.fromJSON([valid, { ...valid, owner: 'b' }]).save()).rejects.toThrow('scope')
+  await expect(actor.fromJSON([valid, valid]).save()).rejects.toThrow('Duplicate')
+  await expect(
+    actor.fromJSON([valid, { ...valid, name: 'Bad', fields: null }]).save(),
+  ).rejects.toThrow('fields')
+  expect((await models.verify()).saved).toEqual([])
+  await models.create({ kind: 'standalone', name: 'Other', owner: 'b' }).save()
+  await actor.fromJSON([valid]).save()
+  expect((await actor.status()).saved.map(({ key }) => key.name)).toEqual(['Article'])
+  expect(await actor.sync()).toMatchObject({ status: 'ok', applied: [{ revision: 1 }] })
+  expect((await models.verify()).saved.map(({ key }) => key.name)).toEqual(['Other'])
+  expect(await models.sync()).toMatchObject({ status: 'ok', applied: [{ revision: 2 }] })
+})
+
+test('preserves the staged revision and migration blockers when published work cannot apply', async () => {
+  const id = 'a12345678901234567890123'
+  const { cwd, zenlev } = await fixture('sqlite', false, { dependsOn: [id] })
+  await Bun.write(
+    resolve(cwd, 'migrations', id + '_prerequisite.ts'),
+    `export const meta = { id: '${id}', name: 'prerequisite', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' }
+export async function up() {}`,
+  )
+  await zenlev.dynamicModels.init()
+  const admin = zenlev.dynamicModels.forActor(operator)
+  await admin.create({ kind: 'standalone', name: 'Blocked' }).save()
+  const result = await admin.sync()
+  expect(result).toMatchObject({
+    status: 'failed',
+    applied: [],
+    issues: [
+      {
+        plan: { revision: 1 },
+        result: { status: 'failed', plan: { blockers: [{ code: 'PENDING_PREREQUISITE' }] } },
+      },
+    ],
+  })
+  const { pending } = await admin.status()
+  expect(pending).toHaveLength(1)
+  await admin.alter({ name: 'Blocked' }).addField('subject', { type: 'String' }).save()
+  await expect(admin.apply(pending[0]!)).rejects.toThrow('Saved dynamic definition changed')
+  const retry = await admin.sync()
+  expect(retry).toMatchObject({ status: 'failed' })
+  const current = (await admin.status()).pending
+  expect(current).toHaveLength(1)
+  expectApplied(await zenlev.migrate.apply())
+  expectApplied(await admin.apply(current[0]!))
+  expect((await admin.status()).saved).toEqual([])
+})
+
+test('leaves unrelated work queued and reports a committed prefix', async () => {
+  const f = await fixture('sqlite')
+  const models = f.zenlev.dynamicModels
+  await models.init()
+  const existing = { name: 'Existing' }
+  await models.create({ kind: 'standalone', ...existing }).apply()
+  await models.withClient(undefined, (db) =>
+    db.getDynamicModel(shared(existing.name)).create({ data: {} }),
+  )
+  await models.create({ kind: 'standalone', name: 'Unrelated' }).save()
+  const changed = await models.alter(existing).addField('required', { type: 'String' }).apply()
+  expect(changed).toMatchObject({
+    status: 'failed',
+    applied: [],
+    issues: [{ message: expect.stringContaining('nullable') }],
+  })
+  expect((await models.status()).saved.map(({ key }) => key.name).sort()).toEqual([
+    'Existing',
+    'Unrelated',
+  ])
+  await models.create({ kind: 'standalone', name: 'AFirst' }).save()
+  const partial = await models.sync()
+  expect(partial).toMatchObject({
+    status: 'partial',
+    applied: [{ revision: 2 }],
+    remaining: expect.arrayContaining([
+      { id: expect.any(String), key: shared('Existing'), environment: 'dynamic-test' },
+    ]),
+  })
+  const revised = await models.alter(existing).alterField('required', { nullable: true }).apply()
+  expect(revised).toMatchObject({ status: 'ok', applied: [{ revision: 3 }] })
+  expect((await models.status()).saved.map(({ key }) => key.name)).toEqual(['Unrelated'])
+})
+
+test('does not stage any changes when published models have cyclic creation dependencies', async () => {
+  const { zenlev } = await fixture('sqlite')
+  const models = zenlev.dynamicModels
+  await models.init()
+  await models
+    .fromJSON([
+      {
+        name: 'First',
+        kind: 'standalone',
+        fields: {},
+        relations: [{ name: 'second', target: { kind: 'dynamic', key: shared('Second') } }],
+      },
+      {
+        name: 'Second',
+        kind: 'standalone',
+        fields: {},
+        relations: [{ name: 'first', target: { kind: 'dynamic', key: shared('First') } }],
+      },
+    ])
+    .save()
+  expect(await models.sync()).toMatchObject({
+    status: 'blocked',
+    applied: [],
+    issues: [{ message: expect.stringContaining('cyclic') }],
+  })
+  expect(await models.status()).toMatchObject({ revision: 0, pending: [] })
+})
+
+test('edits named builder members and keeps the saved queue scoped to its environment', async () => {
+  const f = await fixture('sqlite')
+  const models = f.zenlev.dynamicModels
+  await models.init()
+  const second = await createZenlev({
+    cwd: f.cwd,
+    env: 'different-environment',
+    adapter: createKyselyAdapter(f.db, 'sqlite'),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: f.options,
+  })
+  cleanups.push(() => second.close())
+  const ref = { name: 'Entry' }
+  await models
+    .create({ ...ref, kind: 'standalone' })
+    .addField('title', { type: 'String' })
+    .addField('description', { type: 'String', nullable: true })
+    .addIndex('lookup', { fields: ['title'] })
+    .addRelation('category', { target: { kind: 'static', model: 'Category' } })
+    .save()
+  expect(await second.dynamicModels.sync()).toMatchObject({ status: 'ok', applied: [] })
+  expect((await second.dynamicModels.status()).saved).toEqual([])
+  const applied = await models.sync()
+  expect(applied.status).toBe('ok')
+  const updated = await models
+    .alter(ref)
+    .alterIndex('lookup', { fields: ['description'] })
+    .alterRelation('category', {
+      target: { kind: 'static', model: 'Category' },
+      fields: ['categoryRef'],
+    })
+    .apply()
+  expect(updated.status).toBe('ok')
+  const removed = await models
+    .alter(ref)
+    .dropIndex('lookup')
+    .dropField('description')
+    .dropRelation('category')
+    .apply()
+  expect(removed.status).toBe('ok')
+  await expect(models.alter(ref).dropIndex('missing').save()).rejects.toThrow('Cannot drop')
+  const match = [{ ...ref, kind: 'standalone', fields: { title: { type: 'String' } } }]
+  expect(await models.fromJSON(match).sync()).toMatchObject({
+    status: 'ok',
+    applied: [],
+    remaining: [],
+  })
+})
+
+for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
+  const missing =
+    dialect === 'postgresql'
+      ? !process.env.ZENLEV_TEST_POSTGRES_URL
+      : dialect === 'mysql' && !process.env.ZENLEV_TEST_MYSQL_URL
+  describe.skipIf(missing)(`${dialect} dynamic model lifecycle`, () => {
+    test('syncs published JSON in dependency order after restart, without migration files', async () => {
+      const f = await fixture(dialect)
+      const models = f.zenlev.dynamicModels
+      await models.init()
+      const parent = shared('Parent')
+      const child = shared('Child')
+      const relation = { name: 'parent', target: { kind: 'dynamic', key: parent } } as const
+      const unrelated = await models.createDynamicModel(shared('Unapproved'), {
+        kind: 'standalone',
+        fields: {},
+      })
+      await models
+        .fromJSON([
+          {
+            kind: 'delegate',
+            base: 'Content',
+            name: child.name,
+            fields: { title: { type: 'String' } },
+            relations: [relation],
+          },
+          { kind: 'standalone', name: parent.name, fields: {} },
+        ])
+        .save()
+      expect(await models.verify()).toMatchObject({
+        revision: 0,
+        saved: [{ key: child }, { key: parent }],
+        pending: [unrelated],
+      })
+      await f.zenlev.close()
+      const worker = await createZenlev({
+        cwd: f.cwd,
+        env: 'dynamic-test',
+        adapter: createKyselyAdapter(f.db, dialect),
+        store: { location: 'table', tableName: 'dynamic_migrations' },
+        dynamicModels: f.options,
+      })
+      cleanups.push(() => worker.close())
+      const publisher = worker.dynamicModels
+      const first = await publisher.sync()
+      expect(first).toMatchObject({
+        status: 'ok',
+        applied: [{ revision: 1, environment: 'dynamic-test' }, { revision: 2 }],
+      })
+      const row = await publisher.withClient(undefined, async (db) => {
+        const linked = await db.getDynamicModel(parent).create({ data: {} })
+        return db.getDynamicModel(child).create({
+          data: { title: 'Draft', workspace: 'a', parent: { connect: { id: linked.id } } },
+        })
+      })
+      const changed = await publisher
+        .alter({ name: child.name })
+        .dropRelation('parent')
+        .alterField('title', { nullable: true })
+        .addIndex('byTitle', { fields: ['title'] })
+        .apply()
+      expect(changed).toMatchObject({ status: 'ok', applied: [{ revision: 3 }] })
+      expect(
+        await publisher.withClient(undefined, (db) => db.getDynamicModel(child).findMany()),
+      ).toMatchObject([{ id: row.id, title: 'Draft' }])
+      const second = await publisher
+        .drop({ name: parent.name }, { retention: { table: 'retain' } })
+        .apply()
+      expect(second).toMatchObject({
+        status: 'ok',
+        applied: [
+          {
+            revision: 4,
+            changes: expect.arrayContaining([expect.objectContaining({ retention: 'retain' })]),
+          },
+        ],
+      })
+      expect(await publisher.status()).toMatchObject({
+        revision: 4,
+        definitions: [{ key: child }],
+        pending: [],
+        saved: [],
+      })
+      expect(await publisher.verify()).toMatchObject({ ready: true })
+      expect(await publisher.sync()).toMatchObject({ status: 'ok', applied: [] })
+      const entries = await worker.migrate.status({ namespace: ['zenlev-dynamic'] })
+      expect(entries.map(({ id }) => id).sort()).toEqual(
+        [...first.applied, ...changed.applied, ...second.applied]
+          .map(({ migrationId }) => migrationId)
+          .sort(),
+      )
+      expect(await readdir(f.cwd)).not.toContain('migrations')
+    })
+
+    test('recreates a missing standalone table explicitly and refuses to hide remaining delegate rows', async () => {
+      const f = await fixture(dialect)
+      const models = f.zenlev.dynamicModels
+      await models.init()
+      await models.create({ kind: 'standalone', name: 'Lost' }).apply()
+      const lost = (await models.status()).definitions[0]!
+      await models.withClient(undefined, (db) => db.getDynamicModel(lost.key).create({ data: {} }))
+      await f.db.schema.dropTable(lost.tableName).execute()
+      expect(await models.sync()).toMatchObject({
+        status: 'blocked',
+        applied: [],
+        issues: [{ key: lost.key, message: expect.stringContaining('missing') }],
+      })
+      const repair = await models.push()
+      expect(repair).toMatchObject({
+        status: 'ok',
+        recreated: [lost.key],
+        applied: [{ revision: 2 }],
+      })
+      const { meta } = await f.db
+        .selectFrom('dynamic_migrations')
+        .select('meta')
+        .where('id', '=', repair.applied[0]!.migrationId)
+        .executeTakeFirstOrThrow()
+      expect(JSON.parse(meta as string)).toMatchObject({ custom: { zenlevDynamicRepair: true } })
+      expect(
+        await models.withClient(undefined, (db) => db.getDynamicModel(lost.key).findMany()),
+      ).toEqual([])
+      expect(await models.verify()).toMatchObject({ ready: true, revision: 2 })
+      expect(await models.push()).toMatchObject({ status: 'ok', recreated: [], applied: [] })
+
+      await models.create({ kind: 'delegate', base: 'Content', name: 'LostChild' }).apply()
+      const child = (await models.status()).definitions.find(({ key }) => key.name === 'LostChild')!
+      await models.withClient(undefined, (db) =>
+        db.getDynamicModel(child.key).create({ data: { workspace: 'a' } }),
+      )
+      await f.db.schema.dropTable(child.tableName).execute()
+      expect(await models.push()).toMatchObject({
+        status: 'failed',
+        applied: [],
+        recreated: [],
+        issues: [{ key: child.key, message: expect.stringContaining('matching base rows') }],
+      })
+      expect((await models.status()).revision).toBe(3)
+    })
+
+    test('updates standalone columns and relations while retaining selected removed values', async () => {
+      const f = await fixture(dialect)
+      await f.zenlev.dynamicModels.init()
+      const admin = f.zenlev.dynamicModels.forActor(operator)
+      const key = shared('EvolvingTicket')
+      expectApplied(
+        await admin.apply(
+          await admin.createDynamicModel(key, {
+            kind: 'standalone',
+            fields: { subject: { type: 'String' } },
+            indexes: [['subject']],
+          }),
+        ),
+      )
+      const row = await admin.withClient(undefined, (db) =>
+        db.getDynamicModel(key).create({ data: { subject: 'Archived subject' } }),
+      )
+      await expect(
+        admin.updateDynamicModel(key, {
+          kind: 'standalone',
+          fields: { subject: { type: 'String' }, required: { type: 'String' } },
+        }),
+      ).rejects.toThrow('nullable')
+      await expect(
+        admin.updateDynamicModel(key, {
+          kind: 'standalone',
+          fields: { subject: { type: 'Int' } },
+        }),
+      ).rejects.toThrow('field types or tightening nullability')
+      const add = await admin.updateDynamicModel(key, {
+        kind: 'standalone',
+        fields: { subject: { type: 'String' }, priority: { type: 'Int', nullable: true } },
+        indexes: [['priority']],
+        relations: [{ name: 'category', target: { kind: 'static', model: 'Category' } }],
+      })
+      expectApplied(await admin.apply(add))
+      await admin.withClient(undefined, async (db) => {
+        expect(await db.getDynamicModel(key).findUnique({ where: { id: row.id } })).toMatchObject({
+          subject: 'Archived subject',
+          priority: null,
+        })
+        await db.getDynamicModel(key).update({
+          where: { id: row.id },
+          data: { priority: 3, category: { connect: { id: 'category' } } },
+        })
+      })
+      const remove = await admin.updateDynamicModel(
+        key,
+        {
+          kind: 'standalone',
+          fields: { priority: { type: 'Int', nullable: true } },
+        },
+        { retention: { default: 'destroy', column: 'retain' } },
+      )
+      const archive = remove.changes.find((change) => change.archive)?.archive
+      expect(archive).toBeDefined()
+      expectApplied(await admin.apply(remove))
+      expect(await f.db.selectFrom(archive!).selectAll().execute()).toMatchObject([
+        { id: row.id, subject: 'Archived subject', categoryId: 'category' },
+      ])
+      expect(
+        await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany()),
+      ).toMatchObject([{ id: row.id, priority: 3 }])
+      const removePriority = await admin.updateDynamicModel(key, { kind: 'standalone', fields: {} })
+      expect(removePriority.changes.some((change) => change.archive)).toBe(false)
+      expectApplied(await admin.apply(removePriority))
+      expect(await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany())).toEqual(
+        [{ id: row.id }],
+      )
+    })
+
+    test('rejects schema drift after preview without applying partial dynamic changes', async () => {
+      const f = await fixture(dialect)
+      await f.zenlev.dynamicModels.init()
+      const admin = f.zenlev.dynamicModels.forActor(operator)
+      const key = shared('DriftTicket')
+      expectApplied(
+        await admin.apply(
+          await admin.createDynamicModel(key, {
+            kind: 'standalone',
+            fields: { subject: { type: 'String' } },
+          }),
+        ),
+      )
+      const initial = await admin.status()
+      const table = initial.definitions[0]!.tableName
+      const plan = await admin.updateDynamicModel(key, {
+        kind: 'standalone',
+        fields: { subject: { type: 'String' }, added: { type: 'String', nullable: true } },
+      })
+      await f.db.schema.alterTable(table).addColumn('unexpected', 'text').execute()
+      expect(await f.zenlev.dynamicModels.verify()).toMatchObject({
+        ready: false,
+        pending: [plan],
+        drift: [{ reason: 'shape-mismatch' }],
+      })
+      expect(await admin.push()).toMatchObject({
+        status: 'blocked',
+        applied: [],
+        recreated: [],
+        issues: [{ key, message: expect.stringContaining('shape-mismatch') }],
+      })
+      const result = await admin.apply(plan)
+      expect(result.status).not.toBe('ok')
+      expect(result.migrations).toMatchObject([
+        { status: 'failed', error: expect.stringContaining('catalog changed after preview') },
+      ])
+      expect((await admin.status()).revision).toBe(initial.revision)
+      const columns = (await f.db.introspection.getTables())
+        .find((item) => item.name === table)!
+        .columns.map(({ name }) => name)
+      expect(columns).toContain('unexpected')
+      expect(columns).not.toContain('added')
+    })
+
+    test('applies standalone and native delegated models through programmatic migration history', async () => {
+      const f = await fixture(dialect)
+      await f.zenlev.dynamicModels.init()
+      expect(await f.zenlev.dynamicModels.verify()).toMatchObject({ ready: true, revision: 0 })
+      const admin = f.zenlev.dynamicModels.forActor(operator)
+      const ticket = shared('Ticket')
+      const staged = await admin.createDynamicModel(ticket, {
+        kind: 'standalone',
+        fields: { subject: { type: 'String' } },
+        relations: [{ name: 'category', target: { kind: 'static', model: 'Category' } }],
+      })
+      expect(staged.namespace).toBe('zenlev-dynamic')
+      expect(await f.zenlev.dynamicModels.verify()).toMatchObject({
+        ready: false,
+        pending: [staged],
+        drift: [],
+      })
+      expect(staged.environment).toBe('dynamic-test')
+      expect((await f.zenlev.migrate.apply()).migrations).toEqual([])
+      expect((await admin.status()).definitions).toEqual([])
+      expectApplied(await admin.apply(staged))
+      const created = await admin.withClient(undefined, (db) =>
+        db
+          .getDynamicModel(ticket)
+          .create({ data: { subject: 'Standalone', category: { connect: { id: 'category' } } } }),
+      )
+      expect(created.subject).toBe('Standalone')
+      expect(
+        await admin.withClient(undefined, (db) =>
+          db.getDynamicModel(ticket).findMany({ include: { category: true } }),
+        ),
+      ).toMatchObject([{ subject: 'Standalone', category: { id: 'category' } }])
+
+      const article = shared('Article')
+      const articlePlan = await admin.createDynamicModel(article, {
+        kind: 'delegate',
+        base: 'Content',
+        fields: { title: { type: 'String' } },
+        relations: [{ name: 'ticket', target: { kind: 'dynamic', key: ticket } }],
+      })
+      expectApplied(await admin.apply(articlePlan))
+      expect(await f.zenlev.dynamicModels.verify()).toMatchObject({
+        ready: true,
+        revision: articlePlan.revision,
+        pending: [],
+        drift: [],
+        ledgerIssues: [],
+      })
+      await admin.withClient(undefined, async (db) => {
+        await db.getDynamicModel(article).create({
+          data: { title: 'Dynamic', workspace: 'a', ticket: { connect: { id: created.id } } },
+        })
+        await db.staticPost!.create({ data: { title: 'Static', workspace: 'a' } })
+        const base = await db.content!.findMany({ orderBy: { id: 'asc' } })
+        expect(base).toHaveLength(2)
+        expect(base.map((row) => row.title).sort()).toEqual(['Dynamic', 'Static'])
+        expect(
+          await db.getDynamicModel(article).findMany({ include: { ticket: true } }),
+        ).toMatchObject([{ ticket: { subject: 'Standalone' } }])
+      })
+      expect(
+        (await f.zenlev.migrate.status({ namespace: ['zenlev-dynamic'] })).map(
+          ({ status }) => status,
+        ),
+      ).toEqual(['applied', 'applied'])
+      await expect(admin.deleteDynamicModel(ticket)).rejects.toThrow()
+      await f.db.schema
+        .createTable('PinnedContent')
+        .addColumn('contentID', 'varchar(191)', (field) =>
+          field.references('Content.id').onDelete('cascade'),
+        )
+        .execute()
+      const active = (await f.db.selectFrom('Content').selectAll().execute()).find(
+        ({ type }) => type !== 'StaticPost',
+      )!
+      await f.db.insertInto('PinnedContent').values({ contentID: active.id }).execute()
+      await expect(admin.deleteDynamicModel(article)).rejects.toThrow('inbound references')
+      await f.db.schema.dropTable('PinnedContent').execute()
+      const dropArticle = await admin.deleteDynamicModel(article, {
+        retention: { table: 'retain' },
+      })
+      const baseArchive = dropArticle.changes.find(
+        ({ kind, table }) => kind === 'archive' && table === 'Content',
+      )?.archive
+      expect(baseArchive).toBeDefined()
+      expectApplied(await admin.apply(dropArticle))
+      expect(await f.db.selectFrom(baseArchive!).selectAll().execute()).toMatchObject([
+        { id: active.id },
+      ])
+      expect(await f.db.selectFrom('Content').selectAll().execute()).toHaveLength(1)
+      const dropTicket = await admin.deleteDynamicModel(ticket, {
+        retention: { default: 'retain' },
+      })
+      const archive = dropTicket.changes.find(({ archive }) => archive)?.archive
+      expect(archive).toBeDefined()
+      expectApplied(await admin.apply(dropTicket))
+      expect(await f.db.selectFrom(archive!).selectAll().execute()).toMatchObject([
+        { subject: 'Standalone' },
+      ])
+      expect((await admin.status()).definitions).toEqual([])
+    })
+
+    test('enforces Access Policies only when the application installs PolicyPlugin', async () => {
+      const f = await fixture(dialect, true)
+      await f.zenlev.dynamicModels.init()
+      const admin = f.zenlev.dynamicModels.forActor(operator)
+      const key = shared('PolicyTicket')
+      expect(
+        (
+          await admin.apply(
+            await admin.createDynamicModel(key, {
+              kind: 'standalone',
+              fields: { workspace: { type: 'String' } },
+            }),
+          )
+        ).status,
+      ).toBe('ok')
+      await admin.withClient(undefined, (db) =>
+        db.getDynamicModel(key).create({ data: { workspace: 'a' } }),
+      )
+      await expect(
+        admin.withClient(undefined, (db) =>
+          db.getDynamicModel(key).create({ data: { workspace: 'b' } }),
+        ),
+      ).rejects.toThrow()
+      const definition = (await admin.status()).definitions[0]!
+      await f.db.insertInto(definition.tableName).values({ id: 'hidden', workspace: 'b' }).execute()
+      expect(
+        await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany()),
+      ).toMatchObject([{ workspace: 'a' }])
+    })
+  })
+}
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'leaves static enum provisioning to PostgreSQL migrations',
+  async () => {
+    const f = await fixture('postgresql')
+    const source = resolve(f.cwd, 'schema.zmodel')
+    await Bun.write(
+      source,
+      (await Bun.file(source).text()) + '\nenum StaticStatus { OPEN CLOSED }\n',
+    )
+    await f.zenlev.dynamicModels.init()
+    const admin = f.zenlev.dynamicModels.forActor(operator)
+    const plan = await admin.createDynamicModel(shared('Independent'), {
+      kind: 'standalone',
+      fields: {},
+    })
+    expect(plan.changes.map(({ kind }) => kind)).toEqual(['create-table'])
+    expectApplied(await admin.apply(plan))
+    const type = await sql<{
+      name: string | null
+    }>`SELECT to_regtype('"StaticStatus"') AS name`.execute(f.db)
+    expect(type.rows).toEqual([{ name: null }])
+  },
+)
+
+test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+  'MySQL reconciles interrupted DDL before resuming its exact revision',
+  async () => {
+    const f = await fixture('mysql')
+    let failure: 'after-table' | 'before-index' | undefined
+    const faulted = new Proxy(f.db, {
+      get(target, property) {
+        if (property === 'executeQuery')
+          return async (query: CompiledQuery) => {
+            const text = query.sql.toLowerCase()
+            if (failure === 'before-index' && text.startsWith('create index')) {
+              failure = undefined
+              throw new Error('Interrupted before index commit')
+            }
+            const result = await target.executeQuery(query)
+            if (
+              failure === 'after-table' &&
+              text.startsWith('create table') &&
+              text.includes('zlv_dyn_')
+            ) {
+              failure = undefined
+              throw new Error('Interrupted after table commit')
+            }
+            return result
+          }
+        const value = Reflect.get(target, property, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const zenlev = await createZenlev({
+      cwd: f.cwd,
+      env: 'dynamic-test',
+      adapter: createKyselyAdapter(faulted, 'mysql'),
+      store: { location: 'table', tableName: 'dynamic_migrations' },
+      dynamicModels: f.options,
+    })
+    cleanups.push(() => zenlev.close())
+    await zenlev.dynamicModels.init()
+    const admin = zenlev.dynamicModels.forActor(operator)
+    for (const mode of ['after-table', 'before-index'] as const) {
+      const key = shared(mode === 'after-table' ? 'CommittedTable' : 'PendingIndex')
+      await admin
+        .create({ kind: 'standalone', name: key.name })
+        .addField('subject', { type: 'String' })
+        .addIndex('bySubject', { fields: ['subject'] })
+        .save()
+      failure = mode
+      const sync = await admin.sync()
+      expect(sync.status).toBe('failed')
+      const { result } = sync.issues[0]!
+      const plan = sync.issues[0]!.plan!
+      expect(result?.status).toBe('partial')
+      expect(result!.migrations).toMatchObject([
+        { status: 'failed', error: expect.stringContaining('Interrupted') },
+      ])
+      expect((await admin.status()).fenced).toBe(plan.id)
+      expect(await admin.push()).toMatchObject({
+        status: 'blocked',
+        applied: [],
+        recreated: [],
+        issues: expect.arrayContaining([{ message: expect.stringContaining('fenced') }]),
+      })
+      expect(await zenlev.dynamicModels.verify()).toMatchObject({
+        ready: false,
+        fenced: plan.id,
+        ledgerIssues: [{ migrationId: plan.migrationId }],
+      })
+      const fencedPlan = await zenlev.db.push({ dryRun: true, dropMissingTables: 'apply' })
+      expect(JSON.stringify(fencedPlan.changes)).not.toContain('zlv_dyn_')
+      await expect(admin.withClient(undefined, () => undefined)).rejects.toThrow('fenced')
+      await expect(
+        admin.createDynamicModel(shared('Blocked'), { kind: 'standalone', fields: {} }),
+      ).rejects.toThrow('fenced')
+      const attemptId = async () => {
+        const attempt = await f.db
+          .selectFrom('dynamic_migrations')
+          .select('attempt_id')
+          .where('id', '=', plan.migrationId)
+          .executeTakeFirstOrThrow()
+        return attempt.attempt_id as string
+      }
+      await expect(
+        admin.recover({ ...plan, attemptId: 'incorrect', evidence: 'Catalog inspected' }),
+      ).rejects.toThrow('current unresolved attempt')
+      if (mode === 'after-table') {
+        const table = sql.id(plan.changes[0]!.table)
+        await sql`ALTER TABLE ${table} MODIFY COLUMN subject integer NOT NULL`.execute(f.db)
+        const drifted = await admin.recover({
+          ...plan,
+          attemptId: await attemptId(),
+          evidence: 'Table exists',
+        })
+        expect(drifted.migrations).toMatchObject([
+          { status: 'failed', error: expect.stringContaining('final catalog') },
+        ])
+        expect((await admin.status()).fenced).toBe(plan.id)
+        expect((await admin.status()).definitions).toEqual([])
+        await sql`ALTER TABLE ${table} MODIFY COLUMN subject varchar(191) NOT NULL`.execute(f.db)
+      }
+      expectApplied(
+        await admin.recover({
+          ...plan,
+          attemptId: await attemptId(),
+          evidence: 'Inspected committed table and pending index against catalog',
+        }),
+      )
+      expect((await admin.status()).fenced).toBeUndefined()
+      expect((await admin.status()).saved).toEqual([])
+      await admin.withClient(undefined, (db) =>
+        db.getDynamicModel(key).create({ data: { subject: 'Recovered' } }),
+      )
+      expect(
+        await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany()),
+      ).toMatchObject([{ subject: 'Recovered' }])
+    }
+  },
+)
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'PostgreSQL refuses delegated deletion with external-schema cascading references',
+  async () => {
+    const f = await fixture('postgresql')
+    await f.zenlev.dynamicModels.init()
+    const admin = f.zenlev.dynamicModels.forActor(operator)
+    const key = shared('ReferencedArticle')
+    expectApplied(
+      await admin.apply(
+        await admin.createDynamicModel(key, {
+          kind: 'delegate',
+          base: 'Content',
+          fields: { title: { type: 'String' } },
+        }),
+      ),
+    )
+    const row = await admin.withClient(undefined, (db) =>
+      db.getDynamicModel(key).create({ data: { title: 'Keep', workspace: 'a' } }),
+    )
+    const external = f.namespace + '_external'
+    await sql`CREATE SCHEMA ${sql.id(external)}`.execute(f.db)
+    cleanups.push(async () => {
+      await sql`DROP SCHEMA ${sql.id(external)} CASCADE`.execute(f.db)
+    })
+    await sql`CREATE TABLE ${sql.id(external, 'references_content')} (id TEXT PRIMARY KEY, content_id VARCHAR(191) NOT NULL REFERENCES ${sql.id(f.namespace, 'Content')}(id) ON DELETE CASCADE)`.execute(
+      f.db,
+    )
+    await f.db
+      .insertInto(external + '.references_content')
+      .values({ id: 'keep', content_id: row.id })
+      .execute()
+    await expect(admin.deleteDynamicModel(key)).rejects.toThrow('inbound references')
+    expect(
+      await f.db
+        .selectFrom(external + '.references_content')
+        .selectAll()
+        .execute(),
+    ).toEqual([{ id: 'keep', content_id: row.id }])
+    expect(await f.db.selectFrom('Content').selectAll().execute()).toHaveLength(1)
+  },
+)
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'PostgreSQL RLS protects standalone and delegate rows without PolicyPlugin',
+  async () => {
+    const role = 'zlv_role_' + randomUUID().replaceAll('-', '').slice(0, 16)
+    const f = await fixture('postgresql')
+    await sql`CREATE ROLE ${sql.id(role)} NOLOGIN NOSUPERUSER NOBYPASSRLS`.execute(f.db)
+    cleanups.unshift(async () => {
+      const connection = new Kysely<any>({
+        dialect: new PostgresDialect({ pool: new Pool({ connectionString: f.url! }) }),
+      })
+      try {
+        await sql`DROP ROLE ${sql.id(role)}`.execute(connection)
+      } finally {
+        await connection.destroy()
+      }
+    })
+    await sql`GRANT USAGE ON SCHEMA ${sql.id(f.namespace)} TO ${sql.id(role)}`.execute(f.db)
+    const tablePolicy = async (
+      db: Kysely<any>,
+      table: string,
+      predicate: ReturnType<typeof sql>,
+    ) => {
+      await sql`ALTER TABLE ${sql.id(table)} ENABLE ROW LEVEL SECURITY`.execute(db)
+      await sql`CREATE POLICY workspace_rows ON ${sql.id(table)} USING (${predicate}) WITH CHECK (${predicate})`.execute(
+        db,
+      )
+      await sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ${sql.id(table)} TO ${sql.id(role)}`.execute(
+        db,
+      )
+    }
+    const ownPredicate = sql`${sql.id('workspace')} = current_setting('zenlev.workspace', true)`
+    await tablePolicy(f.db, 'Content', ownPredicate)
+    const zenlev = await createZenlev({
+      cwd: f.cwd,
+      env: 'dynamic-test',
+      adapter: createKyselyAdapter(f.db, 'postgresql'),
+      store: { location: 'table', tableName: 'dynamic_migrations' },
+      dynamicModels: {
+        ...f.options,
+        clientOptions: () => ({
+          dialect: new PostgresDialect({
+            pool: new Pool({
+              connectionString: f.url!,
+              max: 1,
+              options: '-c search_path=public,' + f.namespace + ' -c role=' + role,
+            }),
+          }),
+        }),
+        postgresRls: {
+          async migrate({ db, next, previous, changes, repair }) {
+            if (!next || previous) return
+            if (repair) expect(changes.map(({ kind }) => kind)).toContain('create-table')
+            const predicate =
+              next.spec.kind === 'standalone'
+                ? ownPredicate
+                : sql`EXISTS (SELECT 1 FROM ${sql.id('Content')} WHERE ${sql.id('Content', 'id')} = ${sql.id(next.tableName, 'id')} AND ${sql.id('Content', 'workspace')} = current_setting('zenlev.workspace', true))`
+            await tablePolicy(db, next.tableName, predicate)
+          },
+          async bind(db, auth) {
+            if (auth === 'inspect') {
+              expect(await db.introspection.getTables()).toEqual(
+                expect.arrayContaining([expect.objectContaining({ name: f.registry })]),
+              )
+              await db.transaction().execute(async () => {})
+            }
+            await sql`SELECT set_config('zenlev.workspace', ${typeof auth === 'string' ? auth : ''}, true)`.execute(
+              db,
+            )
+          },
+        },
+      },
+    })
+    cleanups.push(() => zenlev.close())
+    await zenlev.dynamicModels.init()
+    await sql`GRANT SELECT ON ${sql.id(f.registry)} TO ${sql.id(role)}`.execute(f.db)
+    const admin = zenlev.dynamicModels.forActor(operator)
+    await expect(admin.withClient('inspect', () => undefined)).rejects.toThrow('cannot control')
+    await admin.withClient('a', async () => {
+      const lock = await sql<{ available: boolean }>`SELECT pg_catalog.pg_try_advisory_xact_lock(
+        pg_catalog.hashtextextended('zenlev:dynamic:' || pg_catalog.to_regclass(pg_catalog.quote_ident(${f.registry}))::oid::text, 0)
+      ) AS available`.execute(f.db)
+      expect(lock.rows[0]?.available).toBe(false)
+    })
+    for (const kind of ['standalone', 'delegate'] as const) {
+      const key = shared(kind === 'standalone' ? 'RlsTicket' : 'RlsArticle')
+      const fields = kind === 'standalone' ? { workspace: { type: 'String' as const } } : {}
+      const spec = kind === 'standalone' ? { kind, fields } : { kind, base: 'Content', fields }
+      expectApplied(await admin.apply(await admin.createDynamicModel(key, spec)))
+      await admin.withClient('a', (db) =>
+        db.getDynamicModel(key).create({ data: { workspace: 'a' } }),
+      )
+      await admin.withClient('b', (db) =>
+        db.getDynamicModel(key).create({ data: { workspace: 'b' } }),
+      )
+      expect(await admin.withClient('a', (db) => db.getDynamicModel(key).findMany())).toHaveLength(
+        1,
+      )
+      expect(await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany())).toEqual(
+        [],
+      )
+      await expect(
+        admin.withClient('a', (db) => db.getDynamicModel(key).create({ data: { workspace: 'b' } })),
+      ).rejects.toThrow()
+      const definition = (await admin.status()).definitions.find(
+        (item) => item.key.name === key.name,
+      )!
+      const direct = new Kysely<any>({
+        dialect: new PostgresDialect({
+          pool: new Pool({
+            connectionString: f.url!,
+            options: '-c search_path=' + f.namespace + ' -c role=' + role,
+          }),
+        }),
+      })
+      try {
+        await direct.transaction().execute(async (tx) => {
+          await sql`SELECT set_config('zenlev.workspace', 'a', true)`.execute(tx)
+          expect(await tx.selectFrom(definition.tableName).selectAll().execute()).toHaveLength(1)
+        })
+        expect(await direct.selectFrom(definition.tableName).selectAll().execute()).toEqual([])
+        const roleFlags = await direct.executeQuery<{ rolsuper: boolean; rolbypassrls: boolean }>(
+          CompiledQuery.raw(
+            'SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+          ),
+        )
+        expect(roleFlags.rows[0]).toEqual({ rolsuper: false, rolbypassrls: false })
+      } finally {
+        await direct.destroy()
+      }
+      if (kind === 'standalone') {
+        await f.db.schema.dropTable(definition.tableName).execute()
+        expect(await admin.push()).toMatchObject({ status: 'ok', recreated: [key] })
+        expect(await admin.withClient('a', (db) => db.getDynamicModel(key).findMany())).toEqual([])
+        await admin.withClient('b', (db) =>
+          db.getDynamicModel(key).create({ data: { workspace: 'b' } }),
+        )
+        expect(await admin.withClient('a', (db) => db.getDynamicModel(key).findMany())).toEqual([])
+        expect(
+          await admin.withClient('b', (db) => db.getDynamicModel(key).findMany()),
+        ).toHaveLength(1)
+      }
+    }
+  },
+)

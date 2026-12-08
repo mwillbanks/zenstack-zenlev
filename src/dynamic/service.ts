@@ -1,0 +1,845 @@
+import { randomUUID } from 'node:crypto'
+import type { Kysely } from 'kysely'
+import type { CommandContext } from '../engine'
+import { applyRegistryMigration, database } from '../migrate/execution'
+import { createStore } from '../migrate/store'
+import type { DatabaseSession, MigrationCtx } from '../types'
+import {
+  checkDynamicStep,
+  executeDynamicStep,
+  inspectDynamicStorage,
+  planDynamicDdl,
+  verifyDynamicOutcome,
+} from './ddl'
+import {
+  canAccess,
+  canManage,
+  defaultDynamicNamespace,
+  defaultRegistryName,
+  defineDynamicModel,
+  digest,
+  keyOf,
+  normalizeKey,
+  validateRetention,
+} from './definition'
+import {
+  assertEvolution,
+  createPublisher,
+  orderPublications,
+  sameDefinition,
+  type DesiredDynamicModel,
+  type PublicationEdit,
+} from './publication'
+import { createRegistry, type DynamicState, type StoredDynamicPlan } from './registry'
+import { createDynamicRuntime } from './runtime'
+import { compileDynamicSchema, configuredDynamicSchema } from './schema'
+import type {
+  DynamicActor,
+  DynamicClient,
+  DynamicDefinition,
+  DynamicModelAdmin,
+  DynamicModelKey,
+  DynamicModelPlan,
+  DynamicModelSpec,
+  DynamicModels,
+  DynamicModelsConfig,
+  DynamicMutationOptions,
+  DynamicPublication,
+  DynamicRecovery,
+  DynamicSyncResult,
+  DynamicRevision,
+} from './types'
+
+type Dispatch = <T>(
+  name: string,
+  options: object,
+  command: (context: CommandContext) => Promise<T>,
+) => Promise<T>
+
+function canPublish(actor: DynamicActor | undefined, key: DynamicModelKey): boolean {
+  return actor === undefined || canManage(actor, key)
+}
+
+function published(state: DynamicState, env: string, key: DynamicModelKey) {
+  return state.saved?.find((entry) => entry.environment === env && keyOf(entry.key) === keyOf(key))
+}
+
+function matches(state: DynamicState, operation: StoredDynamicPlan): void {
+  const { id, revision, migrationId } = operation.plan
+  if (state.databaseId !== operation.databaseId)
+    throw new Error('Dynamic plan belongs to another database')
+  if (state.fence !== undefined && state.fence !== id)
+    throw new Error('Another dynamic migration requires recovery')
+  if (state.revision + 1 !== revision && state.lastMigrationId !== migrationId) {
+    throw new Error('Stale dynamic migration revision; preview the change again')
+  }
+  if (
+    !operation.repair &&
+    state.lastMigrationId !== migrationId &&
+    published(state, operation.plan.environment, operation.key)?.id !== operation.publicationId
+  ) {
+    throw new Error('Saved dynamic definition changed after preview')
+  }
+}
+
+function checkReady(state: DynamicState): void {
+  if (state.fence !== undefined)
+    throw new Error('Dynamic models are fenced pending migration recovery')
+}
+
+function registryOf(context: CommandContext) {
+  const settings = context.config.dynamicModels
+  if (!settings) throw new Error('Dynamic models are not enabled')
+  const adapter = database(context)
+  const config =
+    !settings.schema && context.config.schema
+      ? { ...settings, schema: context.config.schema }
+      : settings
+  return {
+    config,
+    adapter,
+    registry: createRegistry(config, adapter.dialect),
+    store: createStore(adapter, context.config.store),
+  }
+}
+
+async function stage(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  change: 'create' | 'update' | 'delete',
+  inputKey: DynamicModelKey,
+  spec: DynamicModelSpec | undefined,
+  options: DynamicMutationOptions = {},
+  publicationId?: string,
+  repairOf?: DynamicDefinition,
+) {
+  const repair = repairOf !== undefined
+  if (change !== 'create' && change !== 'update' && change !== 'delete')
+    throw new TypeError('Invalid dynamic model change kind')
+  if (change !== 'delete' && !spec)
+    throw new TypeError('A dynamic model create or update requires a specification')
+  const { config, adapter, registry, store } = registryOf(context)
+  const key = normalizeKey(inputKey)
+  if (!canPublish(actor, key)) throw new Error('Actor cannot manage this dynamic model scope')
+  validateRetention(options.retention)
+  return store.withLock(async () => {
+    const db = adapter.root.physical
+    const state = await registry.state(db)
+    checkReady(state)
+    const previous = state.definitions.find((item) => keyOf(item.key) === keyOf(key))
+    if ((change === 'create') === Boolean(previous)) {
+      throw new Error(previous ? 'Dynamic model already exists' : 'Dynamic model does not exist')
+    }
+    if (repairOf && !sameDefinition(previous, repairOf))
+      throw new Error('Active dynamic definition changed before repair preview')
+    const entry = published(state, context.env.name, key)
+    if (!repair && entry?.id !== publicationId)
+      throw new Error('Saved dynamic definition changed before preview')
+    if (entry && publicationId && entry.baseHash !== digest(previous ?? null))
+      throw new Error('Active dynamic definition changed after publication')
+    const next = repair ? previous : spec && defineDynamicModel(key, spec, config)
+    if (previous && next && !repair) {
+      assertEvolution(previous.spec, next.spec)
+      if (sameDefinition(previous, next)) throw new Error('Dynamic model is unchanged')
+    }
+    const definitions = state.definitions.filter((item) => keyOf(item.key) !== keyOf(key))
+    if (next) definitions.push(next)
+    definitions.sort((left, right) => left.modelName.localeCompare(right.modelName))
+    const id = randomUUID()
+    const base = { cwd: context.env.cwd, config, dialect: adapter.dialect }
+    const [actual, desired] = await Promise.all([
+      compileDynamicSchema({ ...base, definitions: state.definitions }),
+      compileDynamicSchema({ ...base, definitions }),
+    ])
+    const ddl = await planDynamicDdl({
+      db,
+      dialect: adapter.dialect,
+      id,
+      actual,
+      desired,
+      ...(previous ? { previous } : {}),
+      ...(next ? { next } : {}),
+      defaultRetention: config.retention,
+      ...(repair ? { repair } : {}),
+      retention: options.retention,
+    })
+    const plan = {
+      id,
+      revision: state.revision + 1,
+      migrationId: 'dynamic_' + id.replaceAll('-', ''),
+      namespace: config.namespace ?? defaultDynamicNamespace,
+      environment: context.env.name,
+      changes: repair
+        ? ddl.changes.map((item) =>
+            item.kind === 'create-table' ? { ...item, kind: 'recreate-empty-table' } : item,
+          )
+        : ddl.changes,
+    }
+    const operation = {
+      plan,
+      key,
+      databaseId: state.databaseId,
+      createdAt: new Date().toISOString(),
+      dependencies: [
+        ...new Set([
+          ...(config.dependsOn ?? []),
+          ...(state.lastMigrationId ? [state.lastMigrationId] : []),
+        ]),
+      ],
+      definitions,
+      archives: ddl.archives,
+      steps: ddl.steps,
+      schemaHash: digest(desired),
+      ...(publicationId ? { publicationId } : {}),
+      ...(repair ? { repair: true as const } : {}),
+      ...(options.retention ? { retention: options.retention } : {}),
+      ...(previous ? { previous } : {}),
+      ...(next ? { next } : {}),
+    }
+    await registry.addPlan(db, operation)
+    return plan
+  })
+}
+
+async function loadOperation(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  revision: DynamicRevision,
+) {
+  const { adapter, registry } = registryOf(context)
+  const op = await registry.plan(adapter.root.physical, revision.id)
+  if (
+    !op ||
+    op.plan.revision !== revision.revision ||
+    op.plan.environment !== context.env.name ||
+    !canPublish(actor, op.key)
+  ) {
+    throw new Error('Dynamic migration revision is unknown or unavailable')
+  }
+  return op
+}
+
+function activate(state: DynamicState, operation: StoredDynamicPlan): DynamicState {
+  return {
+    version: 1,
+    databaseId: state.databaseId,
+    revision: operation.plan.revision,
+    definitions: operation.definitions,
+    archives: [...state.archives, ...operation.archives],
+    lastMigrationId: operation.plan.migrationId,
+    ...(state.saved
+      ? { saved: state.saved.filter(({ id }) => id !== operation.publicationId) }
+      : {}),
+  }
+}
+
+async function apply(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  revision: DynamicRevision,
+) {
+  const { config, adapter, registry } = registryOf(context)
+  return applyRegistryMigration(context, async (root) => {
+    const op = await loadOperation(context, actor, revision)
+    const hash = digest(op)
+    const state = await registry.state(root.physical)
+    matches(state, op)
+    const desired = await compileDynamicSchema({
+      cwd: context.env.cwd,
+      config,
+      dialect: adapter.dialect,
+      definitions: op.definitions,
+    })
+    if (digest(desired) !== op.schemaHash)
+      throw new Error('Dynamic migration schema changed after preview')
+    const tableName = (op.next ?? op.previous)!.tableName
+    const verifyCatalog = async (db: Kysely<any>, current: DynamicState) => {
+      const actual = await compileDynamicSchema({
+        cwd: context.env.cwd,
+        config,
+        dialect: adapter.dialect,
+        definitions: current.definitions,
+      })
+      const operations = await planDynamicDdl({
+        db,
+        dialect: adapter.dialect,
+        id: op.plan.id,
+        actual,
+        desired,
+        ...(op.previous ? { previous: op.previous } : {}),
+        ...(op.next ? { next: op.next } : {}),
+        defaultRetention: config.retention,
+        retention: op.retention,
+        applying: true,
+        ...(op.repair ? { repair: true } : {}),
+      })
+      if (digest(operations.steps) !== digest(op.steps))
+        throw new Error('Dynamic migration catalog changed after preview')
+    }
+    return {
+      migration: {
+        id: op.plan.migrationId,
+        namespace: op.plan.namespace,
+        name: op.key.name,
+        createdAt: op.createdAt,
+        dependsOn: op.dependencies,
+        hash,
+        custom: { zenlevDynamic: true, ...(op.repair ? { zenlevDynamicRepair: true } : {}) },
+        filePath: 'registry:' + op.plan.migrationId,
+        up() {
+          throw new Error('Registry migrations require the registry execution session')
+        },
+      },
+      writePlan: {
+        command: 'db push',
+        statements: op.steps.map(({ statement }) => statement.sql),
+        desired: {
+          dialect: adapter.dialect,
+          sourcePath: 'dynamicModels',
+          namespaces: [],
+          tables: desired.tables,
+          enums: desired.enums,
+          unsupported: [],
+          warnings: [],
+        },
+        affected: [tableName],
+      },
+      async verify(session: DatabaseSession) {
+        const current = await registry.plan(session.physical, op.plan.id)
+        if (digest(current ?? null) !== hash)
+          throw new Error('Dynamic migration changed after preview')
+        matches(await registry.state(session.physical), op)
+      },
+      async up(_migration: MigrationCtx, session: DatabaseSession) {
+        const db = session.physical
+        if (adapter.transactionalDdl) {
+          const current = await registry.state(db, 'update')
+          matches(current, op)
+          await verifyCatalog(db, current)
+          for (const step of op.steps) await executeDynamicStep(db, step)
+          if (adapter.dialect === 'postgresql') {
+            await config.postgresRls?.migrate({
+              db,
+              env: context.env,
+              changes: op.repair
+                ? op.plan.changes.map((change) =>
+                    change.kind === 'recreate-empty-table'
+                      ? { ...change, kind: 'create-table' }
+                      : change,
+                  )
+                : op.plan.changes,
+              ...(op.repair ? { repair: true } : {}),
+              ...(!op.repair && op.previous ? { previous: op.previous } : {}),
+              ...(op.next ? { next: op.next } : {}),
+            })
+          }
+          return
+        }
+        await adapter.transaction(async ({ physical }) => {
+          const current = await registry.state(physical, 'update')
+          matches(current, op)
+          if (!current.fence) {
+            await verifyCatalog(physical, current)
+            await registry.writeState(physical, { ...current, fence: op.plan.id })
+          }
+        })
+        const journal = await registry.journal(db, op.plan.id)
+        if (journal?.started)
+          throw new Error('An interrupted dynamic migration step requires recovery')
+        for (let index = journal?.next ?? 0; index < op.steps.length; index += 1) {
+          const step = op.steps[index]!
+          await registry.writeJournal(db, op.plan.id, { next: index, started: true })
+          await executeDynamicStep(db, step)
+          if ((await checkDynamicStep(db, adapter.dialect, step)) === false) {
+            throw new Error('Dynamic migration step did not reach its expected catalog state')
+          }
+          await registry.writeJournal(db, op.plan.id, { next: index + 1 })
+        }
+      },
+      async finalize({ physical }: DatabaseSession) {
+        const current = await registry.state(physical, 'update')
+        matches(current, op)
+        if (adapter.dialect === 'mysql') {
+          await verifyDynamicOutcome(
+            physical,
+            desired.tables.find(({ name }) => name === tableName),
+            op.steps,
+          )
+        }
+        await registry.writeState(physical, activate(current, op))
+      },
+    }
+  })
+}
+
+export async function dynamicCatalogExclusions(context: CommandContext) {
+  if (!context.config.dynamicModels) return []
+  const { adapter, config, registry } = registryOf(context)
+  const db = adapter.root.physical
+  if (!(await registry.exists(db))) return []
+  const state = await registry.state(db)
+  const names = new Set(state.definitions.map(({ tableName }) => tableName))
+  const archives = new Set(state.archives)
+  if (state.fence) {
+    const plan = await registry.plan(db, state.fence)
+    for (const { tableName } of plan?.definitions ?? []) names.add(tableName)
+    for (const archive of plan?.archives ?? []) archives.add(archive)
+  }
+  const namespace = await registry.namespace(db)
+  const dynamicNamespace =
+    adapter.dialect === 'postgresql' && names.size
+      ? ((await configuredDynamicSchema(context.env.cwd, config.schema)) ?? namespace)
+      : namespace
+  return [
+    { name: registry.table, namespace },
+    ...[...names].map((name) => ({ name, namespace: dynamicNamespace, preserve: true as const })),
+    ...[...archives].map((name) => ({ name, namespace, preserve: true as const })),
+  ]
+}
+
+async function recover(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  options: DynamicRecovery,
+) {
+  const { adapter, registry, store } = registryOf(context)
+  const op = await loadOperation(context, actor, options)
+  await store.recover(
+    {
+      action: 'retry',
+      id: op.plan.migrationId,
+      attemptId: options.attemptId,
+      actor: actor?.id ?? 'zenlev-service',
+      reason: 'Resume dynamic migration after catalog reconciliation',
+      evidence: options.evidence,
+    },
+    async ({ physical }) => {
+      const state = await registry.state(physical, 'update')
+      matches(state, op)
+      const journal = await registry.journal(physical, op.plan.id)
+      if (journal?.started) {
+        const observed = await checkDynamicStep(physical, adapter.dialect, op.steps[journal.next]!)
+        if (observed === undefined)
+          throw new Error('Cannot reconcile dynamic migration step from the catalog')
+        await registry.writeJournal(physical, op.plan.id, {
+          next: journal.next + Number(observed),
+        })
+      }
+    },
+  )
+  return apply(context, actor, options)
+}
+
+function publication({ id, key, environment }: DynamicPublication): DynamicPublication {
+  return { id, key, environment }
+}
+
+function isPending(state: DynamicState, env: string, operation: StoredDynamicPlan): boolean {
+  return (
+    operation.plan.environment === env &&
+    operation.plan.revision > state.revision &&
+    (!operation.publicationId ||
+      operation.publicationId === published(state, env, operation.key)?.id)
+  )
+}
+
+async function inspect(context: CommandContext) {
+  const { adapter, config, registry, store } = registryOf(context)
+  return adapter.transaction(async (session) => {
+    const db = session.physical
+    const state = await registry.state(db, 'share')
+    const plans = await registry.plans(db)
+    const pending = plans
+      .filter((operation) => isPending(state, context.env.name, operation))
+      .map(({ plan }) => plan)
+    const history = new Map((await store.read(session)).map((record) => [record.meta.id, record]))
+    const byId = new Map(plans.map((operation) => [operation.plan.migrationId, operation]))
+    const ledgerIssues = []
+    const seen = new Set<string>()
+    let id = state.lastMigrationId
+    for (let revision = state.revision; revision > 0; revision--) {
+      const operation = id && byId.get(id)
+      const record = id && history.get(id)
+      if (
+        !id ||
+        !operation ||
+        operation.plan.revision !== revision ||
+        (revision === state.revision &&
+          digest(operation.definitions) !== digest(state.definitions)) ||
+        !record ||
+        record.status !== 'applied' ||
+        record.meta.custom?.zenlevDynamic !== true ||
+        record.hash !== digest(operation)
+      ) {
+        ledgerIssues.push({ migrationId: id ?? `revision ${revision}` })
+      }
+      if (id) seen.add(id)
+      id = operation
+        ? operation.dependencies.find(
+            (dependency) => byId.get(dependency)?.plan.revision === revision - 1,
+          )
+        : undefined
+    }
+    for (const [migrationId, record] of history) {
+      if (!byId.has(migrationId)) continue
+      if (record.unresolvedAttempt || (record.status === 'applied' && !seen.has(migrationId))) {
+        ledgerIssues.push({
+          migrationId,
+          ...(record.attemptId ? { attemptId: record.attemptId } : {}),
+        })
+      }
+    }
+    const { tables } = await compileDynamicSchema({
+      cwd: context.env.cwd,
+      config,
+      dialect: adapter.dialect,
+      definitions: state.definitions,
+    })
+    const drift = await inspectDynamicStorage(db, adapter.dialect, tables)
+    const saved = (state.saved ?? []).filter(({ environment }) => environment === context.env.name)
+    return {
+      ready:
+        pending.length === 0 &&
+        saved.length === 0 &&
+        !state.fence &&
+        ledgerIssues.length === 0 &&
+        drift.length === 0,
+      definitions: state.definitions,
+      saved,
+      revision: state.revision,
+      pending,
+      drift,
+      ledgerIssues,
+      ...(state.fence ? { fenced: state.fence } : {}),
+    }
+  })
+}
+
+async function save(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  edits: readonly PublicationEdit[],
+): Promise<readonly DesiredDynamicModel[]> {
+  const { adapter, config, registry, store } = registryOf(context)
+  const environment = context.env.name
+  return store.withLock(() =>
+    adapter.transaction(async ({ physical }) => {
+      const state = await registry.state(physical, 'update')
+      checkReady(state)
+      const saved = new Map(
+        (state.saved ?? [])
+          .filter((entry) => entry.environment === environment)
+          .map((entry) => [keyOf(entry.key), entry]),
+      )
+      const definitions = new Map(state.definitions.map((item) => [keyOf(item.key), item]))
+      const seen = new Set<string>()
+      const selected: DesiredDynamicModel[] = []
+      for (const { key, resolve, options } of edits) {
+        if (!canPublish(actor, key)) throw new Error('Actor cannot manage this dynamic model scope')
+        validateRetention(options?.retention)
+        const name = keyOf(key)
+        if (seen.has(name)) throw new Error('Duplicate dynamic model definition: ' + key.name)
+        seen.add(name)
+        const active = definitions.get(name)
+        const queued = saved.get(name)
+        const current = queued ? queued.next : active
+        const spec = resolve(current?.spec)
+        const next = spec && defineDynamicModel(key, spec, config)
+        if (current && next) assertEvolution(current.spec, next.spec)
+        if (active && next) assertEvolution(active.spec, next.spec)
+        if (sameDefinition(active, next)) {
+          saved.delete(name)
+          continue
+        }
+        const retention = options?.retention ?? queued?.retention
+        const baseHash = digest(active ?? null)
+        const entry =
+          queued &&
+          queued.baseHash === baseHash &&
+          sameDefinition(queued.next, next) &&
+          digest(queued.retention ?? null) === digest(retention ?? null)
+            ? queued
+            : {
+                id: randomUUID(),
+                key,
+                environment,
+                baseHash,
+                ...(next ? { next } : {}),
+                ...(retention ? { retention } : {}),
+              }
+        saved.set(name, entry)
+        selected.push(entry)
+      }
+      for (const [name, entry] of saved) {
+        if (entry.next) definitions.set(name, entry.next)
+        else definitions.delete(name)
+      }
+      await compileDynamicSchema({
+        cwd: context.env.cwd,
+        config,
+        dialect: adapter.dialect,
+        definitions: [...definitions.values()],
+      })
+      await registry.writeState(physical, {
+        ...state,
+        saved: [
+          ...(state.saved ?? []).filter((entry) => entry.environment !== environment),
+          ...saved.values(),
+        ],
+      })
+      return selected
+    }),
+  )
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function reconcile(
+  context: CommandContext,
+  actor: DynamicActor | undefined,
+  repair: boolean,
+  edits?: readonly PublicationEdit[],
+): Promise<DynamicSyncResult> {
+  const requested = edits && (await save(context, actor, edits))
+  const selected = requested && new Set(requested.map(({ id }) => id))
+  const check = await inspect(context)
+  const applied: DynamicModelPlan[] = []
+  const recreated: DynamicModelKey[] = []
+  const issues: DynamicSyncResult['issues'][number][] = []
+  const saved = check.saved.filter(
+    ({ id, key }) => (!selected || selected.has(id)) && canPublish(actor, key),
+  )
+  const remaining = new Map(saved.map((entry) => [entry.id, publication(entry)]))
+  const result = (status: DynamicSyncResult['status']): DynamicSyncResult => ({
+    status,
+    applied,
+    recreated,
+    remaining: [...remaining.values()],
+    issues,
+  })
+  for (const entry of requested ?? []) {
+    if (
+      !remaining.has(entry.id) &&
+      !sameDefinition(
+        check.definitions.find(({ key }) => keyOf(key) === keyOf(entry.key)),
+        entry.next,
+      )
+    )
+      issues.push({
+        key: entry.key,
+        message: 'Saved dynamic definition changed before reconciliation',
+      })
+  }
+  const definitions = new Map(check.definitions.map((item) => [item.modelName, item]))
+  const drift = check.drift.filter(({ model }) => {
+    const definition = definitions.get(model)!
+    return (
+      canPublish(actor, definition.key) &&
+      (!edits || saved.some(({ key }) => keyOf(key) === keyOf(definition.key)))
+    )
+  })
+  const repairs: { key: DynamicModelKey; next: DynamicDefinition }[] = []
+  for (const { model, table, reason } of drift) {
+    const next = definitions.get(model)!
+    if (repair && reason === 'missing') repairs.push({ key: next.key, next })
+    else issues.push({ key: next.key, message: 'Dynamic table ' + reason + ': ' + table })
+  }
+  if (
+    repairs.length &&
+    check.drift.some(
+      ({ model, reason }) =>
+        reason === 'shape-mismatch' && !canPublish(actor, definitions.get(model)!.key),
+    )
+  ) {
+    issues.push({
+      message: 'Other dynamic storage has incompatible drift; use an environment operator',
+    })
+  }
+  if (check.fenced)
+    issues.push({
+      message: 'Dynamic models are fenced pending migration recovery: ' + check.fenced,
+    })
+  for (const { migrationId, attemptId } of check.ledgerIssues) {
+    issues.push({
+      message:
+        'Dynamic migration history requires reconciliation: ' +
+        migrationId +
+        (attemptId ? ' attempt ' + attemptId : ''),
+    })
+  }
+  if (issues.length) return result('blocked')
+  let ordered: DesiredDynamicModel[]
+  let orderedRepairs: typeof repairs
+  try {
+    const missing = new Set(
+      check.drift
+        .filter(({ reason }) => reason === 'missing')
+        .map(({ model }) => keyOf(definitions.get(model)!.key)),
+    )
+    orderedRepairs = orderPublications(check.definitions, repairs, missing)
+    for (const { key } of orderedRepairs) missing.delete(keyOf(key))
+    ordered = orderPublications(check.definitions, saved, missing)
+  } catch (error) {
+    issues.push({ message: message(error) })
+    return result('blocked')
+  }
+  const active = new Set(check.definitions.map(({ key }) => keyOf(key)))
+  for (const entry of [...orderedRepairs, ...ordered]) {
+    const { key, next } = entry
+    const savedEntry = 'id' in entry ? entry : undefined
+    const retention = savedEntry?.retention
+    let plan: DynamicModelPlan | undefined
+    try {
+      const change = next ? (active.has(keyOf(key)) ? 'update' : 'create') : 'delete'
+      plan = await stage(
+        context,
+        actor,
+        change,
+        key,
+        next?.spec,
+        retention ? { retention } : {},
+        savedEntry?.id,
+        savedEntry ? undefined : next,
+      )
+      const execution = await apply(context, actor, plan)
+      if (execution.status !== 'ok') {
+        issues.push({ key, plan, result: execution, message: 'Dynamic migration did not complete' })
+        break
+      }
+      applied.push(plan)
+      if (savedEntry) remaining.delete(savedEntry.id)
+      else recreated.push(key)
+    } catch (error) {
+      issues.push({ key, ...(plan ? { plan } : {}), message: message(error) })
+      break
+    }
+  }
+  return result(issues.length === 0 ? 'ok' : applied.length > 0 ? 'partial' : 'failed')
+}
+
+export function createDynamicModels(dispatch: Dispatch, config: DynamicModelsConfig | undefined) {
+  let runtime: ReturnType<typeof createDynamicRuntime> | undefined
+  const status = (actor?: DynamicActor) =>
+    dispatch('dynamic status', {}, async (context) => {
+      const { adapter, registry } = registryOf(context)
+      const db = adapter.root.physical
+      const state = await registry.state(db)
+      const plans = await registry.plans(db)
+      return {
+        revision: state.revision,
+        definitions: state.definitions.filter(({ key }) => !actor || canAccess(actor, key)),
+        pending: plans
+          .filter(
+            (operation) =>
+              isPending(state, context.env.name, operation) && canPublish(actor, operation.key),
+          )
+          .map(({ plan }) => plan),
+        saved: (state.saved ?? [])
+          .filter(
+            ({ environment, key }) => environment === context.env.name && canPublish(actor, key),
+          )
+          .map(publication),
+        ...(state.fence ? { fenced: state.fence } : {}),
+      }
+    })
+  const withClient = <T>(
+    auth: unknown,
+    run: (client: DynamicClient) => PromiseLike<T> | T,
+    actor?: DynamicActor,
+  ) =>
+    dispatch('dynamic with client', {}, async (context) => {
+      const { config: resolved, registry, adapter } = registryOf(context)
+      let databaseId: string | undefined
+      runtime ??= createDynamicRuntime({
+        env: context.env,
+        config: resolved,
+        dialect: adapter.dialect,
+        async snapshot() {
+          const state = await registry.state(adapter.root.physical)
+          checkReady(state)
+          if (databaseId && databaseId !== state.databaseId)
+            throw new Error('Dynamic registry identity changed')
+          databaseId = state.databaseId
+          const namespace = await registry.namespace(adapter.root.physical)
+          return { ...state, ...(namespace ? { namespace } : {}) }
+        },
+        async pin(db: Kysely<any>, revision: number) {
+          const state = await registry.state(db, 'share')
+          checkReady(state)
+          if (revision !== state.revision || databaseId !== state.databaseId)
+            throw new Error('Dynamic schema revision changed; retry the request')
+        },
+      })
+      return await runtime.withClient(auth, run, actor)
+    })
+  const admin = (actor?: DynamicActor): DynamicModelAdmin => ({
+    ...createPublisher({
+      save: (edits) =>
+        dispatch('dynamic save', {}, async (context) =>
+          (await save(context, actor, edits)).map(publication),
+        ),
+      reconcile: (repair, edits) =>
+        dispatch(repair ? 'dynamic push' : 'dynamic sync', {}, (context) =>
+          reconcile(context, actor, repair, edits),
+        ),
+    }),
+    createDynamicModel: (key, spec) =>
+      dispatch('dynamic create', {}, (context) => stage(context, actor, 'create', key, spec)),
+    updateDynamicModel: (key, spec, options) =>
+      dispatch('dynamic update', {}, (context) =>
+        stage(context, actor, 'update', key, spec, options),
+      ),
+    deleteDynamicModel: (key, options) =>
+      dispatch('dynamic delete', {}, (context) =>
+        stage(context, actor, 'delete', key, undefined, options),
+      ),
+    apply: (revision) =>
+      dispatch('dynamic apply', {}, (context) => apply(context, actor, revision)),
+    recover: (options) =>
+      dispatch('dynamic recover', {}, (context) => recover(context, actor, options)),
+    status: () => status(actor),
+    withClient: (auth, run) => withClient(auth, run, actor),
+  })
+  const models: DynamicModels = {
+    ...admin(),
+    async init() {
+      await dispatch('dynamic init', {}, async (context) => {
+        const { adapter, registry, store } = registryOf(context)
+        if (store.tables.some(({ name }) => name === (config?.tableName ?? defaultRegistryName))) {
+          throw new Error('Dynamic registry table conflicts with migration ledger')
+        }
+        await store.withLock(async () => {
+          const identity = randomUUID()
+          if (adapter.transactionalDdl)
+            await adapter.transaction(({ physical }) => registry.init(physical, identity))
+          else await registry.init(adapter.root.physical, identity)
+        })
+      })
+    },
+    status: () => status(),
+    verify: () =>
+      dispatch('dynamic verify', {}, async (context) => {
+        const { saved, drift, definitions: _definitions, ...result } = await inspect(context)
+        return {
+          ...result,
+          saved: saved.map(publication),
+          drift: drift.map(({ table, reason }) => ({ table, reason })),
+        }
+      }),
+    forActor(input): DynamicModelAdmin {
+      const actor = structuredClone(input)
+      if (
+        typeof actor?.id !== 'string' ||
+        !actor.id.trim() ||
+        (actor.shared !== undefined && typeof actor.shared !== 'boolean') ||
+        (actor.owners !== undefined &&
+          (!Array.isArray(actor.owners) || actor.owners.some((owner) => typeof owner !== 'string')))
+      )
+        throw new TypeError('Invalid dynamic model actor')
+      return admin(actor)
+    },
+  }
+  return { models, close: () => runtime?.close() }
+}

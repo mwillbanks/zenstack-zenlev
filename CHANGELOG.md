@@ -9,6 +9,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 ### Added
 
 - Ship the multi-tenancy Agent Skill through TanStack Intent. It covers the better-auth adapter, RLS-backed tenant isolation with scoped clients, access-control policies, and an RLS configuration checker.
+- Implement Dynamic Models allowing standalone and delegated runtime models through Zenlev's programmatic migration engine.
 
 ## [0.4.3] - 2026-12-07
 

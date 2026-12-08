@@ -49,14 +49,26 @@ export async function readCatalog(
   schema: SchemaModel,
   excluded: readonly TableName[],
   excludeViews = true,
+  additionalTables: readonly TableName[] = [],
 ): Promise<SchemaModel> {
-  const { dialect, namespaces } = schema
-  const matches = (table: TableName) =>
-    !excluded.some(
+  const { dialect } = schema
+  const namespaces = [
+    ...new Set([
+      ...schema.namespaces,
+      ...additionalTables.flatMap(({ namespace }) => (namespace ? [namespace] : [])),
+    ]),
+  ]
+  const includes = (list: readonly TableName[], table: TableName) =>
+    list.some(
       (entry) =>
         entry.name === table.name &&
         (entry.namespace === undefined || entry.namespace === table.namespace),
     )
+  const matches = (table: TableName) =>
+    !includes(excluded, table) &&
+    (table.namespace === undefined ||
+      schema.namespaces.includes(table.namespace) ||
+      includes(additionalTables, table))
   let liveNamespaces = [...namespaces]
   let entries: LiveTable[]
   let enums: SchemaEnum[] = []
@@ -90,7 +102,7 @@ export async function readCatalog(
       SELECT n.nspname AS namespace, t.typname AS name, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS values
       FROM pg_catalog.pg_type t JOIN pg_catalog.pg_enum e ON t.oid = e.enumtypid
       JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-      WHERE n.nspname IN (${sql.join(namespaces)}) GROUP BY n.nspname, t.typname ORDER BY n.nspname, t.typname
+      WHERE n.nspname IN (${sql.join(schema.namespaces)}) GROUP BY n.nspname, t.typname ORDER BY n.nspname, t.typname
     `,
     )
   } else {
@@ -138,7 +150,7 @@ export async function readCatalog(
   return {
     dialect,
     sourcePath: '<database>',
-    namespaces: liveNamespaces,
+    namespaces: liveNamespaces.filter((name) => schema.namespaces.includes(name)),
     tables,
     enums,
     unsupported,

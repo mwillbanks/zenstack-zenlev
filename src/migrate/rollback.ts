@@ -53,6 +53,9 @@ export function activeDependentIds(graph: MigrationGraph, target: string): strin
 }
 
 export function assertReversibleHistory(graph: MigrationGraph, target: string): void {
+  if (graph.nodes.get(target)?.meta.custom?.zenlevDynamic === true) {
+    throw new Error('Registry-owned migrations require a forward dynamicModels change')
+  }
   const archived = [...graph.nodes.values()].some(
     ({ record }) =>
       record?.status === 'applied' &&
@@ -72,6 +75,7 @@ export async function verifyReversals(
 ): Promise<LoadedMigration[]> {
   const result: LoadedMigration[] = []
   for (const id of reversals) {
+    assertReversibleHistory(graph, id)
     const record = graph.nodes.get(id)?.record
     if (record?.status !== 'applied') continue
     const migration = local.get(id)
