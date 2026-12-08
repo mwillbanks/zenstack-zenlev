@@ -111,6 +111,7 @@ export interface DynamicActor {
 export interface DynamicChange {
   readonly kind: string
   readonly table: string
+  readonly operations?: readonly string[]
   readonly columns?: readonly string[]
   readonly retention?: Retention
   readonly archive?: string

@@ -1296,6 +1296,59 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
 )
 
 test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+  'adds MySQL foreign keys in a retained-column batch and rejects foreign key replacement',
+  async () => {
+    const f = await fixture('mysql')
+    const models = f.zenlev.dynamicModels
+    const admin = models.forActor(operator)
+    const key = shared('RetainedRelations')
+    const category = { kind: 'static', model: 'Category' } as const
+    const retention = { column: 'retain' } as const
+    await models.init()
+    await models
+      .create({ name: key.name, kind: 'standalone' })
+      .addField('obsolete', { type: 'String' })
+      .addField('nextObsolete', { type: 'String' })
+      .apply()
+    const created = await models.withClient(undefined, (db) =>
+      db.getDynamicModel(key).create({ data: { obsolete: 'archive', nextObsolete: 'keep' } }),
+    )
+    const plan = await admin.updateDynamicModel(
+      key,
+      {
+        kind: 'standalone',
+        fields: { nextObsolete: { type: 'String' } },
+        relations: [{ name: 'category', target: category }],
+      },
+      { retention },
+    )
+    expect(plan.changes.map(({ kind }) => kind)).toEqual(['archive', 'alter-table'])
+    expect(plan.changes[1]).toMatchObject({
+      operations: expect.arrayContaining(['drop-column', 'add-foreign-key']),
+      sql: [expect.stringContaining('foreign key')],
+    })
+    expectApplied(await admin.apply(plan))
+    const archive = plan.changes[0]!.archive!
+    expect(await f.db.selectFrom(archive).selectAll().execute()).toEqual([
+      { id: created.id, obsolete: 'archive' },
+    ])
+
+    await expect(
+      admin.updateDynamicModel(
+        key,
+        {
+          kind: 'standalone',
+          fields: {},
+          relations: [{ name: 'replacement', target: category }],
+        },
+        { retention },
+      ),
+    ).rejects.toThrow('Use separate MySQL revisions')
+    expect(await models.verify()).toMatchObject({ ready: true, pending: [], drift: [] })
+  },
+)
+
+test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
   'audits manual MySQL retention completion without refreshing its archive',
   async () => {
     const f = await fixture('mysql')
@@ -1327,7 +1380,7 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
       { retention: { column: 'retain' } },
     )
     const archive = plan.changes.find(({ kind }) => kind === 'archive')!.archive!
-    const alteration = plan.changes.find(({ kind }) => kind === 'drop-column')?.sql?.[0]
+    const alteration = plan.changes.find(({ kind }) => kind === 'alter-table')?.sql?.[0]
     expect(alteration).toContain('drop column `first`, drop column `second`')
     expect(alteration).toContain('add index')
     const url = new URL(f.url!)
@@ -1838,8 +1891,9 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       ).toEqual(['applied'])
       await f.db.schema
         .createTable('PinnedContent')
-        .addColumn('contentID', 'varchar(191)', (field) =>
-          field.references('Content.id').onDelete('cascade'),
+        .addColumn('contentID', 'varchar(191)')
+        .addForeignKeyConstraint('pinned_content_fk', ['contentID'], 'Content', ['id'], (foreign) =>
+          foreign.onDelete('cascade'),
         )
         .execute()
       const active = (await f.db.selectFrom('Content').selectAll().execute()).find(
@@ -2230,3 +2284,79 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
     }
   },
 )
+
+for (const retention of ['retain', 'destroy'] as const) {
+  test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+    `MySQL ${retention} delegate deletion rejects references inserted after preflight`,
+    async () => {
+      const f = await fixture('mysql')
+      const models = f.zenlev.dynamicModels
+      await models.init()
+      const key = shared('GuardedArticle')
+      expect(
+        await models.create({ kind: 'delegate', base: 'Content', name: key.name }).apply(),
+      ).toMatchObject({ status: 'ok' })
+      const row = await models.withClient(undefined, (db) =>
+        db.getDynamicModel(key).create({ data: { workspace: 'a' } }),
+      )
+      const child = (await models.status()).definitions.find(
+        ({ key: candidate }) => candidate.name === key.name,
+      )!.tableName
+      await f.db.schema
+        .createTable('LateReference')
+        .addColumn('content_id', 'varchar(191)')
+        .addForeignKeyConstraint(
+          'late_reference_fk',
+          ['content_id'],
+          'Content',
+          ['id'],
+          (constraint) => constraint.onDelete('cascade'),
+        )
+        .execute()
+      const plan = await models
+        .forActor(operator)
+        .deleteDynamicModel(key, { retention: { table: retention } })
+      const uri = new URL(f.url!)
+      uri.pathname = '/' + f.namespace
+      let inserted = false
+      const migrator = new Kysely({
+        dialect: new MysqlDialect({ pool: createPool({ uri: uri.href, connectionLimit: 1 }) }),
+        async log(event) {
+          if (event.level !== 'query' || inserted) return
+          // The fence write follows catalog preflight and precedes archive preparation and locks.
+          const fenced = event.query.parameters.some(
+            (value) => typeof value === 'string' && value.includes('"fence":"' + plan.id + '"'),
+          )
+          if (!fenced) return
+          inserted = true
+          await f.db.insertInto('LateReference').values({ content_id: row.id }).execute()
+        },
+      })
+      cleanups.push(() => migrator.destroy())
+      const worker = await createZenlev({
+        cwd: f.cwd,
+        env: 'dynamic-test',
+        adapter: createKyselyAdapter(migrator, 'mysql'),
+        store: { location: 'table', tableName: 'dynamic_migrations' },
+        dynamicModels: f.options,
+      })
+      cleanups.push(() => worker.close())
+      expect(await worker.dynamicModels.apply(plan)).toMatchObject({
+        status: 'partial',
+        migrations: [{ status: 'failed', error: expect.stringContaining('inbound references') }],
+      })
+      expect(inserted).toBe(true)
+      expect(await f.db.selectFrom('LateReference').selectAll().execute()).toEqual([
+        { content_id: row.id },
+      ])
+      expect(
+        await f.db.selectFrom('Content').select('id').where('id', '=', row.id).execute(),
+      ).toEqual([{ id: row.id }])
+      expect(await f.db.selectFrom(child).select('id').execute()).toEqual([{ id: row.id }])
+      for (const archive of plan.changes.flatMap(({ archive }) => (archive ? [archive] : []))) {
+        expect(await f.db.selectFrom(archive).selectAll().execute()).toEqual([])
+      }
+      expect((await models.status()).fenced).toBe(plan.id)
+    },
+  )
+}

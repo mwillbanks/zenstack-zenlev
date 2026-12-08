@@ -9,11 +9,15 @@ import { compare } from '../schema/diff/comparison'
 import { qualified } from '../schema/diff/sql'
 import type { DatabaseSession, Dialect, MigrationCtx } from '../types'
 import {
+  assertMysqlDelegateDeletion,
   checkDynamicStep,
   executeDynamicStep,
   inspectDynamicStorage,
+  mysqlDelegateReferences,
   planDynamicDdl,
   verifyDynamicOutcome,
+  type MysqlDelegateDeletion,
+  type TableName,
 } from './ddl'
 import {
   canAccess,
@@ -339,30 +343,53 @@ function assertMysqlArchiveResume(
   }
 }
 
-async function executeMysqlArchiveChanges(
+async function executeMysqlDestruction(
   db: Kysely<any>,
   registry: string,
   archives: ReturnType<typeof mysqlArchives>,
+  foreignTargets: readonly TableName[],
+  delegate: MysqlDelegateDeletion | undefined,
   run: (connection: Kysely<any>) => Promise<void>,
 ) {
-  const lockTables = new Map(
-    archives
-      .flatMap(({ table, source }) => [table, source])
-      .map((table) => [tableKey(table), table]),
-  )
-  // The registry journal must use the same connection while these MySQL locks are held.
-  lockTables.set(registry, { name: registry })
   await db.connection().execute(async (connection) => {
     const { rows } = await sql<{ name: string | null }>`SELECT DATABASE() AS name`.execute(
       connection,
     )
-    if (archives.some(({ table }) => table.namespace !== rows[0]?.name)) {
-      throw new Error('The MySQL archive connection selected a different database')
+    const namespace = rows[0]?.name
+    if (
+      !namespace ||
+      archives.some(({ table }) => table.namespace !== namespace) ||
+      (delegate && delegate.child.namespace !== namespace)
+    ) {
+      throw new Error('The MySQL migration connection selected a different database')
+    }
+    const lockTables = new Map<string, { table: TableName; mode: 'read' | 'write' }>()
+    const lock = (entry: TableName, mode: 'read' | 'write') => {
+      const table = { name: entry.name, namespace: entry.namespace ?? namespace }
+      lockTables.set(tableKey(table), { table, mode })
+    }
+    for (const table of foreignTargets) lock(table, 'read')
+    for (const { table, source } of archives) {
+      lock(table, 'write')
+      lock(source, 'write')
+    }
+    // The registry journal must use the same connection while these MySQL locks are held.
+    lock({ name: registry }, 'write')
+    if (delegate) {
+      lock(delegate.base, 'write')
+      if (delegate.lockChild) lock(delegate.child, 'write')
+      for (const { table } of await mysqlDelegateReferences(connection, delegate)) {
+        lock(table, 'write')
+      }
     }
     try {
-      await sql`LOCK TABLES ${sql.join([...lockTables.values()].map((table) => sql`${qualified(table)} WRITE`))}`.execute(
-        connection,
-      )
+      await sql`LOCK TABLES ${sql.join(
+        [...lockTables.values()].map(({ table, mode }) =>
+          mode === 'write' ? sql`${qualified(table)} WRITE` : sql`${qualified(table)} READ`,
+        ),
+      )}`.execute(connection)
+      if (delegate)
+        await assertMysqlDelegateDeletion(connection, delegate, new Set(lockTables.keys()))
       for (const { refresh } of archives) {
         // Before destructive work starts, a resumed attempt can safely replace its snapshot.
         for (const statement of refresh) await executeDynamicStep(connection, { statement })
@@ -523,15 +550,30 @@ async function apply(
         if (next === op.steps.length) return
         if (mysqlRetention.length) {
           assertMysqlArchiveResume(op, journal)
-          if (
-            op.steps.length !== mysqlRetention.length + 1 &&
-            op.plan.changes.some(({ kind }) => kind === 'drop-column')
-          ) {
+          if (op.steps.length !== mysqlRetention.length + 1 && op.previous && op.next) {
             throw new Error('This MySQL retention plan requires one table alteration')
           }
           await run(db, next, mysqlRetention.length)
-          await executeMysqlArchiveChanges(db, registry.table, mysqlRetention, (connection) =>
-            run(connection, mysqlRetention.length, op.steps.length),
+        }
+        const deletion = op.steps.at(-1)?.check
+        const delegate =
+          deletion?.kind === 'rows'
+            ? {
+                base: deletion.table,
+                child: op.steps.at(-2)!.check.table,
+                column: deletion.column!,
+                value: deletion.value!,
+                lockChild: next < op.steps.length - 1,
+              }
+            : undefined
+        if (mysqlRetention.length || delegate) {
+          await executeMysqlDestruction(
+            db,
+            registry.table,
+            mysqlRetention,
+            op.steps.flatMap(({ mysqlForeignTargets }) => mysqlForeignTargets ?? []),
+            delegate,
+            (connection) => run(connection, Math.max(next, mysqlRetention.length), op.steps.length),
           )
         } else {
           await run(db, next, op.steps.length)

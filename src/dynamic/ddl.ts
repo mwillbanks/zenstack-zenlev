@@ -1,7 +1,7 @@
 import { CompiledQuery, sql, type Kysely } from 'kysely'
 import type { SchemaDef } from '@zenstackhq/orm/schema'
 import { alignCatalogSchema, readCatalog, tableKey } from '../schema/catalog'
-import { tableNameKey } from '../schema/catalog/shared'
+import { groups, tableNameKey } from '../schema/catalog/shared'
 import { buildChangeSet, type SchemaOperation, type SqlStatement } from '../schema/diff'
 import {
   comparableDefault,
@@ -26,10 +26,19 @@ interface CatalogCheck {
   readonly exists: boolean
 }
 
+export interface MysqlDelegateDeletion {
+  readonly base: TableName
+  readonly child: TableName
+  readonly column: string
+  readonly value: string
+  readonly lockChild: boolean
+}
+
 export interface DynamicStep {
   readonly statement: SqlStatement
   readonly check: CatalogCheck
   readonly additionalChecks?: readonly CatalogCheck[]
+  readonly mysqlForeignTargets?: readonly TableName[]
   readonly mysqlArchive?: {
     readonly source: TableName
     readonly refresh: readonly SqlStatement[]
@@ -378,6 +387,18 @@ function retainedMysqlAlter(
   table: SchemaTable,
   changes: readonly DynamicStep[],
 ): DynamicStep {
+  const foreignChanges = changes.filter(({ check }) => check.kind === 'foreign')
+  const added = new Set(
+    foreignChanges.filter(({ check }) => check.exists).map(({ check }) => check.value),
+  )
+  if (added.size && foreignChanges.some(({ check }) => !check.exists)) {
+    throw new Error(
+      'Use separate MySQL revisions to add and remove foreign keys during column retention',
+    )
+  }
+  const targets = table.foreignKeys
+    .filter((foreign) => added.has(foreignSignature(foreign)))
+    .map(targetOf)
   const prefix = compiled(db, sql`alter table ${qualified(table)} `).sql
   const clauses = changes.map(({ statement, check }) => {
     const alteration = statement.sql.replace(/^ALTER TABLE /, 'alter table ')
@@ -394,6 +415,7 @@ function retainedMysqlAlter(
     },
     check: first!.check,
     ...(rest.length ? { additionalChecks: rest.map(({ check }) => check) } : {}),
+    ...(targets.length ? { mysqlForeignTargets: targets } : {}),
   }
 }
 
@@ -470,16 +492,17 @@ async function assertNoBaseReferences(
         : sql`SELECT 1 FROM information_schema.referential_constraints
           WHERE unique_constraint_schema = ${rows.parent.namespace}
           AND referenced_table_name = ${rows.parent.name}
-          AND delete_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
-          AND ((constraint_schema = unique_constraint_schema AND table_name = referenced_table_name)
-            OR constraint_schema NOT IN (${sql.join(live.namespaces)})) LIMIT 1`
+          AND ((constraint_schema = unique_constraint_schema AND table_name = referenced_table_name
+            AND (${!input.repair} OR delete_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT')))
+            OR (constraint_schema NOT IN (${sql.join(live.namespaces)})
+              AND delete_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT'))) LIMIT 1`
     ).execute(db)
     if (external.length)
       throw new Error(
         'Delegate base may have inbound references through a self-referencing or external cascading foreign key',
       )
   }
-  for (const reference of incoming(dialect, live.tables, rows.parent)) {
+  for (const reference of live.tables) {
     if (sameTable(dialect, reference, child)) continue
     for (const fk of reference.foreignKeys.filter((item) =>
       sameTable(dialect, targetOf(item), rows.parent),
@@ -494,6 +517,58 @@ async function assertNoBaseReferences(
       if (result.rows.length)
         throw new Error('Delegate base rows still have inbound references from ' + reference.name)
     }
+  }
+}
+
+export async function mysqlDelegateReferences(db: Kysely<any>, deletion: MysqlDelegateDeletion) {
+  const { base, child } = deletion
+  const { rows } = await sql<{
+    namespace: string
+    name: string
+    constraint_name: string
+    source_column: string
+    target_column: string
+  }>`SELECT k.table_schema AS namespace, k.table_name AS name, k.constraint_name,
+    k.column_name AS source_column, k.referenced_column_name AS target_column
+    FROM information_schema.key_column_usage AS k
+    WHERE k.referenced_table_schema = ${base.namespace} AND k.referenced_table_name = ${base.name}
+    ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position`.execute(db)
+  return [...groups(rows, (row) => JSON.stringify([row.namespace, row.name, row.constraint_name]))]
+    .map(([, members]) => {
+      const { namespace, name } = members[0]!
+      return { table: { namespace, name }, members }
+    })
+    .filter(({ table }) => !sameTable('mysql', table, child))
+}
+
+export async function assertMysqlDelegateDeletion(
+  db: Kysely<any>,
+  deletion: MysqlDelegateDeletion,
+  locked: ReadonlySet<string>,
+) {
+  const { base, child, column, value } = deletion
+  if (
+    !deletion.lockChild &&
+    !(await inspectCheck(db, 'mysql', { table: child, kind: 'table', exists: false }))
+  ) {
+    throw new Error('The MySQL delegate child exists after its recorded drop')
+  }
+  const ref = (table: TableName, name: string) => sql.id(table.namespace!, table.name, name)
+  for (const { table, members } of await mysqlDelegateReferences(db, deletion)) {
+    if (!locked.has(tableKey(table)))
+      throw new Error('MySQL delegate inbound references changed before acquiring table locks')
+    if (sameTable('mysql', table, base)) {
+      throw new Error('Cannot delete delegated rows from a MySQL base with a self-reference')
+    }
+    const joins = members.map(
+      ({ source_column, target_column }) =>
+        sql`${ref(table, source_column)} = ${ref(base, target_column)}`,
+    )
+    const { rows } = await sql`SELECT 1 FROM ${qualified(table)}
+      JOIN ${qualified(base)} ON ${sql.join(joins, sql` AND `)}
+      WHERE ${ref(base, column)} = ${value} LIMIT 1`.execute(db)
+    if (rows.length)
+      throw new Error('Delegate base rows still have inbound references from ' + table.name)
   }
 }
 
@@ -793,6 +868,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
     ]
     const batchRetainedAlter = dialect === 'mysql' && archives.length > 0
     const mutations: DynamicStep[] = []
+    const batchedKinds: string[] = []
     for (const operation of operations) {
       const supportingIndex =
         dialect === 'mysql' &&
@@ -828,19 +904,29 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       }
       const destination = batchRetainedAlter ? mutations : steps
       for (const statement of statements) destination.push({ statement, check })
+      if (batchRetainedAlter) {
+        batchedKinds.push(operation.kind)
+        continue
+      }
       changes.push({
         kind: operation.kind,
         table: tableName,
         ...(operation.kind === 'drop-column' ? { columns: dropped, retention } : {}),
-        ...(!batchRetainedAlter ? { sql: statements.map((item) => item.sql) } : {}),
+        sql: statements.map((item) => item.sql),
       })
     }
     if (batchRetainedAlter) {
       // ALTER TABLE can release its table lock. Copy and remove all retained columns before that.
       const mutation = retainedMysqlAlter(db, ddlTarget, mutations)
       steps.push(mutation)
-      const index = changes.findIndex(({ kind }) => kind === 'drop-column')
-      changes[index] = { ...changes[index]!, sql: [mutation.statement.sql] }
+      changes.push({
+        kind: 'alter-table',
+        table: tableName,
+        operations: batchedKinds,
+        columns: dropped,
+        retention,
+        sql: [mutation.statement.sql],
+      })
     }
   }
   return { table: identity, steps, changes, archives }
