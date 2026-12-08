@@ -1,6 +1,7 @@
 import { CompiledQuery, sql, type Kysely } from 'kysely'
 import type { SchemaDef } from '@zenstackhq/orm/schema'
 import { alignCatalogSchema, readCatalog, tableKey } from '../schema/catalog'
+import { tableNameKey } from '../schema/catalog/shared'
 import { buildChangeSet, type SchemaOperation, type SqlStatement } from '../schema/diff'
 import {
   comparableDefault,
@@ -28,6 +29,10 @@ interface CatalogCheck {
 export interface DynamicStep {
   readonly statement: SqlStatement
   readonly check: CatalogCheck
+  readonly mysqlArchive?: {
+    readonly source: TableName
+    readonly refresh: readonly SqlStatement[]
+  }
 }
 
 export interface DynamicDdlPlan {
@@ -110,11 +115,22 @@ function targetOf(foreign: SchemaTable['foreignKeys'][number]): TableName {
   }
 }
 
-function incoming(tables: readonly SchemaTable[], name: TableName): SchemaTable[] {
+function sameTable(dialect: Dialect, left: TableName, right: TableName) {
+  return (
+    left.namespace === right.namespace &&
+    tableNameKey(dialect, left.name) === tableNameKey(dialect, right.name)
+  )
+}
+
+function incoming(
+  dialect: Dialect,
+  tables: readonly SchemaTable[],
+  name: TableName,
+): SchemaTable[] {
   return tables.filter(
     (item) =>
-      tableKey(item) !== tableKey(name) &&
-      item.foreignKeys.some((fk) => tableKey(targetOf(fk)) === tableKey(name)),
+      !sameTable(dialect, item, name) &&
+      item.foreignKeys.some((fk) => sameTable(dialect, targetOf(fk), name)),
   )
 }
 
@@ -173,7 +189,7 @@ export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: 
     return (
       (await db.introspection.getTables()).some(
         (item) =>
-          item.name === check.table.name &&
+          tableNameKey(dialect, item.name) === tableNameKey(dialect, check.table.name) &&
           (check.table.namespace === undefined || item.schema === check.table.namespace),
       ) === check.exists
     )
@@ -196,13 +212,16 @@ export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: 
     foreignKeys: [],
   }
   const { live } = await catalog(db, model(dialect, [seed]))
-  const table = live.tables.find((item) => tableKey(item) === tableKey(check.table))
+  const table = live.tables.find((item) => sameTable(dialect, item, check.table))
   if (check.kind === 'nullable')
     return table?.columns.find(({ name }) => name === check.value)?.nullable
   return table && relevantValues(table, check.kind).includes(check.value) === check.exists
 }
 
-export async function executeDynamicStep(db: Kysely<any>, step: DynamicStep): Promise<void> {
+export async function executeDynamicStep(
+  db: Kysely<any>,
+  step: Pick<DynamicStep, 'statement'>,
+): Promise<void> {
   await db.executeQuery(CompiledQuery.raw(step.statement.sql, [...step.statement.parameters]))
 }
 
@@ -218,7 +237,7 @@ export async function inspectDynamicStorage(
     model: string
     reason: 'missing' | 'shape-mismatch'
   }>((expected) => {
-    const actual = live.tables.find((entry) => tableKey(entry) === tableKey(expected))
+    const actual = live.tables.find((entry) => sameTable(dialect, entry, expected))
     if (!actual)
       return [{ table: tableKey(expected), model: expected.model, reason: 'missing' as const }]
     const expectedIndexes = new Set(expected.indexes.map(indexSignature))
@@ -297,16 +316,35 @@ async function archive(
     }
   }
   const name = 'zlv_archive_' + digest([input.id, table.name, columns]).slice(0, 32)
+  const archiveTable = {
+    name,
+    ...(input.dialect === 'mysql' && table.namespace ? { namespace: table.namespace } : {}),
+  }
   const names = columns ? sql.join(columns.map((column) => sql.id(column))) : sql`*`
-  const query = sql`CREATE TABLE ${sql.id(name)} AS SELECT ${names} FROM ${qualified(table)} ${predicate ?? sql``}`
+  const select = sql`SELECT ${names} FROM ${qualified(table)} ${predicate ?? sql``}`
+  const mysqlArchive =
+    input.dialect === 'mysql'
+      ? {
+          source: { name: table.name, ...(table.namespace ? { namespace: table.namespace } : {}) },
+          refresh: [
+            compiled(input.db, sql`DELETE FROM ${qualified(archiveTable)}`),
+            compiled(input.db, sql`INSERT INTO ${qualified(archiveTable)} ${select}`),
+          ],
+        }
+      : undefined
+  const query = sql`CREATE TABLE ${qualified(archiveTable)} AS ${select}${mysqlArchive ? sql` LIMIT 0` : sql``}`
   const statement = compiled(input.db, query)
-  steps.push({ statement, check: { kind: 'table', table: { name }, exists: true } })
+  steps.push({
+    statement,
+    check: { kind: 'table', table: archiveTable, exists: true },
+    ...(mysqlArchive ? { mysqlArchive } : {}),
+  })
   changes.push({
     kind: 'archive',
     table: table.name,
     archive: name,
     retention: 'retain',
-    sql: [statement.sql],
+    sql: [statement.sql, ...(mysqlArchive?.refresh.map(({ sql }) => sql) ?? [])],
   })
   return name
 }
@@ -318,9 +356,11 @@ function delegatedRows(input: PlanInput, child: SchemaTable, tables: readonly Sc
   const mappedBase = base.attributes?.find(({ name }) => name === '@@map')?.args?.[0]?.value
   const expectedTable = mappedBase && 'value' in mappedBase ? mappedBase.value : base.name
   const link = child.foreignKeys.find(
-    (fk) => fk.targetTable === expectedTable && same(fk.columns, child.primaryKey),
+    (fk) =>
+      tableNameKey(input.dialect, fk.targetTable) ===
+        tableNameKey(input.dialect, String(expectedTable)) && same(fk.columns, child.primaryKey),
   )
-  const parent = link && tables.find((table) => tableKey(table) === tableKey(targetOf(link)))
+  const parent = link && tables.find((table) => sameTable(input.dialect, table, targetOf(link)))
   const field = Object.values(base.fields).find((item) => item.isDiscriminator)
   if (!parent || !field)
     throw new Error('Unable to identify the physical delegate base and discriminator')
@@ -357,7 +397,7 @@ async function assertNoBaseReferences(
   } else if (dialect === 'sqlite') {
     const selfReferences = rows.parent.foreignKeys.filter(
       (foreign) =>
-        tableKey(targetOf(foreign)) === tableKey(rows.parent) &&
+        sameTable(dialect, targetOf(foreign), rows.parent) &&
         ['Cascade', 'SetNull', 'SetDefault'].includes(foreign.onDelete ?? ''),
     )
     if (selfReferences.length) {
@@ -389,10 +429,10 @@ async function assertNoBaseReferences(
         'Delegate base may have inbound references through a self-referencing or external cascading foreign key',
       )
   }
-  for (const reference of incoming(live.tables, rows.parent)) {
-    if (tableKey(reference) === tableKey(child)) continue
-    for (const fk of reference.foreignKeys.filter(
-      (item) => tableKey(targetOf(item)) === tableKey(rows.parent),
+  for (const reference of incoming(dialect, live.tables, rows.parent)) {
+    if (sameTable(dialect, reference, child)) continue
+    for (const fk of reference.foreignKeys.filter((item) =>
+      sameTable(dialect, targetOf(item), rows.parent),
     )) {
       const join = fk.columns.map(
         (column, index) =>
@@ -429,7 +469,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
   if (!identity) throw new Error('Missing projected dynamic model: ' + tableName)
   const target = next ? identity : undefined
   const projected = input.actual.tables.find(({ name }) => name === tableName)
-  const old = live.tables.find((item) => tableKey(item) === tableKey(identity))
+  const old = live.tables.find((item) => sameTable(dialect, item, identity))
   if (Boolean(old) !== Boolean(previous && !input.repair))
     throw new Error(
       'Dynamic table is missing or already belongs to another definition: ' + tableName,
@@ -449,15 +489,15 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
   }
   if (target) {
     for (const fk of identity.foreignKeys) {
-      const foreignTarget = tableKey(targetOf(fk))
+      const foreignTarget = targetOf(fk)
       if (
-        foreignTarget !== tableKey(identity) &&
-        !live.tables.some((table) => tableKey(table) === foreignTarget)
+        !sameTable(dialect, foreignTarget, identity) &&
+        !live.tables.some((table) => sameTable(dialect, table, foreignTarget))
       ) {
         throw new Error(
           (input.repair
             ? 'Cannot recreate dynamic table with a missing foreign key target: '
-            : 'Dynamic table has a missing foreign key target: ') + foreignTarget,
+            : 'Dynamic table has a missing foreign key target: ') + tableKey(foreignTarget),
         )
       }
     }
@@ -471,7 +511,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       WHERE referenced_table_schema = ${identity.namespace} AND referenced_table_name = ${identity.name}
       LIMIT 1`.execute(db)
       ).rows.length
-    if (mysqlReferences || incoming(live.tables, identity).length)
+    if (mysqlReferences || incoming(dialect, live.tables, identity).length)
       throw new Error(
         'Cannot recreate dynamic table while existing tables reference it: ' + tableName,
       )
@@ -488,7 +528,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
   const changes: DynamicChange[] = []
   const archives: string[] = []
   if (old && !target) {
-    if (incoming(live.tables, old).length)
+    if (incoming(dialect, live.tables, old).length)
       throw new Error('Dynamic model still has inbound foreign keys: ' + tableName)
     const retention = retentionFor('table', input.defaultRetention, input.retention)
     const base = delegatedRows(input, old, live.tables)
@@ -621,6 +661,13 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       ].includes(code),
     )
   ) {
+    if (
+      [...old.foreignKeys, ...target.foreignKeys].some((foreign) =>
+        sameTable(dialect, targetOf(foreign), old),
+      )
+    ) {
+      throw new Error('SQLite cannot rebuild a dynamic table with self-referential foreign keys')
+    }
     const { rows: blockers } = await sql`SELECT type FROM sqlite_schema
       WHERE (type = 'trigger' AND tbl_name = ${old.name}) OR
       (type = 'table' AND name <> ${old.name} AND EXISTS (

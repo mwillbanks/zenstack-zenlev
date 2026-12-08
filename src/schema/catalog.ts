@@ -3,6 +3,7 @@ import {
   diagnostic,
   fetch,
   tableKey,
+  tableNameKey,
   type Catalog,
   type LiveTable,
   type TableName,
@@ -62,7 +63,7 @@ export async function readCatalog(
   const includes = (list: readonly TableName[], table: TableName) =>
     list.some(
       (entry) =>
-        entry.name === table.name &&
+        tableNameKey(dialect, entry.name) === tableNameKey(dialect, table.name) &&
         (entry.namespace === undefined || entry.namespace === table.namespace),
     )
   const matches = (table: TableName) =>

@@ -76,6 +76,11 @@ These operations use the environment selected by `createZenlev({ env })`. Run or
 
 Changing the configured PostgreSQL schema does not move activated tables. Zenlev reports the recorded table as drift rather than using a same-named table in the new schema.
 
+If a legacy PostgreSQL preview did not record the archive namespace, preview the retention change again before applying it.
+If multiple schemas contain tables with the same legacy archive name, static planning reports the qualified candidates and stops. Identify the original archive from your migration records before changing either table.
+
+On PostgreSQL, a ZModel with `schemas` and no `defaultSchema` uses ZenStack's implicit `public` namespace for unannotated models. Set `defaultSchema` explicitly to allocate dynamic tables elsewhere. Without either setting, Zenlev uses the connection's current schema.
+
 Each model change commits independently. On failure, inspect `applied`, `remaining`, and `issues`. If an issue includes an exact plan, use it for recovery after checking the ledger and catalog. A concurrent edit invalidates an older saved preview. A successful repeated `sync()` creates no new revisions.
 
 `push()` does not restore lost rows or overwrite mismatched tables. It refuses to recreate a delegate child when matching base rows remain. Inspect `recreated` for empty replacements. The ledger marks repair migrations with `custom.zenlevDynamicRepair`. If the migration engine has fenced a revision, reconcile the interrupted attempt before retrying.
@@ -144,3 +149,5 @@ if (!(await zenlev.dynamicModels.verify()).ready) throw new Error('Dynamic regis
 ```
 
 Recovery checks the interrupted step and final storage. If the catalog differs from the reviewed outcome, fix the inconsistency before trying again. Do not use ordinary migration recovery to clear a dynamic attempt. Do not use `verify()` as a background repair loop: it never approves or applies DDL.
+
+MySQL retention needs `LOCK TABLES` and access to the source, archive, and registry tables. Zenlev creates the archive empty, then locks those tables on one database connection while it copies and removes data. If a legacy plan lacks this write barrier, preview it again. An interrupted retention attempt that might have removed data requires manual reconciliation of the source and archive; automatic recovery does not refresh a possibly completed archive.

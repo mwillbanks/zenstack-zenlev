@@ -6,6 +6,7 @@ import { database } from '../migrate/execution'
 import { prepareAuthoring, type CreateOptions } from '../migrate/inspection'
 import { authorMigration, type AuthorMigrationInput } from '../migrate/files'
 import { alignCatalogSchema, readCatalog } from './catalog'
+import { tableNameKey } from './catalog/shared'
 import { buildChangeSet, type SchemaChangeSet, type SqlStatement } from './diff'
 import { readStatementEvidence } from './diff/evidence'
 import {
@@ -175,7 +176,8 @@ async function schemaCatalog(
   const managedTable = (table: SchemaModel['tables'][number]) =>
     preserved.some(
       ({ name, namespace }) =>
-        name === table.name && (namespace === undefined || namespace === table.namespace),
+        tableNameKey(target.dialect, name) === tableNameKey(target.dialect, table.name) &&
+        (namespace === undefined || namespace === table.namespace),
     )
   return {
     live: { ...live, tables: live.tables.filter((table) => !managedTable(table)) },

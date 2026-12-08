@@ -163,7 +163,19 @@ test('allows same-owner private relations and rejects cross-owner or shared-to-p
   }
 })
 
-test('compiles dynamic relations to delegate models and uses their base identity', async () => {
+test('compiles dynamic relations with inherited integer identity and child storage', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    `
+datasource db { provider = "sqlite" }
+model Content {
+  id Int @id @default(autoincrement())
+  type String
+  @@delegate(type)
+  @@map("content_base")
+}
+`,
+  )
   const article = definition({
     key: { name: 'Article', scope: shared },
     modelName: 'DynamicArticle',
@@ -181,7 +193,17 @@ test('compiles dynamic relations to delegate models and uses their base identity
     },
   })
   const { schema, tables } = await compile([article, reference], { bases: ['Content'] })
-  expect(schema.models.DynamicReference!.fields.articleId!.type).toBe('String')
+  expect(schema.models.DynamicReference!.fields.articleId!.type).toBe('Int')
+  const articleTable = tables.find(({ model }) => model === 'DynamicArticle')!
+  expect(articleTable.columns.find(({ name }) => name === 'id')!.type).toBe('integer')
+  expect(articleTable.foreignKeys).toMatchObject([
+    { columns: ['id'], targetTable: 'content_base', targetColumns: ['id'] },
+  ])
+  const referenceTable = tables.find(({ model }) => model === 'DynamicReference')!
+  expect(referenceTable.columns.find(({ name }) => name === 'articleId')!.type).toBe('integer')
+  expect(referenceTable.foreignKeys).toMatchObject([
+    { columns: ['articleId'], targetTable: 'dyn_article', targetColumns: ['id'] },
+  ])
   expect(
     tables
       .find(({ model }) => model === 'DynamicReference')!
@@ -423,3 +445,25 @@ model Right { id String @id @@map("Item") @@schema("right_schema") }
     ]),
   )
 })
+
+for (const { settings, namespace } of [
+  { settings: '', namespace: undefined },
+  { settings: 'schemas = ["app", "public"]', namespace: 'public' },
+  { settings: 'schemas = ["public"]', namespace: 'public' },
+  { settings: 'schemas = ["app", "public"] defaultSchema = "app"', namespace: 'app' },
+]) {
+  test(`aligns PostgreSQL runtime and physical defaults for ${settings || 'no schema settings'}`, async () => {
+    await Bun.write(
+      resolve(cwd, 'schema.zmodel'),
+      `
+datasource db { provider = "postgresql" ${settings} }
+enum State { OPEN CLOSED }
+model Static { id String @id state State }
+`,
+    )
+    const { schema, tables, enums } = await compile([definition()], {}, 'postgresql')
+    expect(schema.provider.defaultSchema).toBe(namespace)
+    expect(tables[0]!.namespace).toBe(namespace)
+    expect(enums.find(({ name }) => name === 'State')!.namespace).toBe(namespace)
+  })
+}

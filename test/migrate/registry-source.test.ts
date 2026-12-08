@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Kysely } from 'kysely'
 import { createKyselyAdapter } from '../../src/database'
-import { createCommandService } from '../../src/engine'
+import { createCommandService, type CommandContext } from '../../src/engine'
 import { definePlugin, type ZenlevPlugin } from '../../src/plugins'
+import { discoverMigrations } from '../../src/migrate/files'
 import {
   apply,
   applyRegistryMigration,
@@ -245,13 +246,155 @@ export async function down() {}
       ...context,
       config: { ...context.config, dynamicModels: { namespace: 'reserved' } },
     }
+    const before = (await readdir(resolve(cwd, 'migrations'))).sort()
     await expect(
       rollback(scoped, { id, mode: 'compensate', namespace: 'reserved' }),
     ).rejects.toThrow('managed through dynamicModels')
+    expect((await readdir(resolve(cwd, 'migrations'))).sort()).toEqual(before)
     expect(
       (await rollback(scoped, { id, mode: 'compensate', namespace: 'ordinary' })).migration,
     ).toMatchObject({ namespace: 'ordinary' })
   })
+})
+
+test('rejects reserved historical cascade sources and preserves the migration inventory', async () => {
+  const f = await fixture()
+  const root = 'a23456789012345678901234'
+  const reserved = 'b23456789012345678901234'
+  const leaf = 'c23456789012345678901234'
+  const migrations = resolve(cwd, 'migrations')
+  await Bun.write(
+    resolve(migrations, root + '_ordinary_root.ts'),
+    `export const meta = { id: '${root}', name: 'ordinary_root', namespace: 'ordinary', createdAt: '2026-01-01T00:00:00Z' }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  const reservedPath = resolve(migrations, reserved + '_historical_reserved.ts')
+  await Bun.write(
+    reservedPath,
+    `export const meta = { id: '${reserved}', name: 'historical_reserved', namespace: 'reserved', createdAt: '2026-01-02T00:00:00Z', dependsOn: ['${root}'] }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  await Bun.write(
+    resolve(migrations, leaf + '_ordinary_leaf.ts'),
+    `export const meta = { id: '${leaf}', name: 'ordinary_leaf', namespace: 'ordinary', createdAt: '2026-01-03T00:00:00Z', dependsOn: ['${reserved}'] }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  expect((await service.run((context) => apply(context, {}))).status).toBe('ok')
+  const source = await Bun.file(reservedPath).text()
+  await Bun.write(
+    reservedPath,
+    source
+      .replace("namespace: 'reserved'", "namespace: 'ordinary'")
+      .replace(
+        'export async function down() {}',
+        `export async function down() { throw new Error('reserved source down ran') }`,
+      ),
+  )
+  const rollbackId = 'd23456789012345678901234'
+  await Bun.write(
+    resolve(migrations, rollbackId + '_handwritten_rollback.ts'),
+    `export const meta = { id: '${rollbackId}', name: 'handwritten_rollback', namespace: 'ordinary', createdAt: '2026-01-04T00:00:00Z', rollback: { mode: 'compensate', target: '${reserved}', reversals: ['${reserved}'] } }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  const before = (await readdir(migrations)).sort()
+  const withReservedNamespace = (context: CommandContext): CommandContext => ({
+    ...context,
+    config: { ...context.config, dynamicModels: { namespace: 'reserved' } },
+  })
+  await expect(
+    service.run((context) =>
+      rollback(withReservedNamespace(context), {
+        id: root,
+        mode: 'cascade',
+        namespace: 'ordinary',
+      }),
+    ),
+  ).rejects.toThrow('managed through dynamicModels')
+  await expect(
+    service.run((context) =>
+      rollback(withReservedNamespace(context), {
+        id: reserved,
+        mode: 'compensate',
+        namespace: 'ordinary',
+      }),
+    ),
+  ).rejects.toThrow('managed through dynamicModels')
+  await expect(
+    service.run((context) =>
+      rollback(withReservedNamespace(context), {
+        id: leaf,
+        mode: 'compensate',
+        namespace: 'reserved',
+      }),
+    ),
+  ).rejects.toThrow('managed through dynamicModels')
+  const ledger = await f.store.read()
+  await expect(
+    service.run((context) =>
+      apply(withReservedNamespace(context), { only: [rollbackId], dryRun: true }),
+    ),
+  ).rejects.toThrow('managed through dynamicModels')
+  expect(await f.store.read()).toEqual(ledger)
+  await expect(
+    service.run((context) => apply(withReservedNamespace(context), { only: [rollbackId] })),
+  ).rejects.toThrow('managed through dynamicModels')
+  expect(await f.store.read()).toEqual(ledger)
+  expect((await readdir(migrations)).sort()).toEqual(before)
+})
+
+test('uses ledger ownership when local rollback metadata differs', async () => {
+  const f = await fixture()
+  await f.apply()
+  const path = resolve(cwd, 'migrations', 'dynamicrevision_ordinary_lookalike.ts')
+  await Bun.write(
+    path,
+    `export const meta = { id: 'dynamicrevision', name: 'ordinary_lookalike', namespace: 'ordinary', createdAt: '2026-12-07T12:00:00.000Z', custom: {} }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  const before = (await readdir(resolve(cwd, 'migrations'))).sort()
+  await expect(
+    service.run((context) => rollback(context, { id: 'dynamicrevision', mode: 'compensate' })),
+  ).rejects.toThrow('Registry-owned migrations require a forward dynamicModels change')
+  expect((await readdir(resolve(cwd, 'migrations'))).sort()).toEqual(before)
+  await rm(path)
+})
+
+test('blocks a reserved local namespace even when the changed down hash was accepted', async () => {
+  const f = await fixture()
+  const id = 'e23456789012345678901234'
+  const path = resolve(cwd, 'migrations', id + '_historical.ts')
+  await Bun.write(
+    path,
+    `export const meta = { id: '${id}', name: 'historical', namespace: 'ordinary', createdAt: '2026-01-01T00:00:00Z' }\nexport async function up() {}\nexport async function down() {}`,
+  )
+  expect((await service.run((context) => apply(context, {}))).status).toBe('ok')
+  const source = await Bun.file(path).text()
+  await Bun.write(path, source.replace("namespace: 'ordinary'", "namespace: 'reserved'"))
+  const [updated] = await discoverMigrations(resolve(cwd, 'migrations'))
+  expect(updated?.id).toBe(id)
+  await service.run(async (context) => {
+    const adapter = context.adapter!
+    const store = createStore(adapter, context.config.store)
+    await store.withLock((owner) =>
+      adapter.transaction((session) =>
+        store.acceptHash(session, owner, id, updated!.hash, {
+          actor: 'test',
+          reason: 'Accept the changed historical source metadata',
+        }),
+      ),
+    )
+  })
+  expect((await f.store.read()).find((record) => record.meta.id === id)?.acceptedHashes).toContain(
+    updated!.hash,
+  )
+  const before = (await readdir(resolve(cwd, 'migrations'))).sort()
+  await expect(
+    service.run((context) =>
+      rollback(
+        {
+          ...context,
+          config: { ...context.config, dynamicModels: { namespace: 'reserved' } },
+        },
+        { id, mode: 'compensate', namespace: 'ordinary' },
+      ),
+    ),
+  ).rejects.toThrow('managed through dynamicModels')
+  expect((await readdir(resolve(cwd, 'migrations'))).sort()).toEqual(before)
 })
 
 test('rolls activation back while retaining unresolved nontransactional DDL after finalize fails', async () => {

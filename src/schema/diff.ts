@@ -8,6 +8,7 @@ import type {
   SchemaTable,
 } from './model'
 import type { Warning } from '../types'
+import { tableNameKey } from './catalog/shared'
 import {
   key,
   compare,
@@ -122,14 +123,18 @@ export function buildChangeSet(
   const newTables = new Map(to.tables.filter(visible).map((table) => [key(table), table]))
   const preserved = options.preservedTables ?? []
   const ownedTables = options.ownedTables ?? []
-  const referencedTable = (fk: SchemaForeignKey) =>
-    key({
+  const physicalKey = ({ name, namespace }: Pick<SchemaTable, 'name' | 'namespace'>) =>
+    key({ name: tableNameKey(dialect, name), ...(namespace ? { namespace } : {}) })
+  const references = (fk: SchemaForeignKey, table: SchemaTable) =>
+    physicalKey(table) ===
+    physicalKey({
       name: fk.targetTable,
       ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
     })
   const managedTables = new Map([...preserved, ...ownedTables].map((table) => [key(table), table]))
-  for (const name of managedTables.keys()) {
-    if (oldTables.has(name) || newTables.has(name)) {
+  const staticIdentities = new Set([...oldTables.values(), ...newTables.values()].map(physicalKey))
+  for (const [name, table] of managedTables) {
+    if (staticIdentities.has(physicalKey(table))) {
       blockers.push({
         code: 'MANAGED_TABLE_OWNERSHIP',
         table: name,
@@ -232,7 +237,7 @@ export function buildChangeSet(
     const name = key(table)
     if (newTables.has(name)) continue
     const referencedBy = [...oldTables.values(), ...preserved]
-      .filter((other) => other.foreignKeys.some((fk) => referencedTable(fk) === name))
+      .filter((other) => other.foreignKeys.some((fk) => references(fk, table)))
       .map(key)
       .sort(compare)
     missingTables.push({
@@ -400,11 +405,12 @@ export function buildChangeSet(
             preserved.some((other) =>
               other.foreignKeys.some(
                 (fk) =>
-                  referencedTable(fk) === name &&
-                  (dialect === 'sqlite'
-                    ? fk.targetColumns.length === index.columns.length &&
-                      fk.targetColumns.every((column) => index.columns.includes(column))
-                    : same(fk.targetColumns, index.columns)),
+                  references(fk, table) &&
+                  // MySQL requires the referenced columns in index order.
+                  (dialect === 'mysql'
+                    ? same(fk.targetColumns, index.columns)
+                    : fk.targetColumns.length === index.columns.length &&
+                      fk.targetColumns.every((column) => index.columns.includes(column))),
               ),
             )
           )
@@ -434,7 +440,7 @@ export function buildChangeSet(
         ]
         const incoming = retainedTables.some((other) =>
           other.foreignKeys.some(
-            (fk) => referencedTable(fk) === name && fk.targetColumns.includes(column.name),
+            (fk) => references(fk, table) && fk.targetColumns.includes(column.name),
           ),
         )
         if (
@@ -661,13 +667,13 @@ export function buildChangeSet(
       continue
     }
     const preservedIncoming = [...newTables.values(), ...preserved].some((other) =>
-      other.foreignKeys.some((fk) => referencedTable(fk) === name),
+      other.foreignKeys.some((fk) => references(fk, table)),
     )
     const unmanagedIncoming = [...oldTables.values()].some(
       (other) =>
         !dropping.has(key(other)) &&
         !newTables.has(key(other)) &&
-        other.foreignKeys.some((fk) => referencedTable(fk) === name),
+        other.foreignKeys.some((fk) => references(fk, table)),
     )
     if (preservedIncoming || unmanagedIncoming) {
       block('DROP_TABLE_DEPENDENCY', 'A preserved table references the selected table drop', name)

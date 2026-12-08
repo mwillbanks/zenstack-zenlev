@@ -1,5 +1,6 @@
 import type { CommandContext } from '../engine'
 import { isDynamicNamespace } from '../dynamic/definition'
+import type { DynamicModelsConfig } from '../dynamic/types'
 import { buildGraph, type MigrationGraph } from './graph'
 import {
   authorMigration,
@@ -53,19 +54,55 @@ export function activeDependentIds(graph: MigrationGraph, target: string): strin
   return result
 }
 
-export function assertReversibleHistory(graph: MigrationGraph, target: string): void {
-  if (graph.nodes.get(target)?.meta.custom?.zenlevDynamic === true) {
-    throw new Error('Registry-owned migrations require a forward dynamicModels change')
-  }
+export function assertReversibleHistory(
+  graph: MigrationGraph,
+  target: string,
+  dynamicModels?: DynamicModelsConfig,
+): void {
+  assertRollbackSource(graph, target, dynamicModels)
+  const node = graph.nodes.get(target)
   const archived = [...graph.nodes.values()].some(
     ({ record }) =>
       record?.status === 'applied' &&
       record.meta.baseline &&
       record.meta.supersedes?.includes(target),
   )
-  if (graph.nodes.get(target)?.meta.baseline || archived) {
+  if (node?.meta.baseline || archived) {
     throw new Error('A baseline and its archived history require a forward migration')
   }
+}
+
+function assertRollbackSource(
+  graph: MigrationGraph,
+  target: string,
+  dynamicModels?: DynamicModelsConfig,
+): void {
+  const node = graph.nodes.get(target)
+  if (
+    node?.record?.meta.custom?.zenlevDynamic === true ||
+    node?.meta.custom?.zenlevDynamic === true
+  ) {
+    throw new Error('Registry-owned migrations require a forward dynamicModels change')
+  }
+  const namespaces = [node?.record?.meta.namespace, node?.meta.namespace]
+  if (namespaces.some((namespace) => isDynamicNamespace(dynamicModels, namespace ?? ''))) {
+    throw new Error('Registry-owned migrations must be managed through dynamicModels')
+  }
+}
+
+export function assertRollbackSources(
+  graph: MigrationGraph,
+  migration: Pick<MigrationIdentity, 'rollback'>,
+  dynamicModels?: DynamicModelsConfig,
+): void {
+  const rollback = migration.rollback
+  if (!rollback) return
+  const reversals = new Set([
+    ...(rollback.mode === 'cascade' ? activeDependentIds(graph, rollback.target) : []),
+    rollback.target,
+    ...rollback.reversals,
+  ])
+  for (const id of reversals) assertRollbackSource(graph, id, dynamicModels)
 }
 
 export async function verifyReversals(
@@ -73,10 +110,11 @@ export async function verifyReversals(
   local: ReadonlyMap<string, LoadedMigration>,
   reversals: readonly string[],
   hashing?: HashSettings,
+  dynamicModels?: DynamicModelsConfig,
 ): Promise<LoadedMigration[]> {
   const result: LoadedMigration[] = []
   for (const id of reversals) {
-    assertReversibleHistory(graph, id)
+    assertReversibleHistory(graph, id, dynamicModels)
     const record = graph.nodes.get(id)?.record
     if (record?.status !== 'applied') continue
     const migration = local.get(id)
@@ -108,11 +146,11 @@ export async function rollback(
     if (active?.record?.status !== 'applied') {
       throw new Error('Target migration must be actively applied: ' + options.id)
     }
-    const namespace = options.namespace ?? active.meta.namespace
+    const namespace = options.namespace ?? active.record.meta.namespace ?? active.meta.namespace
     if (isDynamicNamespace(context.config.dynamicModels, namespace)) {
       throw new Error('Registry-owned migrations must be managed through dynamicModels')
     }
-    assertReversibleHistory(graph, options.id)
+    assertReversibleHistory(graph, options.id, context.config.dynamicModels)
     const dependents = activeDependentIds(graph, options.id)
     const reversals = [...(options.mode === 'cascade' ? dependents : []), options.id]
     await verifyReversals(
@@ -120,6 +158,7 @@ export async function rollback(
       new Map(files.map((file) => [file.id, file])),
       reversals,
       context.config.hashing,
+      context.config.dynamicModels,
     )
     const warnings: Warning[] = []
     if (options.mode === 'compensate' && dependents.length > 0) {

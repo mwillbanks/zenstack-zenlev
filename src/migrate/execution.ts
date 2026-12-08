@@ -5,7 +5,7 @@ import type { PlannedMigrationHandler, WritePlan } from '../plugins'
 import { baselineMode, buildGraph, planMigrations, type MigrationGraph } from './graph'
 import { discoverMigrations, verifyMigrationFile, type LoadedMigration } from './files'
 import { createStore, type MigrationStore, type RecoveryOptions } from './store'
-import { activeDependentIds, assertReversibleHistory, verifyReversals } from './rollback'
+import { activeDependentIds, assertRollbackSources, verifyReversals } from './rollback'
 import { operationWarnings } from '../warnings'
 import type {
   ApplyOptions,
@@ -175,6 +175,9 @@ export async function apply(
       const plan = await plugins.plan(initial, (proposal) =>
         validateReplacement(initial, proposal, graph),
       )
+      for (const identity of plan.migrations) {
+        if (identity.rollback) assertRollbackSources(graph, identity, context.config.dynamicModels)
+      }
       return {
         local: new Map(local.map((migration) => [migration.id, migration])),
         graph,
@@ -375,7 +378,6 @@ async function loadReversals(
 ): Promise<LoadedMigration[]> {
   if (!migration.rollback) return []
   const { mode, target, reversals } = migration.rollback
-  for (const id of reversals) assertReversibleHistory(graph, id)
   const active = activeDependentIds(graph, target)
   if (mode === 'cascade' && active.some((id) => !reversals.includes(id))) {
     throw new Error(
@@ -398,6 +400,7 @@ async function loadReversals(
     local,
     mode === 'cascade' ? [...active, target] : reversals,
     context.config.hashing,
+    context.config.dynamicModels,
   )
 }
 

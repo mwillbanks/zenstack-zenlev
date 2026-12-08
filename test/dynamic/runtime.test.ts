@@ -235,7 +235,27 @@ test('rolls back all writes when an unawaited native operation rejects', async (
       await db.category!.create({ data: { id: 'duplicate' } })
       void db.category!.create({ data: { id: 'duplicate' } })
     }),
-  ).rejects.toThrow()
+  ).rejects.toThrow('UNIQUE constraint failed: Category.id')
+  expect(await runtime.withClient(undefined, (db) => db.category!.findMany())).toEqual([])
+})
+
+test('aborts the request even when its callback catches a native database error', async () => {
+  const { runtime } = await fixture()
+  let caught = false
+  await expect(
+    runtime.withClient(undefined, async (db) => {
+      await db.category!.create({ data: { id: 'duplicate' } })
+      try {
+        await db.category!.create({ data: { id: 'duplicate' } })
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error)
+        expect((error as Error).message).toContain('UNIQUE constraint failed: Category.id')
+        caught = true
+      }
+      return 'callback recovered'
+    }),
+  ).rejects.toThrow('UNIQUE constraint failed: Category.id')
+  expect(caught).toBe(true)
   expect(await runtime.withClient(undefined, (db) => db.category!.findMany())).toEqual([])
 })
 

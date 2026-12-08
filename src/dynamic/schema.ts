@@ -77,11 +77,14 @@ export async function compileDynamicSchema(input: {
   if (getDataSourceProvider(source.model) !== input.dialect) {
     throw new Error('Dynamic schema provider does not match the configured database')
   }
+  const datasource = source.model.declarations.find(isDataSource)
   const explicitDefaultSchema = getStringLiteral(
-    source.model.declarations
-      .find(isDataSource)
-      ?.fields.find(({ name }) => name === 'defaultSchema')?.value,
+    datasource?.fields.find(({ name }) => name === 'defaultSchema')?.value,
   )
+  // The SDK assigns public to unannotated models and enums when schemas is present.
+  const effectiveDefaultSchema =
+    explicitDefaultSchema ??
+    (datasource?.fields.some(({ name }) => name === 'schemas') ? 'public' : undefined)
   const staticModels = new Map(
     source.model.declarations.filter(isDataModel).map((model) => [model.name, model]),
   )
@@ -305,7 +308,7 @@ export async function compileDynamicSchema(input: {
     const projected = projectResolvedZModel(
       physical,
       true,
-      explicitDefaultSchema === undefined ? {} : { postgresDefaultSchema: explicitDefaultSchema },
+      effectiveDefaultSchema === undefined ? {} : { postgresDefaultSchema: effectiveDefaultSchema },
     )
     const dynamicNames = new Set(input.definitions.map((definition) => definition.modelName))
     const tables = projected.tables.filter((table) => dynamicNames.has(table.model))
@@ -323,8 +326,16 @@ export async function compileDynamicSchema(input: {
       throw new Error('Dynamic physical schema cannot be projected safely')
     const { defaultSchema: _providerDefaultSchema, ...provider } = schema.provider
     const runtimeSchema =
-      input.dialect === 'postgresql' && explicitDefaultSchema === undefined
-        ? { ...schema, provider }
+      input.dialect === 'postgresql'
+        ? {
+            ...schema,
+            provider: {
+              ...provider,
+              ...(effectiveDefaultSchema === undefined
+                ? {}
+                : { defaultSchema: effectiveDefaultSchema }),
+            },
+          }
         : schema
     return {
       schema: runtimeSchema,

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { Kysely } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import type { CommandContext } from '../engine'
 import { applyRegistryMigration, database } from '../migrate/execution'
 import { createStore } from '../migrate/store'
 import { readCatalog, tableKey } from '../schema/catalog'
+import { tableNameKey } from '../schema/catalog/shared'
 import { compare } from '../schema/diff/comparison'
+import { qualified } from '../schema/diff/sql'
 import type { DatabaseSession, Dialect, MigrationCtx } from '../types'
 import {
   checkDynamicStep,
@@ -32,7 +34,12 @@ import {
   type DesiredDynamicModel,
   type PublicationEdit,
 } from './publication'
-import { createRegistry, type DynamicState, type StoredDynamicPlan } from './registry'
+import {
+  createRegistry,
+  type DynamicJournal,
+  type DynamicState,
+  type StoredDynamicPlan,
+} from './registry'
 import { createDynamicRuntime } from './runtime'
 import { compileDynamicSchema } from './schema'
 import type {
@@ -310,6 +317,63 @@ function activate(state: DynamicState, operation: StoredDynamicPlan): DynamicSta
   }
 }
 
+function mysqlArchives(operation: StoredDynamicPlan) {
+  const prep = operation.steps.slice(0, operation.archives.length)
+  return prep.map(({ check, mysqlArchive }) => {
+    if (!mysqlArchive)
+      throw new Error('The MySQL archive has no write barrier; preview the change again')
+    return { table: check.table, ...mysqlArchive }
+  })
+}
+
+function assertMysqlArchiveResume(
+  operation: StoredDynamicPlan,
+  journal: DynamicJournal | undefined,
+) {
+  if (!journal || (journal.next === operation.steps.length && !journal.started)) return
+  const firstChange = operation.archives.length
+  if (journal.next > firstChange || (journal.next === firstChange && journal.started)) {
+    throw new Error(
+      'An interrupted MySQL retention change requires manual recovery of the source and archive',
+    )
+  }
+}
+
+async function executeMysqlArchiveChanges(
+  db: Kysely<any>,
+  registry: string,
+  archives: ReturnType<typeof mysqlArchives>,
+  run: (connection: Kysely<any>) => Promise<void>,
+) {
+  const lockTables = new Map(
+    archives
+      .flatMap(({ table, source }) => [table, source])
+      .map((table) => [tableKey(table), table]),
+  )
+  // The registry journal must use the same connection while these MySQL locks are held.
+  lockTables.set(registry, { name: registry })
+  await db.connection().execute(async (connection) => {
+    const { rows } = await sql<{ name: string | null }>`SELECT DATABASE() AS name`.execute(
+      connection,
+    )
+    if (archives.some(({ table }) => table.namespace !== rows[0]?.name)) {
+      throw new Error('The MySQL archive connection selected a different database')
+    }
+    try {
+      await sql`LOCK TABLES ${sql.join([...lockTables.values()].map((table) => sql`${qualified(table)} WRITE`))}`.execute(
+        connection,
+      )
+      for (const { refresh } of archives) {
+        // Before destructive work starts, a resumed attempt can safely replace its snapshot.
+        for (const statement of refresh) await executeDynamicStep(connection, { statement })
+      }
+      await run(connection)
+    } finally {
+      await sql`UNLOCK TABLES`.execute(connection)
+    }
+  })
+}
+
 async function apply(
   context: CommandContext,
   actor: DynamicActor | undefined,
@@ -318,6 +382,7 @@ async function apply(
   const { config, adapter, registry } = registryOf(context)
   return applyRegistryMigration(context, async (root) => {
     const op = await loadOperation(context, actor, revision)
+    const mysqlRetention = adapter.dialect === 'mysql' ? mysqlArchives(op) : []
     const hash = digest(op)
     const state = await registry.state(root.physical)
     matches(state, op)
@@ -331,6 +396,14 @@ async function apply(
       throw new Error('Dynamic migration schema changed after preview')
     const tableName = (op.next ?? op.previous)!.tableName
     const verifyCatalog = async (db: Kysely<any>, current: DynamicState) => {
+      if (
+        adapter.dialect === 'postgresql' &&
+        op.archives.some((name) => op.tableNamespaces?.[name] === undefined)
+      ) {
+        throw new Error(
+          'The PostgreSQL archive namespace was not recorded; preview the change again',
+        )
+      }
       const actual = await compileDynamicSchema({
         cwd: context.env.cwd,
         config,
@@ -377,7 +450,10 @@ async function apply(
       },
       writePlan: {
         command: 'db push',
-        statements: op.steps.map(({ statement }) => statement.sql),
+        statements: op.steps.flatMap(({ statement, mysqlArchive }) => [
+          statement.sql,
+          ...(mysqlArchive?.refresh.map(({ sql }) => sql) ?? []),
+        ]),
         desired: {
           dialect: adapter.dialect,
           sourcePath: 'dynamicModels',
@@ -431,14 +507,27 @@ async function apply(
         const journal = await registry.journal(db, op.plan.id)
         if (journal?.started)
           throw new Error('An interrupted dynamic migration step requires recovery')
-        for (let index = journal?.next ?? 0; index < op.steps.length; index += 1) {
-          const step = op.steps[index]!
-          await registry.writeJournal(db, op.plan.id, { next: index, started: true })
-          await executeDynamicStep(db, step)
-          if ((await checkDynamicStep(db, adapter.dialect, step)) === false) {
-            throw new Error('Dynamic migration step did not reach its expected catalog state')
+        const run = async (connection: Kysely<any>, from: number, end: number) => {
+          for (let index = from; index < end; index += 1) {
+            const step = op.steps[index]!
+            await registry.writeJournal(connection, op.plan.id, { next: index, started: true })
+            await executeDynamicStep(connection, step)
+            if ((await checkDynamicStep(connection, adapter.dialect, step)) === false) {
+              throw new Error('Dynamic migration step did not reach its expected catalog state')
+            }
+            await registry.writeJournal(connection, op.plan.id, { next: index + 1 })
           }
-          await registry.writeJournal(db, op.plan.id, { next: index + 1 })
+        }
+        const next = journal?.next ?? 0
+        if (next === op.steps.length) return
+        if (mysqlRetention.length) {
+          assertMysqlArchiveResume(op, journal)
+          await run(db, next, mysqlRetention.length)
+          await executeMysqlArchiveChanges(db, registry.table, mysqlRetention, (connection) =>
+            run(connection, mysqlRetention.length, op.steps.length),
+          )
+        } else {
+          await run(db, next, op.steps.length)
         }
       },
       async finalize({ physical }: DatabaseSession) {
@@ -480,6 +569,24 @@ export async function dynamicCatalogExclusions(context: CommandContext) {
     Object.assign(recorded, plan?.tableNamespaces)
   }
   const namespace = await registry.namespace(db)
+  const unresolved = [...archives].filter((name) => recorded[name] === undefined)
+  if (adapter.dialect === 'postgresql' && unresolved.length) {
+    const { rows } = await sql<{ name: string; namespace: string }>`
+      SELECT c.relname AS name, n.nspname AS namespace
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relname IN (${sql.join(unresolved)}) AND c.relkind IN ('r', 'p')
+      ORDER BY n.nspname, c.relname
+    `.execute(db)
+    for (const name of unresolved) {
+      const matches = rows.filter((table) => table.name === name).map(tableKey)
+      if (matches.length > 1) {
+        throw new Error(
+          'Cannot identify the legacy dynamic archive. Inspect these tables before applying static changes: ' +
+            matches.join(', '),
+        )
+      }
+    }
+  }
   const preserve = (name: string) => {
     // Legacy archive checks did not record a namespace. Never guess where they were written.
     const namespace = recorded[name]
@@ -495,6 +602,7 @@ async function recover(
 ) {
   const { adapter, registry, store } = registryOf(context)
   const op = await loadOperation(context, actor, options)
+  const mysqlRetention = adapter.dialect === 'mysql' ? mysqlArchives(op) : []
   await store.recover(
     {
       action: 'retry',
@@ -508,10 +616,14 @@ async function recover(
       const state = await registry.state(physical, 'update')
       matches(state, op)
       const journal = await registry.journal(physical, op.plan.id)
+      if (mysqlRetention.length) assertMysqlArchiveResume(op, journal)
       if (journal?.started) {
         const observed = await checkDynamicStep(physical, adapter.dialect, op.steps[journal.next]!)
         if (observed === undefined)
           throw new Error('Cannot reconcile dynamic migration step from the catalog')
+        if (mysqlRetention.length && observed) {
+          throw new Error('Confirm ownership of the interrupted MySQL archive before recovering it')
+        }
         await registry.writeJournal(physical, op.plan.id, {
           next: journal.next + Number(observed),
         })
@@ -744,16 +856,19 @@ async function checkStaticPrerequisites(
   const db = adapter.root.physical
   const allocation = await registry.allocationNamespace(db)
   const changedTables = new Set(changed.map(({ tableName }) => tableName))
-  const dynamicTables = new Set(projection.tables.map(({ name }) => name))
+  const qualify = (name: string, namespace = allocation) => ({
+    name,
+    ...(namespace ? { namespace } : {}),
+  })
+  const catalogKey = ({ name, namespace }: ReturnType<typeof qualify>) =>
+    tableKey(qualify(tableNameKey(adapter.dialect, name), namespace))
+  const dynamicTables = new Set(projection.tables.map((table) => catalogKey(table)))
   const targets = projection.tables
     .filter(({ name }) => changedTables.has(name))
     .flatMap(({ foreignKeys }) =>
       foreignKeys
-        .filter(({ targetTable }) => !dynamicTables.has(targetTable))
-        .map(({ targetTable, targetNamespace }) => {
-          const namespace = targetNamespace ?? allocation
-          return { name: targetTable, ...(namespace ? { namespace } : {}) }
-        }),
+        .map(({ targetTable, targetNamespace }) => qualify(targetTable, targetNamespace))
+        .filter((target) => !dynamicTables.has(catalogKey(target))),
     )
   if (targets.length === 0) return
   const namespaces = [
@@ -775,8 +890,8 @@ async function checkStaticPrerequisites(
     [],
     targets,
   )
-  const present = new Set(live.tables.map(tableKey))
-  const missing = targets.find((target) => !present.has(tableKey(target)))
+  const present = new Set(live.tables.map(catalogKey))
+  const missing = targets.find((target) => !present.has(catalogKey(target)))
   if (missing)
     throw new Error('Dynamic model requires a missing static table: ' + tableKey(missing))
 }
@@ -866,7 +981,8 @@ async function reconcile(
     orderedRepairs = orderPublications(check.definitions, repairs, missing)
     for (const { key } of orderedRepairs) missing.delete(keyOf(key))
     ordered = orderPublications(check.definitions, saved, missing)
-    await checkStaticPrerequisites(context, check.definitions, [...orderedRepairs, ...ordered])
+    await checkStaticPrerequisites(context, check.definitions, orderedRepairs)
+    await checkStaticPrerequisites(context, check.definitions, ordered)
   } catch (error) {
     issues.push({ message: message(error) })
     return result('blocked')
