@@ -10,6 +10,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Ship the multi-tenancy Agent Skill through TanStack Intent. It covers the better-auth adapter, RLS-backed tenant isolation with scoped clients, access-control policies, and an RLS configuration checker.
 - Implement Dynamic Models allowing standalone and delegated runtime models through Zenlev's programmatic migration engine.
+- Register optional standalone and delegated runtime models through Zenlev's programmatic migration engine.
+- Verify dynamic migration revisions and active database tables with the read-only `dynamicModels.verify()` API.
+- Set `dynamicModels.relationTargets: '*'` to allow relations to any supported static ZenStack model without listing model names.
+- Publish dynamic definitions through fluent builders or JSON. Reconcile saved definitions with `dynamicModels.sync()`, or explicitly repair missing tables with `dynamicModels.push()`; repairs apply migrations, report empty replacements, and then reconcile saved work.
+- Keep other tenants' dynamic definitions out of scoped ZenStack queries, including base and inverse relation queries. Block static schema diffs from dropping tables that managed dynamic tables reference.
+- Require a fresh preview before applying a PostgreSQL retention plan with no recorded archive schema. Keep the dynamic migration namespace reserved during rollback.
+- Require MySQL `LOCK TABLES` for retained copies and delegate deletion. Show retained-column changes as one alteration and recheck delegate references before deletion. Audit manual completion of interrupted retention without rewriting archives.
+- Require MySQL `PROCESS` for delegate deletion and missing-table repair to detect foreign keys hidden by table-level permissions.
 
 ## [0.4.3] - 2026-12-07
 

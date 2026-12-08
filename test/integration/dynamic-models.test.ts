@@ -1296,6 +1296,75 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
 )
 
 test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+  'refuses MySQL repair when a foreign key still targets the missing table',
+  async () => {
+    const f = await fixture('mysql')
+    const models = f.zenlev.dynamicModels
+    await models.init()
+    const key = shared('MissingParent')
+    expect(await models.create({ kind: 'standalone', name: key.name }).apply()).toMatchObject({
+      status: 'ok',
+    })
+    const source = (await models.status()).definitions[0]!.tableName
+    const foreignSchema = f.namespace + '_foreign'
+    await sql`CREATE DATABASE ${sql.id(foreignSchema)}`.execute(f.db)
+    cleanups.push(async () => {
+      await sql`DROP DATABASE ${sql.id(foreignSchema)}`.execute(f.db)
+    })
+    await sql`CREATE TABLE ${sql.id(foreignSchema, 'Reports')} (
+      parent_id VARCHAR(191), FOREIGN KEY (parent_id) REFERENCES ${sql.id(f.namespace, source)} (id)
+    )`.execute(f.db)
+    await f.db.connection().execute(async (connection) => {
+      await sql`SET FOREIGN_KEY_CHECKS = 0`.execute(connection)
+      try {
+        await connection.schema.dropTable(source).execute()
+      } finally {
+        await sql`SET FOREIGN_KEY_CHECKS = 1`.execute(connection)
+      }
+    })
+    const account = 'zlv_repair_' + randomUUID().replaceAll('-', '').slice(0, 20)
+    const password = randomUUID()
+    await sql`CREATE USER ${account}@'%' IDENTIFIED BY ${password}`.execute(f.db)
+    cleanups.push(async () => {
+      await sql`DROP USER IF EXISTS ${account}@'%'`.execute(f.db)
+    })
+    await sql`GRANT ALL ON ${sql.id(f.namespace)}.* TO ${account}@'%'`.execute(f.db)
+    await sql`GRANT PROCESS ON *.* TO ${account}@'%'`.execute(f.db)
+    const uri = new URL(f.url!)
+    uri.username = account
+    uri.password = password
+    uri.pathname = '/' + f.namespace
+    const restricted = new Kysely({
+      dialect: new MysqlDialect({ pool: createPool({ uri: uri.href, connectionLimit: 1 }) }),
+    })
+    cleanups.push(() => restricted.destroy())
+    const worker = await createZenlev({
+      cwd: f.cwd,
+      env: 'dynamic-test',
+      adapter: createKyselyAdapter(restricted, 'mysql'),
+      store: { location: 'table', tableName: 'dynamic_migrations' },
+      dynamicModels: f.options,
+    })
+    cleanups.push(() => worker.close())
+    expect(await worker.dynamicModels.push()).toMatchObject({
+      status: 'failed',
+      recreated: [],
+      issues: [
+        { message: expect.stringContaining('MySQL inbound foreign keys are not fully visible') },
+      ],
+    })
+    expect(await models.push()).toMatchObject({
+      status: 'failed',
+      recreated: [],
+      issues: [{ message: expect.stringContaining('existing tables reference it') }],
+    })
+    expect((await models.verify()).drift).toEqual([
+      { table: f.namespace + '.' + source, reason: 'missing' },
+    ])
+  },
+)
+
+test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
   'adds MySQL foreign keys in a retained-column batch and rejects foreign key replacement',
   async () => {
     const f = await fixture('mysql')

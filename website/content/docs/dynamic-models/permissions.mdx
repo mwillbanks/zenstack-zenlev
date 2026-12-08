@@ -18,6 +18,8 @@ For PostgreSQL or MySQL grant only the table permissions needed by the applicati
 
 For PostgreSQL use a non-owner runtime role without `BYPASSRLS`. Grant `USAGE` on the schema, `SELECT` on the registry, and any required per-table rights. Resolve the registry and application tables consistently on both connections. Keep archive grants separate: schema-wide grants and default privileges can expose archives. The migration role must be able to see all relevant rows before deleting a delegate with inbound references.
 
+On MySQL, delegate deletion and missing-table repair require the migration account to have `PROCESS`. Zenlev checks the server-wide InnoDB foreign-key dictionary because table-level grants can hide references in other databases. Delegate deletion requires an InnoDB base and permission to inspect and lock inbound tables. Do not grant these migration privileges to the runtime account.
+
 ```sql
 GRANT USAGE ON SCHEMA app TO app_runtime;
 GRANT SELECT ON app._zenlev_dynamic_models TO app_runtime;

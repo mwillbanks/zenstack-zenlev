@@ -478,6 +478,7 @@ async function assertNoBaseReferences(
     if (await hasSqliteInbound(db, rows.parent.name, rows.parent.primaryKey.length))
       throw new Error('Cannot verify an implicit SQLite foreign key to the delegate base')
   }
+  if (dialect === 'mysql') await mysqlDelegateReferences(db, { base: rows.parent, child })
   if (dialect !== 'sqlite') {
     const { rows: external } = await (
       dialect === 'postgresql'
@@ -520,8 +521,19 @@ async function assertNoBaseReferences(
   }
 }
 
-export async function mysqlDelegateReferences(db: Kysely<any>, deletion: MysqlDelegateDeletion) {
-  const { base, child } = deletion
+/** Privilege-filtered key metadata alone cannot rule out cross-database cascades. */
+async function mysqlInboundReferences(db: Kysely<any>, base: TableName) {
+  const reference = base.namespace + '/' + base.name
+  const dictionary = await sql<{ count: number | string }>`SELECT COUNT(*) AS count
+    FROM information_schema.INNODB_FOREIGN
+    WHERE CAST(IF(@@lower_case_table_names = 0, REF_NAME, LOWER(REF_NAME)) AS BINARY)
+      = CAST(IF(@@lower_case_table_names = 0, ${reference}, LOWER(${reference})) AS BINARY)`
+    .execute(db)
+    .catch((cause: unknown) => {
+      throw new Error('Cannot verify MySQL inbound foreign keys; the migrator needs PROCESS', {
+        cause,
+      })
+    })
   const { rows } = await sql<{
     namespace: string
     name: string
@@ -531,14 +543,37 @@ export async function mysqlDelegateReferences(db: Kysely<any>, deletion: MysqlDe
   }>`SELECT k.table_schema AS namespace, k.table_name AS name, k.constraint_name,
     k.column_name AS source_column, k.referenced_column_name AS target_column
     FROM information_schema.key_column_usage AS k
-    WHERE k.referenced_table_schema = ${base.namespace} AND k.referenced_table_name = ${base.name}
+    WHERE CAST(IF(@@lower_case_table_names = 0, k.referenced_table_schema, LOWER(k.referenced_table_schema)) AS BINARY)
+        = CAST(IF(@@lower_case_table_names = 0, ${base.namespace}, LOWER(${base.namespace})) AS BINARY)
+      AND CAST(IF(@@lower_case_table_names = 0, k.referenced_table_name, LOWER(k.referenced_table_name)) AS BINARY)
+        = CAST(IF(@@lower_case_table_names = 0, ${base.name}, LOWER(${base.name})) AS BINARY)
     ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position`.execute(db)
-  return [...groups(rows, (row) => JSON.stringify([row.namespace, row.name, row.constraint_name]))]
-    .map(([, members]) => {
-      const { namespace, name } = members[0]!
-      return { table: { namespace, name }, members }
-    })
-    .filter(({ table }) => !sameTable('mysql', table, child))
+  const references = groups(rows, (row) =>
+    JSON.stringify([row.namespace, row.name, row.constraint_name]),
+  )
+  if (references.size !== Number(dictionary.rows[0]?.count)) {
+    throw new Error('MySQL inbound foreign keys are not fully visible to the migrator')
+  }
+  return [...references.values()].map((members) => {
+    const { namespace, name } = members[0]!
+    return { table: { namespace, name }, members }
+  })
+}
+
+export async function mysqlDelegateReferences(
+  db: Kysely<any>,
+  deletion: Pick<MysqlDelegateDeletion, 'base' | 'child'>,
+) {
+  const { rows } = await sql<{ engine: string | null }>`SELECT ENGINE AS engine
+    FROM information_schema.TABLES
+    WHERE CAST(TABLE_SCHEMA AS BINARY) = CAST(${deletion.base.namespace} AS BINARY)
+      AND CAST(TABLE_NAME AS BINARY) = CAST(${deletion.base.name} AS BINARY)`.execute(db)
+  if (rows[0]?.engine !== 'InnoDB') {
+    throw new Error('Verifying MySQL delegate references requires an InnoDB base table')
+  }
+  return (await mysqlInboundReferences(db, deletion.base)).filter(
+    ({ table }) => !sameTable('mysql', table, deletion.child),
+  )
 }
 
 export async function assertMysqlDelegateDeletion(
@@ -629,13 +664,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
   }
   if (input.repair) {
     const mysqlReferences =
-      dialect === 'mysql' &&
-      (
-        await sql`SELECT 1
-      FROM information_schema.key_column_usage
-      WHERE referenced_table_schema = ${identity.namespace} AND referenced_table_name = ${identity.name}
-      LIMIT 1`.execute(db)
-      ).rows.length
+      dialect === 'mysql' && (await mysqlInboundReferences(db, identity)).length
     if (
       mysqlReferences ||
       (dialect === 'sqlite' && (await hasSqliteInbound(db, identity.name))) ||
