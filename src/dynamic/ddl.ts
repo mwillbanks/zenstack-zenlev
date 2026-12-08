@@ -518,7 +518,8 @@ async function assertNoBaseReferences(
         sameTable(dialect, reference, rows.parent) &&
         (action === 'NoAction' || (dialect === 'postgresql' && action === 'Restrict')) &&
         dialect !== 'mysql'
-      // SQLite RESTRICT checks each row immediately; PostgreSQL checks the statement outcome.
+      // PostgreSQL RESTRICT checks after this DELETE statement, even though it cannot be deferred.
+      // SQLite RESTRICT checks each row immediately.
       const surviving = deletedTogether
         ? sql`AND ${sql.id('ref', rows.column)} IS DISTINCT FROM ${rows.value}`
         : sql``

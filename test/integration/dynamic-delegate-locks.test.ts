@@ -7,6 +7,7 @@ import {
   mysqlDelegateReferences,
   type MysqlDelegateDeletion,
 } from '../../src/dynamic/ddl'
+import { mysqlFixtureAuth } from '../fixtures/mysql'
 
 const mysqlUrl = process.env.ZENLEV_TEST_MYSQL_URL
 
@@ -176,13 +177,15 @@ test.skipIf(!mysqlUrl)(
       value: 'Article',
       lockChild: true,
     }
-    const connect = () => {
+    const connect = (auth: Awaited<ReturnType<typeof mysqlFixtureAuth>>) => {
       const uri = new URL(mysqlUrl!)
       uri.username = account
       uri.password = password
       uri.pathname = '/' + namespace
       const client = new Kysely<any>({
-        dialect: new MysqlDialect({ pool: createPool({ uri: uri.href, connectionLimit: 1 }) }),
+        dialect: new MysqlDialect({
+          pool: createPool({ uri: uri.href, connectionLimit: 1, ...auth }),
+        }),
       })
       clients.push(client)
       return client
@@ -205,21 +208,22 @@ test.skipIf(!mysqlUrl)(
       await sql`GRANT SELECT, DELETE, LOCK TABLES ON ${sql.id(namespace)}.* TO ${account}@'%'`.execute(
         admin,
       )
-      const withoutProcess = connect()
+      const auth = await mysqlFixtureAuth(admin)
+      const withoutProcess = connect(auth)
       await expect(mysqlDelegateReferences(withoutProcess, deletion)).rejects.toThrow(
         'Cannot verify MySQL inbound foreign keys',
       )
       await withoutProcess.destroy()
 
       await sql`GRANT PROCESS ON *.* TO ${account}@'%'`.execute(admin)
-      const hidden = connect()
+      const hidden = connect(auth)
       await expect(mysqlDelegateReferences(hidden, deletion)).rejects.toThrow(
         'MySQL inbound foreign keys are not fully visible',
       )
       await hidden.destroy()
 
       await sql`GRANT SELECT ON ${sql.id(external)}.* TO ${account}@'%'`.execute(admin)
-      const visible = connect()
+      const visible = connect(auth)
       expect((await mysqlDelegateReferences(visible, deletion)).map(({ table }) => table)).toEqual([
         { namespace: external, name: 'HiddenReference' },
       ])

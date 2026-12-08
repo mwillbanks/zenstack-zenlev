@@ -20,6 +20,7 @@ import { planDynamicDdl } from '../../src/dynamic/ddl'
 import { compileDynamicSchema } from '../../src/dynamic/schema'
 import type { Dialect } from '../../src/types'
 import type { ApplyResult } from '../../src/types'
+import { mysqlFixtureAuth } from '../fixtures/mysql'
 import { createBunSqliteDialect } from '../fixtures/sqlite'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -1395,8 +1396,11 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
     uri.username = account
     uri.password = password
     uri.pathname = '/' + f.namespace
+    const auth = await mysqlFixtureAuth(f.db)
     const restricted = new Kysely({
-      dialect: new MysqlDialect({ pool: createPool({ uri: uri.href, connectionLimit: 1 }) }),
+      dialect: new MysqlDialect({
+        pool: createPool({ uri: uri.href, connectionLimit: 1, ...auth }),
+      }),
     })
     cleanups.push(() => restricted.destroy())
     const worker = await createZenlev({
