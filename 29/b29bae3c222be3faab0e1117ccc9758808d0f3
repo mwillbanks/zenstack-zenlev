@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_f4343e73c0ad20::t_bde2c86f0aef6d 19
+src/dynamic/ddl.ts
+  s_f4343e73c0ad20::t_a3c092bff498b6 521-522
+test/fixtures/mysql.ts
+  s_f4343e73c0ad20::t_ce8602fe251a9a 1-10
+test/integration/dynamic-delegate-locks.test.ts
+  s_f4343e73c0ad20::t_c9745dc424039d 10,180,186-188,211-212,219,226
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_868b7e8c7b9026 23,1399,1401-1403
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "29b29bae3c222be3faab0e1117ccc9758808d0f3",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
