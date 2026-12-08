@@ -142,6 +142,11 @@ export function buildChangeSet(
       })
     }
   }
+  const columnKey = (name: string) => tableNameKey(dialect, name)
+  const includesColumn = (columns: readonly string[], name: string) =>
+    columns.some((column) => columnKey(column) === columnKey(name))
+  const sameColumns = (left: readonly string[], right: readonly string[]) =>
+    same(left.map(columnKey), right.map(columnKey))
   const dropping = new Set<string>()
   const add = (
     kind: string,
@@ -371,9 +376,9 @@ export function buildChangeSet(
       }
       if (!same(old.primaryKey, table.primaryKey))
         block('PRIMARY_KEY_REWRITE', 'Changing the primary key requires an explicit rewrite', name)
-      const oldColumns = new Map(old.columns.map((column) => [column.name, column]))
-      const newColumns = new Map(table.columns.map((column) => [column.name, column]))
-      const removedColumns = old.columns.filter((column) => !newColumns.has(column.name))
+      const oldColumns = new Map(old.columns.map((column) => [columnKey(column.name), column]))
+      const newColumns = new Map(table.columns.map((column) => [columnKey(column.name), column]))
+      const removedColumns = old.columns.filter((column) => !newColumns.has(columnKey(column.name)))
       const desiredForeign = new Set(table.foreignKeys.map(foreignSignature))
       for (const fk of old.foreignKeys) {
         if (!desiredForeign.has(foreignSignature(fk))) {
@@ -401,17 +406,20 @@ export function buildChangeSet(
         if (!desiredIndexes.has(indexSignature(index))) {
           if (
             index.unique &&
-            !desiredKeys.some((columns) => same(columns, index.columns)) &&
             preserved.some((other) =>
-              other.foreignKeys.some(
-                (fk) =>
-                  references(fk, table) &&
-                  // MySQL requires the referenced columns in index order.
-                  (dialect === 'mysql'
-                    ? same(fk.targetColumns, index.columns)
-                    : fk.targetColumns.length === index.columns.length &&
-                      fk.targetColumns.every((column) => index.columns.includes(column))),
-              ),
+              other.foreignKeys.some((fk) => {
+                if (!references(fk, table)) return false
+                if (dialect === 'postgresql' && fk.referencedIndexId && index.catalogId)
+                  return fk.referencedIndexId === index.catalogId
+                if (dialect === 'postgresql' && fk.referencedIndexName)
+                  return fk.referencedIndexName === indexName(old, index)
+                if (desiredKeys.some((columns) => sameColumns(columns, index.columns))) return false
+                // MySQL requires referenced columns in index order; SQLite folds ASCII names.
+                return dialect === 'mysql'
+                  ? sameColumns(fk.targetColumns, index.columns)
+                  : fk.targetColumns.length === index.columns.length &&
+                      fk.targetColumns.every((column) => includesColumn(index.columns, column))
+              }),
             )
           )
             block('INDEX_DEPENDENCY', 'A managed table references this unique key', name)
@@ -440,14 +448,14 @@ export function buildChangeSet(
         ]
         const incoming = retainedTables.some((other) =>
           other.foreignKeys.some(
-            (fk) => references(fk, table) && fk.targetColumns.includes(column.name),
+            (fk) => references(fk, table) && includesColumn(fk.targetColumns, column.name),
           ),
         )
         if (
           incoming ||
-          table.foreignKeys.some((fk) => fk.columns.includes(column.name)) ||
-          table.primaryKey.includes(column.name) ||
-          table.indexes.some((index) => index.columns.includes(column.name))
+          table.foreignKeys.some((fk) => includesColumn(fk.columns, column.name)) ||
+          includesColumn(table.primaryKey, column.name) ||
+          table.indexes.some((index) => includesColumn(index.columns, column.name))
         ) {
           block(
             'COLUMN_DEPENDENCY',
@@ -459,9 +467,9 @@ export function buildChangeSet(
         }
         if (
           dialect === 'sqlite' &&
-          (old.primaryKey.includes(column.name) ||
-            old.indexes.some((index) => index.columns.includes(column.name)) ||
-            old.foreignKeys.some((fk) => fk.columns.includes(column.name)))
+          (includesColumn(old.primaryKey, column.name) ||
+            old.indexes.some((index) => includesColumn(index.columns, column.name)) ||
+            old.foreignKeys.some((fk) => includesColumn(fk.columns, column.name)))
         ) {
           block(
             'SQLITE_TABLE_REWRITE',
@@ -485,7 +493,7 @@ export function buildChangeSet(
         )
       }
       for (const column of table.columns) {
-        const previous = oldColumns.get(column.name)
+        const previous = oldColumns.get(columnKey(column.name))
         if (!previous) {
           if (
             column.autoIncrement ||
@@ -742,13 +750,7 @@ export function buildChangeSet(
       .filter(
         (other) =>
           other !== name &&
-          oldTables.get(other)!.foreignKeys.some(
-            (fk) =>
-              key({
-                name: fk.targetTable,
-                ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-              }) === name,
-          ),
+          oldTables.get(other)!.foreignKeys.some((fk) => references(fk, oldTables.get(name)!)),
       )
       .sort(compare)
     for (const child of incoming) visitDrop(child)

@@ -735,22 +735,20 @@ model Category { id String @id @@schema("${f.namespace}") }`,
     const owner = f.namespace
     const key = { name: 'ImplicitPublic', scope: { kind: 'tenant', owner } } as const
     await models.init()
-    expect(
-      await models
-        .create({ kind: 'standalone', name: key.name, owner })
-        .addField('title', { type: 'String' })
-        .apply(),
-    ).toMatchObject({ status: 'ok' })
-    const [definition] = (await models.status()).definitions
+    const admin = models.forActor({ id: 'editor', owners: [owner] })
+    const plan = await admin.createDynamicModel(key, {
+      kind: 'standalone',
+      fields: { title: { type: 'String' } },
+    })
+    const table = plan.changes.find(({ kind }) => kind === 'create-table')!.table
     const physical = f.db.schema.withSchema('public')
-    cleanups.push(() => physical.dropTable(definition!.tableName).ifExists().execute())
+    cleanups.push(() => physical.dropTable(table).ifExists().execute())
+    expectApplied(await admin.apply(plan))
     expect(await models.verify()).toMatchObject({ ready: true })
-    const row = await models
-      .forActor({ id: 'editor', owners: [owner] })
-      .withClient(undefined, (db) => db.getDynamicModel(key).create({ data: { title: 'Found' } }))
-    expect(
-      await f.db.withSchema('public').selectFrom(definition!.tableName).selectAll().execute(),
-    ).toEqual([row])
+    const row = await admin.withClient(undefined, (db) =>
+      db.getDynamicModel(key).create({ data: { title: 'Found' } }),
+    )
+    expect(await f.db.withSchema('public').selectFrom(table).selectAll().execute()).toEqual([row])
   },
 )
 
@@ -982,6 +980,31 @@ test('reports a missing active table and missing ledger entry without repairing 
     issues: [{ message: expect.stringContaining('history requires reconciliation') }],
   })
   expect((await f.db.introspection.getTables()).some(({ name }) => name === table)).toBe(false)
+})
+
+test('blocks SQLite dynamic drops and repairs while implicit inbound keys remain', async () => {
+  const f = await fixture('sqlite')
+  const models = f.zenlev.dynamicModels
+  const key = shared('Referenced')
+  const admin = models.forActor(operator)
+  await models.init()
+  const plan = await admin.createDynamicModel(key, { kind: 'standalone', fields: {} })
+  expectApplied(await admin.apply(plan))
+  const table = plan.changes[0]!.table
+  await sql`CREATE TABLE external_reference (ref text REFERENCES ${sql.id(table.toUpperCase())})`.execute(
+    f.db,
+  )
+  await expect(admin.deleteDynamicModel(key)).rejects.toThrow('inbound foreign keys')
+
+  // The absent principal no longer provides metadata for resolving an implicit primary key.
+  await f.db.schema.dropTable(table).execute()
+  expect(await models.push()).toMatchObject({
+    status: 'failed',
+    applied: [],
+    recreated: [],
+    issues: [{ key, message: expect.stringContaining('existing tables reference it') }],
+  })
+  expect((await models.verify()).drift).toEqual([{ table, reason: 'missing' }])
 })
 
 test('rejects unauthorized or invalid JSON publication atomically and scopes tenant work', async () => {
@@ -1236,6 +1259,14 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
       ({ migrationId }) => migrationId === drop.migrationId,
     )?.attemptId
     expect(attemptId).toBeString()
+    await expect(
+      worker.dynamicModels.recover({
+        ...drop,
+        mode: 'complete-retention',
+        attemptId: attemptId!,
+        evidence: 'Checked before any values were removed',
+      }),
+    ).rejects.toThrow('requires an interrupted MySQL retention change')
     await f.db.connection().execute(async (writer) => {
       await sql`SET SESSION lock_wait_timeout = 1`.execute(writer)
       expect(await writer.selectFrom(archive.archive!).selectAll().execute()).toEqual([])
@@ -1265,7 +1296,7 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
 )
 
 test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
-  'keeps a partial MySQL retention attempt fenced without refreshing its archive',
+  'audits manual MySQL retention completion without refreshing its archive',
   async () => {
     const f = await fixture('mysql')
     const key = shared('InterruptedRetention')
@@ -1276,30 +1307,36 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
         .create({ name: key.name, kind: 'standalone' })
         .addField('first', { type: 'String' })
         .addField('second', { type: 'String' })
+        .addField('label', { type: 'String' })
         .apply(),
     ).toMatchObject({ status: 'ok' })
     const [definition] = (await models.status()).definitions
     const source = definition!.tableName
     const row = await models.withClient(undefined, (db) =>
-      db.getDynamicModel(key).create({ data: { first: 'archived', second: 'original' } }),
+      db.getDynamicModel(key).create({
+        data: { first: 'archived', second: 'original', label: 'kept' },
+      }),
     )
-    const plan = await models
-      .forActor(operator)
-      .updateDynamicModel(
-        key,
-        { kind: 'standalone', fields: {} },
-        { retention: { column: 'retain' } },
-      )
+    const plan = await models.forActor(operator).updateDynamicModel(
+      key,
+      {
+        kind: 'standalone',
+        fields: { label: { type: 'String' } },
+        indexes: [['label']],
+      },
+      { retention: { column: 'retain' } },
+    )
     const archive = plan.changes.find(({ kind }) => kind === 'archive')!.archive!
-    const firstDrop = plan.changes.find(({ kind }) => kind === 'drop-column')?.sql?.[0]
-    expect(firstDrop).toContain('drop column `first`')
+    const alteration = plan.changes.find(({ kind }) => kind === 'drop-column')?.sql?.[0]
+    expect(alteration).toContain('drop column `first`, drop column `second`')
+    expect(alteration).toContain('add index')
     const url = new URL(f.url!)
     url.pathname = '/' + f.namespace
     const migrator = new Kysely({
       dialect: new MysqlDialect({ pool: createPool({ uri: url.href, connectionLimit: 1 }) }),
       log(event) {
-        if (event.level === 'query' && event.query.sql === firstDrop) {
-          throw new Error('Lost confirmation after the first removal')
+        if (event.level === 'query' && event.query.sql === alteration) {
+          throw new Error('Lost confirmation after atomic alteration')
         }
       },
     })
@@ -1314,7 +1351,7 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
     cleanups.push(() => worker.close())
     expect(await worker.dynamicModels.apply(plan)).toMatchObject({
       status: 'partial',
-      migrations: [{ error: 'Lost confirmation after the first removal' }],
+      migrations: [{ error: 'Lost confirmation after atomic alteration' }],
     })
     const failed = await models.verify()
     expect(failed).toMatchObject({ ready: false, revision: 1, fenced: plan.id })
@@ -1322,17 +1359,46 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
       ({ migrationId }) => migrationId === plan.migrationId,
     )?.attemptId
     expect(attemptId).toBeString()
-    // The failed attempt released its MySQL table locks without clearing its registry fence.
-    await f.db.updateTable(source).set({ second: 'new value' }).where('id', '=', row.id).execute()
+    const recovery = {
+      ...plan,
+      mode: 'complete-retention',
+      attemptId: attemptId!,
+      evidence: 'Inspected both retained values and the final source catalog',
+    } as const
     await expect(
-      models.recover({ ...plan, attemptId: attemptId!, evidence: 'First removal committed' }),
+      models.recover({ ...plan, attemptId: attemptId!, evidence: 'Alteration committed' }),
     ).rejects.toThrow('requires manual recovery of the source and archive')
+    await expect(models.recover({ ...recovery, attemptId: 'stale' })).rejects.toThrow(
+      'current unresolved attempt',
+    )
+    const displaced = archive + '_inspection'
+    await f.db.schema.alterTable(archive).renameTo(displaced).execute()
+    await expect(models.recover(recovery)).rejects.toThrow('final catalog')
+    await f.db.schema.createView(archive).as(f.db.selectFrom(displaced).selectAll()).execute()
+    await expect(models.recover(recovery)).rejects.toThrow('final catalog')
+    await f.db.schema.dropView(archive).execute()
+    await f.db.schema.alterTable(displaced).renameTo(archive).execute()
+    await f.db.schema.alterTable(source).addColumn('second', 'varchar(191)').execute()
+    await expect(models.recover(recovery)).rejects.toThrow('final catalog')
+    expect(await models.verify()).toMatchObject({ ready: false, fenced: plan.id })
+    await f.db.schema.alterTable(source).dropColumn('second').execute()
+
+    expectApplied(await models.recover(recovery))
+    expect(await models.verify()).toMatchObject({ ready: true, revision: plan.revision })
     expect(await f.db.selectFrom(archive).selectAll().execute()).toEqual([
       { id: row.id, first: 'archived', second: 'original' },
     ])
     expect(await f.db.selectFrom(source).selectAll().execute()).toEqual([
-      { id: row.id, second: 'new value' },
+      { id: row.id, label: 'kept' },
     ])
+    expect(
+      await f.db
+        .selectFrom('dynamic_migrations_audit')
+        .select(['action', 'evidence'])
+        .where('migration_id', '=', plan.migrationId)
+        .where('action', '=', 'recover-retry')
+        .execute(),
+    ).toEqual([{ action: 'recover-retry', evidence: recovery.evidence }])
   },
 )
 

@@ -11,6 +11,8 @@ import {
 } from '../catalog/shared'
 
 interface PgConstraint {
+  index_id?: string
+  index_name?: string
   name: string
   kind: string
   columns: string[]
@@ -70,6 +72,7 @@ export async function postgresTable(
     db,
     sql`
     SELECT c.conname AS name, c.contype AS kind, c.condeferrable AS is_deferrable,
+      NULLIF(c.conindid, 0)::text AS index_id, backing.relname AS index_name,
       ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord)
         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum ORDER BY k.ord) AS columns,
       r.relname AS target, n.nspname AS target_namespace,
@@ -78,6 +81,7 @@ export async function postgresTable(
       c.confdeltype AS on_delete, c.confupdtype AS on_update
     FROM pg_catalog.pg_constraint c LEFT JOIN pg_catalog.pg_class r ON r.oid = c.confrelid
     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+    LEFT JOIN pg_catalog.pg_class backing ON backing.oid = c.conindid
     WHERE c.conrelid = ${table.key}::oid ORDER BY c.conname
   `,
   )
@@ -93,6 +97,8 @@ export async function postgresTable(
     .filter((constraint) => constraint.kind === 'f')
     .map((fk) => ({
       name: fk.name,
+      ...(fk.index_id ? { referencedIndexId: fk.index_id } : {}),
+      ...(fk.index_name ? { referencedIndexName: fk.index_name } : {}),
       columns: fk.columns,
       targetTable: fk.target!,
       targetColumns: fk.target_columns!,
@@ -102,16 +108,23 @@ export async function postgresTable(
     }))
   const indexes: SchemaIndex[] = constraints
     .filter(({ kind }) => kind === 'u')
-    .map(({ name, columns }) => ({ name, columns, unique: true, constraint: true }))
+    .map(({ name, columns, index_id }) => ({
+      name,
+      columns,
+      unique: true,
+      constraint: true,
+      ...(index_id ? { catalogId: index_id } : {}),
+    }))
   const extra = await fetch<{
     name: string
     is_unique: boolean
+    index_id?: string
     complex: boolean
     columns: string[]
   }>(
     db,
     sql`
-    SELECT c.relname AS name, i.indisunique AS is_unique,
+    SELECT c.relname AS name, i.indisunique AS is_unique, i.indexrelid::text AS index_id,
       (NOT i.indisvalid OR NOT i.indisready OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indnatts <> i.indnkeyatts OR am.amname <> 'btree'
         OR EXISTS (SELECT 1 FROM unnest(i.indoption::smallint[]) flag WHERE flag <> 0)) AS complex,
       ARRAY(SELECT a.attname::text FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(attnum, ord)
@@ -125,7 +138,13 @@ export async function postgresTable(
   )
   for (const index of extra) {
     if (index.complex) unsupported.push(diagnostic(table, 'has an unsupported index ' + index.name))
-    else indexes.push({ name: index.name, columns: index.columns, unique: index.is_unique })
+    else
+      indexes.push({
+        name: index.name,
+        columns: index.columns,
+        unique: index.is_unique,
+        ...(index.index_id ? { catalogId: index.index_id } : {}),
+      })
   }
   return {
     name: table.name,

@@ -118,18 +118,18 @@ if (!check.ready) {
 
 ## Operator API
 
-| Call                                                   | Effect                                                                                                                                                 |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dynamicModels.init()`                                 | Explicitly initializes the registry in the selected environment. Repeatable on an initialized registry.                                                |
-| `dynamicModels.status()`                               | Lists active definitions and pending plans without inspecting physical storage. Use `admin.status()` for an actor-scoped view.                         |
-| `dynamicModels.verify()`                               | Checks the whole registry, migration ledger, and active physical tables without applying changes.                                                      |
-| `dynamicModels.forActor(actor)`                        | Supplies the authenticated operator ID and authorized shared or owner scopes. Not a session or login mechanism.                                        |
-| `admin.createDynamicModel(key, spec)`                  | Stages a standalone or delegated definition.                                                                                                           |
-| `admin.updateDynamicModel(key, spec, options?)`        | Stages a replacement specification, not a field patch. Include every field, relation, and index you intend to keep.                                    |
-| `admin.deleteDynamicModel(key, options?)`              | Stages removal. Set `retention.table` to `retain` to preserve a data archive.                                                                          |
-| `admin.apply(plan)`                                    | Executes that exact reviewed revision. Check the returned `status` and migration results.                                                              |
-| `admin.recover({ id, revision, attemptId, evidence })` | Reconciles an unresolved attempt, then resumes the exact plan.                                                                                         |
-| `admin.withClient(auth, callback)`                     | Opens a revision-pinned ZenStack transaction. `getDynamicModel(key)` supplies `findMany`, `findFirst`, `findUnique`, `create`, `update`, and `delete`. |
+| Call                                                          | Effect                                                                                                                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dynamicModels.init()`                                        | Explicitly initializes the registry in the selected environment. Repeatable on an initialized registry.                                                |
+| `dynamicModels.status()`                                      | Lists active definitions and pending plans without inspecting physical storage. Use `admin.status()` for an actor-scoped view.                         |
+| `dynamicModels.verify()`                                      | Checks the whole registry, migration ledger, and active physical tables without applying changes.                                                      |
+| `dynamicModels.forActor(actor)`                               | Supplies the authenticated operator ID and authorized shared or owner scopes. Not a session or login mechanism.                                        |
+| `admin.createDynamicModel(key, spec)`                         | Stages a standalone or delegated definition.                                                                                                           |
+| `admin.updateDynamicModel(key, spec, options?)`               | Stages a replacement specification, not a field patch. Include every field, relation, and index you intend to keep.                                    |
+| `admin.deleteDynamicModel(key, options?)`                     | Stages removal. Set `retention.table` to `retain` to preserve a data archive.                                                                          |
+| `admin.apply(plan)`                                           | Executes that exact reviewed revision. Check the returned `status` and migration results.                                                              |
+| `admin.recover({ id, revision, attemptId, evidence, mode? })` | Resumes the exact plan. Use `mode: 'complete-retention'` only after manually reconciling interrupted MySQL retention.                                  |
+| `admin.withClient(auth, callback)`                            | Opens a revision-pinned ZenStack transaction. `getDynamicModel(key)` supplies `findMany`, `findFirst`, `findUnique`, `create`, `update`, and `delete`. |
 
 To evolve a populated standalone table, keep its current fields and add nullable fields. To remove a column but retain its values, omit it from the next specification and pass `{ retention: { column: 'retain' } }`. A rename is not inferred. Use an explicit migration for renames, type changes, or backfills. A model cannot switch between standalone and delegated storage or change its delegate base. Deletion and retained archives are separate from row CRUD; decide retention when reviewing the schema change.
 
@@ -150,4 +150,6 @@ if (!(await zenlev.dynamicModels.verify()).ready) throw new Error('Dynamic regis
 
 Recovery checks the interrupted step and final storage. If the catalog differs from the reviewed outcome, fix the inconsistency before trying again. Do not use ordinary migration recovery to clear a dynamic attempt. Do not use `verify()` as a background repair loop: it never approves or applies DDL.
 
-MySQL retention needs `LOCK TABLES` and access to the source, archive, and registry tables. Zenlev creates the archive empty, then locks those tables on one database connection while it copies and removes data. If a legacy plan lacks this write barrier, preview it again. An interrupted retention attempt that might have removed data requires manual reconciliation of the source and archive; automatic recovery does not refresh a possibly completed archive.
+MySQL retention needs `LOCK TABLES` and access to the source, archive, and registry tables. Zenlev creates the archive empty, then locks those tables on one connection while it copies and removes data. It applies retained-column removals and other changes to that table in one `ALTER TABLE`. If an unapplied legacy plan cannot prove that it uses this write barrier, preview it again.
+
+If an interrupted attempt might have removed data, stop other writers and inspect the source and the exact archive tables listed in the plan. Preserve the archive, reconcile any missing data from backups, and bring the source catalog and delegate rows to the reviewed outcome. Then call `recover` with the same plan and attempt ID, `mode: 'complete-retention'`, and evidence describing what you verified. Zenlev checks the recorded archive identities and final storage, records your evidence, and activates the revision without copying, dropping, or restoring data. Keep other writers stopped until activation completes. Zenlev does not verify archive contents; you must confirm that the retained rows are complete.

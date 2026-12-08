@@ -512,7 +512,8 @@ async function apply(
             const step = op.steps[index]!
             await registry.writeJournal(connection, op.plan.id, { next: index, started: true })
             await executeDynamicStep(connection, step)
-            if ((await checkDynamicStep(connection, adapter.dialect, step)) === false) {
+            const observed = await checkDynamicStep(connection, adapter.dialect, step)
+            if (observed === false || (step.additionalChecks && observed !== true)) {
               throw new Error('Dynamic migration step did not reach its expected catalog state')
             }
             await registry.writeJournal(connection, op.plan.id, { next: index + 1 })
@@ -522,6 +523,12 @@ async function apply(
         if (next === op.steps.length) return
         if (mysqlRetention.length) {
           assertMysqlArchiveResume(op, journal)
+          if (
+            op.steps.length !== mysqlRetention.length + 1 &&
+            op.plan.changes.some(({ kind }) => kind === 'drop-column')
+          ) {
+            throw new Error('This MySQL retention plan requires one table alteration')
+          }
           await run(db, next, mysqlRetention.length)
           await executeMysqlArchiveChanges(db, registry.table, mysqlRetention, (connection) =>
             run(connection, mysqlRetention.length, op.steps.length),
@@ -600,22 +607,74 @@ async function recover(
   actor: DynamicActor | undefined,
   options: DynamicRecovery,
 ) {
-  const { adapter, registry, store } = registryOf(context)
+  const { adapter, config, registry, store } = registryOf(context)
   const op = await loadOperation(context, actor, options)
   const mysqlRetention = adapter.dialect === 'mysql' ? mysqlArchives(op) : []
+  if (
+    options.mode !== undefined &&
+    options.mode !== 'retry' &&
+    options.mode !== 'complete-retention'
+  ) {
+    throw new TypeError('Unknown dynamic recovery mode')
+  }
+  const complete = options.mode === 'complete-retention'
+  const hash = digest(op)
   await store.recover(
     {
       action: 'retry',
       id: op.plan.migrationId,
       attemptId: options.attemptId,
       actor: actor?.id ?? 'zenlev-service',
-      reason: 'Resume dynamic migration after catalog reconciliation',
+      reason: complete
+        ? 'Complete manually reconciled MySQL retention without rewriting the archive'
+        : 'Resume dynamic migration after catalog reconciliation',
       evidence: options.evidence,
     },
-    async ({ physical }) => {
+    async ({ physical }, recordedHash) => {
+      const current = await registry.plan(physical, op.plan.id)
+      if (recordedHash !== hash || digest(current ?? null) !== hash)
+        throw new Error('Recorded dynamic migration does not match the reviewed revision')
       const state = await registry.state(physical, 'update')
       matches(state, op)
       const journal = await registry.journal(physical, op.plan.id)
+      if (complete) {
+        // The journal must establish that Zenlev finished copying every archive.
+        if (
+          !mysqlRetention.length ||
+          state.fence !== op.plan.id ||
+          !journal ||
+          journal.next < mysqlRetention.length ||
+          (journal.next === mysqlRetention.length && !journal.started)
+        ) {
+          throw new Error('Retention completion requires an interrupted MySQL retention change')
+        }
+        const namespace = await registry.allocationNamespace(physical)
+        if (
+          !namespace ||
+          mysqlRetention.some(
+            ({ table }, index) =>
+              table.name !== op.archives[index] || table.namespace !== namespace,
+          )
+        ) {
+          throw new Error('MySQL archive identity does not match the reviewed revision')
+        }
+        const desired = await compileDynamicSchema({
+          cwd: context.env.cwd,
+          config,
+          dialect: adapter.dialect,
+          definitions: op.definitions,
+        })
+        if (digest(desired) !== op.schemaHash)
+          throw new Error('Dynamic migration schema changed after preview')
+        await verifyDynamicOutcome(
+          physical,
+          desired.tables.find(({ name }) => name === op.next?.tableName),
+          op.steps,
+        )
+        // The exact apply path still verifies and activates the revision. No DDL or copy is retried.
+        await registry.writeJournal(physical, op.plan.id, { next: op.steps.length })
+        return
+      }
       if (mysqlRetention.length) assertMysqlArchiveResume(op, journal)
       if (journal?.started) {
         const observed = await checkDynamicStep(physical, adapter.dialect, op.steps[journal.next]!)

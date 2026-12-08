@@ -104,9 +104,21 @@ export async function sqliteTable(
   const foreignKeys: SchemaForeignKey[] = []
   for (const parts of groups(relations, ({ id }) => String(id)).values()) {
     const first = parts[0]!
-    const targetColumns: string[] = []
-    for (const part of parts) if (part.to !== null) targetColumns.push(part.to)
-    if (targetColumns.length !== parts.length) {
+    const declaredTargetColumns = parts.map((part) => part.to)
+    let targetColumns: string[]
+    if (declaredTargetColumns.every((column) => column !== null)) {
+      targetColumns = declaredTargetColumns.map((column) => column!)
+    } else if (declaredTargetColumns.every((column) => column === null)) {
+      const primaryKey = await fetch<{ name: string; pk: number }>(
+        db,
+        sql`SELECT name, pk FROM pragma_table_xinfo(${first.table}) WHERE pk > 0 ORDER BY pk`,
+      )
+      if (primaryKey.length !== parts.length) {
+        unsupported.push(diagnostic(table, 'has an implicit SQLite foreign key target'))
+        continue
+      }
+      targetColumns = primaryKey.map(({ name }) => name)
+    } else {
       unsupported.push(diagnostic(table, 'has an implicit SQLite foreign key target'))
       continue
     }

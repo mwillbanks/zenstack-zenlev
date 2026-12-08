@@ -52,6 +52,8 @@ export interface SchemaColumn {
 }
 
 export interface SchemaIndex {
+  /** Live catalog identity; excluded from structural schema comparison. */
+  readonly catalogId?: string
   readonly name?: string
   readonly columns: readonly string[]
   readonly unique: boolean
@@ -61,6 +63,9 @@ export interface SchemaIndex {
 export type ReferentialAction = 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault'
 
 export interface SchemaForeignKey {
+  /** PostgreSQL referenced index identity from pg_constraint.conindid. */
+  readonly referencedIndexId?: string
+  readonly referencedIndexName?: string
   readonly name?: string
   readonly columns: readonly string[]
   readonly targetTable: string

@@ -29,6 +29,7 @@ interface CatalogCheck {
 export interface DynamicStep {
   readonly statement: SqlStatement
   readonly check: CatalogCheck
+  readonly additionalChecks?: readonly CatalogCheck[]
   readonly mysqlArchive?: {
     readonly source: TableName
     readonly refresh: readonly SqlStatement[]
@@ -134,6 +135,21 @@ function incoming(
   )
 }
 
+async function hasSqliteInbound(db: Kysely<any>, table: string, primaryKeySize?: number) {
+  const unresolved =
+    primaryKeySize === undefined
+      ? sql``
+      : sql`AND fk."to" IS NULL AND (
+          SELECT count(*) FROM pragma_foreign_key_list(source.name) AS member
+          WHERE member.id = fk.id
+        ) <> ${primaryKeySize}`
+  const { rows } = await sql`SELECT 1 FROM sqlite_schema AS source
+    JOIN pragma_foreign_key_list(source.name) AS fk
+    WHERE source.type = 'table' AND source.name <> ${table} COLLATE NOCASE
+    AND fk."table" = ${table} COLLATE NOCASE ${unresolved} LIMIT 1`.execute(db)
+  return rows.length > 0
+}
+
 function relevantValues(table: SchemaTable, kind: CatalogCheck['kind']): readonly string[] {
   if (kind === 'column') return table.columns.map(({ name }) => name)
   if (kind === 'index') return table.indexes.map(indexSignature)
@@ -183,14 +199,14 @@ function changeCheck(
   return { table, kind, ...(value ? { value } : {}), exists: adding }
 }
 
-export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: DynamicStep) {
-  const { check } = step
+async function inspectCheck(db: Kysely<any>, dialect: Dialect, check: CatalogCheck) {
   if (check.kind === 'table') {
     return (
       (await db.introspection.getTables()).some(
         (item) =>
           tableNameKey(dialect, item.name) === tableNameKey(dialect, check.table.name) &&
-          (check.table.namespace === undefined || item.schema === check.table.namespace),
+          (check.table.namespace === undefined || item.schema === check.table.namespace) &&
+          (!check.exists || (!item.isView && !item.isForeign)),
       ) === check.exists
     )
   }
@@ -216,6 +232,14 @@ export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: 
   if (check.kind === 'nullable')
     return table?.columns.find(({ name }) => name === check.value)?.nullable
   return table && relevantValues(table, check.kind).includes(check.value) === check.exists
+}
+
+export async function checkDynamicStep(db: Kysely<any>, dialect: Dialect, step: DynamicStep) {
+  const first = await inspectCheck(db, dialect, step.check)
+  for (const check of step.additionalChecks ?? []) {
+    if ((await inspectCheck(db, dialect, check)) !== first) return undefined
+  }
+  return first
 }
 
 export async function executeDynamicStep(
@@ -286,7 +310,7 @@ export async function verifyDynamicOutcome(
   }
   for (const step of steps) {
     if (
-      (step.check.kind === 'table' || step.check.kind === 'rows') &&
+      (step.check.kind === 'table' || step.check.kind === 'rows' || step.additionalChecks) &&
       !(await checkDynamicStep(db, dialect, step))
     )
       throw mismatch()
@@ -349,6 +373,30 @@ async function archive(
   return name
 }
 
+function retainedMysqlAlter(
+  db: Kysely<any>,
+  table: SchemaTable,
+  changes: readonly DynamicStep[],
+): DynamicStep {
+  const prefix = compiled(db, sql`alter table ${qualified(table)} `).sql
+  const clauses = changes.map(({ statement, check }) => {
+    const alteration = statement.sql.replace(/^ALTER TABLE /, 'alter table ')
+    if (!alteration.startsWith(prefix) || check.value === undefined) {
+      throw new Error('MySQL retained column changes require one verifiable table alteration')
+    }
+    return alteration.slice(prefix.length)
+  })
+  const [first, ...rest] = changes
+  return {
+    statement: {
+      sql: prefix + clauses.join(', '),
+      parameters: changes.flatMap(({ statement }) => statement.parameters),
+    },
+    check: first!.check,
+    ...(rest.length ? { additionalChecks: rest.map(({ check }) => check) } : {}),
+  }
+}
+
 function delegatedRows(input: PlanInput, child: SchemaTable, tables: readonly SchemaTable[]) {
   const definition = input.previous!
   if (definition.spec.kind !== 'delegate') return undefined
@@ -405,6 +453,8 @@ async function assertNoBaseReferences(
         'Cannot delete delegated rows from a SQLite base with a mutating self-referential foreign key',
       )
     }
+    if (await hasSqliteInbound(db, rows.parent.name, rows.parent.primaryKey.length))
+      throw new Error('Cannot verify an implicit SQLite foreign key to the delegate base')
   }
   if (dialect !== 'sqlite') {
     const { rows: external } = await (
@@ -511,7 +561,11 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       WHERE referenced_table_schema = ${identity.namespace} AND referenced_table_name = ${identity.name}
       LIMIT 1`.execute(db)
       ).rows.length
-    if (mysqlReferences || incoming(dialect, live.tables, identity).length)
+    if (
+      mysqlReferences ||
+      (dialect === 'sqlite' && (await hasSqliteInbound(db, identity.name))) ||
+      incoming(dialect, live.tables, identity).length
+    )
       throw new Error(
         'Cannot recreate dynamic table while existing tables reference it: ' + tableName,
       )
@@ -528,7 +582,10 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
   const changes: DynamicChange[] = []
   const archives: string[] = []
   if (old && !target) {
-    if (incoming(dialect, live.tables, old).length)
+    if (
+      (dialect === 'sqlite' && (await hasSqliteInbound(db, old.name))) ||
+      incoming(dialect, live.tables, old).length
+    )
       throw new Error('Dynamic model still has inbound foreign keys: ' + tableName)
     const retention = retentionFor('table', input.defaultRetention, input.retention)
     const base = delegatedRows(input, old, live.tables)
@@ -734,6 +791,8 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
           !prioritizedMysqlIndexNames.has(operation.id.split(':').at(-1) ?? ''),
       ),
     ]
+    const batchRetainedAlter = dialect === 'mysql' && archives.length > 0
+    const mutations: DynamicStep[] = []
     for (const operation of operations) {
       const supportingIndex =
         dialect === 'mysql' &&
@@ -755,13 +814,33 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
         continue
       }
       const check = changeCheck(operation, old, ddlTarget)
-      for (const statement of operation.up) steps.push({ statement, check })
+      let statements = operation.up
+      if (batchRetainedAlter && operation.kind === 'create-index') {
+        const index = ddlTarget.indexes.find((item) =>
+          operation.id.endsWith(':' + indexName(ddlTarget, item)),
+        )!
+        let builder = tableSchema(db, ddlTarget)
+          .alterTable(ddlTarget.name)
+          .addIndex(indexName(ddlTarget, index))
+          .columns([...index.columns])
+        if (index.unique) builder = builder.unique()
+        statements = [compiled(db, builder)]
+      }
+      const destination = batchRetainedAlter ? mutations : steps
+      for (const statement of statements) destination.push({ statement, check })
       changes.push({
         kind: operation.kind,
         table: tableName,
         ...(operation.kind === 'drop-column' ? { columns: dropped, retention } : {}),
-        sql: operation.up.map((item) => item.sql),
+        ...(!batchRetainedAlter ? { sql: statements.map((item) => item.sql) } : {}),
       })
+    }
+    if (batchRetainedAlter) {
+      // ALTER TABLE can release its table lock. Copy and remove all retained columns before that.
+      const mutation = retainedMysqlAlter(db, ddlTarget, mutations)
+      steps.push(mutation)
+      const index = changes.findIndex(({ kind }) => kind === 'drop-column')
+      changes[index] = { ...changes[index]!, sql: [mutation.statement.sql] }
     }
   }
   return { table: identity, steps, changes, archives }

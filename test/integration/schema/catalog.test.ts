@@ -132,3 +132,93 @@ test.skipIf(!mysqlUrl)(
     }
   },
 )
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'uses the actual PostgreSQL referenced index when duplicate unique keys exist',
+  async () => {
+    const db = new Kysely<any>({
+      dialect: new PostgresDialect({
+        pool: new Pool({ connectionString: process.env.ZENLEV_TEST_POSTGRES_URL }),
+      }),
+    })
+    const namespace = 'zlv_backing_' + crypto.randomUUID().replaceAll('-', '')
+    try {
+      await sql`CREATE SCHEMA ${sql.id(namespace)}`.execute(db)
+      await sql`CREATE TABLE ${sql.id(namespace, 'parent')} (a INTEGER NOT NULL, b INTEGER NOT NULL)`.execute(
+        db,
+      )
+      await sql`CREATE UNIQUE INDEX backing ON ${sql.id(namespace, 'parent')} (a,b)`.execute(db)
+      await sql`CREATE TABLE ${sql.id(namespace, 'child')} (a INTEGER, b INTEGER, FOREIGN KEY (a,b) REFERENCES ${sql.id(namespace, 'parent')} (a,b))`.execute(
+        db,
+      )
+      await sql`CREATE UNIQUE INDEX later ON ${sql.id(namespace, 'parent')} (b,a)`.execute(db)
+      await sql`CREATE UNIQUE INDEX same_order ON ${sql.id(namespace, 'parent')} (a,b)`.execute(db)
+      const shape: SchemaModel = {
+        dialect: 'postgresql',
+        sourcePath: 'test.zmodel',
+        namespaces: [namespace],
+        tables: [],
+        enums: [],
+        warnings: [],
+        unsupported: [],
+      }
+      const live = await readCatalog(db, shape, [])
+      const parent = live.tables.find(({ name }) => name === 'parent')!
+      const child = live.tables.find(({ name }) => name === 'child')!
+      const backing = parent.indexes.find(({ name }) => name === 'backing')!
+      expect(child.foreignKeys[0]!.referencedIndexId).toBe(backing.catalogId!)
+      expect(child.foreignKeys[0]!.referencedIndexName).toBe('backing')
+      const current = { ...shape, tables: [parent] }
+      const desired = { ...shape, tables: [{ ...parent, indexes: [backing] }] }
+      const staticParent = {
+        ...parent,
+        indexes: parent.indexes.map(({ catalogId: _id, ...index }) => index),
+      }
+      const staticPlan = buildChangeSet(
+        { ...shape, tables: [staticParent] },
+        {
+          ...shape,
+          tables: [
+            {
+              ...staticParent,
+              indexes: staticParent.indexes.filter(({ name }) => name === 'backing'),
+            },
+          ],
+        },
+        { db, preservedTables: [child] },
+      )
+      expect(staticPlan.blockers).toEqual([])
+      expect(staticPlan.operations.filter(({ kind }) => kind === 'drop-index')).toHaveLength(1)
+      const safe = buildChangeSet(current, desired, { db, preservedTables: [child] })
+      expect(safe.blockers).toEqual([])
+      expect(
+        safe.operations.filter(({ kind }) => kind === 'drop-index').map(({ id }) => id),
+      ).toEqual([`drop-index:${namespace}.parent:later`])
+      for (const query of safe.operations.flatMap(({ up }) => up))
+        await db.executeQuery(CompiledQuery.raw(query.sql, [...query.parameters]))
+      const withoutBacking = {
+        ...shape,
+        tables: [{ ...parent, indexes: parent.indexes.filter(({ name }) => name !== 'backing') }],
+      }
+      // Use a different column order to request removal rather than a structural rename.
+      const unsafe = buildChangeSet(
+        current,
+        {
+          ...withoutBacking,
+          tables: withoutBacking.tables.map((table) => ({
+            ...table,
+            indexes: table.indexes.filter(({ name }) => name === 'later'),
+          })),
+        },
+        { db, preservedTables: [child] },
+      )
+      expect(unsafe.blockers.map(({ code }) => code)).toContain('INDEX_DEPENDENCY')
+    } finally {
+      try {
+        await sql`DROP SCHEMA IF EXISTS ${sql.id(namespace)} CASCADE`.execute(db)
+      } finally {
+        await db.destroy()
+      }
+    }
+  },
+)

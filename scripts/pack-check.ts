@@ -74,6 +74,14 @@ assert(
   'Run bun run build before pack:check',
 )
 
+// Qualify the packed archive against the same ZenStack release as the frozen workspace.
+const zenStackVersions: Record<string, string> = {}
+for (const name of Object.keys(manifest.peerDependencies)) {
+  if (!name.startsWith('@zenstackhq/')) continue
+  const { version } = await Bun.file(resolve(root, 'node_modules', name, 'package.json')).json()
+  zenStackVersions[name] = version
+}
+
 async function run(command: string[], cwd: string, expectFailure = false): Promise<string> {
   const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -160,9 +168,7 @@ try {
       dependencies: {
         [untrustedName]: 'file:' + untrusted,
         [manifest.name]: 'file:' + archivePath,
-        '@zenstackhq/orm': manifest.devDependencies['@zenstackhq/orm'],
-        '@zenstackhq/schema': manifest.devDependencies['@zenstackhq/schema'],
-        '@zenstackhq/sdk': manifest.devDependencies['@zenstackhq/sdk'],
+        ...zenStackVersions,
         kysely: manifest.devDependencies.kysely,
         ...Object.fromEntries(
           Object.values(sqlParsers).map((name) => [name, manifest.devDependencies[name]]),
@@ -477,7 +483,10 @@ try {
   const optionalConsumer = resolve(temporary, 'without-optional-peers')
   const requiredPeers = Object.entries(manifest.peerDependencies)
     .filter(([name]) => !manifest.peerDependenciesMeta[name]?.optional)
-    .map(([name, range]) => [name, manifest.devDependencies[name] ?? range])
+    .map(([name, range]) => [
+      name,
+      zenStackVersions[name] ?? manifest.devDependencies[name] ?? range,
+    ])
   await mkdir(optionalConsumer)
   await Bun.write(
     resolve(optionalConsumer, 'package.json'),

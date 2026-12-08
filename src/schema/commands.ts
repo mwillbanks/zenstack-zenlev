@@ -308,9 +308,13 @@ export async function createDiffMigration(
           physical,
           await loadSchemaModel(sourceOptions(context, excludeViews)),
         )
+    const preservedDiagnostics = options.toDb ? [] : (catalog?.live.unsupported ?? [])
     return {
       from,
-      current,
+      current:
+        preservedDiagnostics.length === 0
+          ? current
+          : { ...current, unsupported: [...current.unsupported, ...preservedDiagnostics] },
       preservedTables: catalog?.preservedTables ?? [],
       ownedTables: catalog?.ownedTables ?? [],
     }

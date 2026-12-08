@@ -168,6 +168,7 @@ export interface DynamicVerification {
 export interface DynamicRecovery extends DynamicRevision {
   readonly evidence: string
   readonly attemptId: string
+  readonly mode?: 'retry' | 'complete-retention'
 }
 
 export interface DynamicModelsConfig {

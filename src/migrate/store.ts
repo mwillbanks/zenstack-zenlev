@@ -460,7 +460,7 @@ export function createStore(
 
   async function recover(
     options: RecoveryOptions,
-    reconcile?: (session: DatabaseSession) => Promise<void>,
+    reconcile?: (session: DatabaseSession, recordedHash: string) => Promise<void>,
   ): Promise<void> {
     mutationRoot()
     requireAudit(options)
@@ -496,7 +496,7 @@ export function createStore(
           throw new Error(
             'A rollback attempt requires explicit retry after database reconciliation',
           )
-        await reconcile?.(session)
+        await reconcile?.(session, record.hash)
         await auditWrite(
           session,
           'recover-' + options.action,
