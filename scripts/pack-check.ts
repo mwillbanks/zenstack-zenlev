@@ -161,6 +161,7 @@ try {
         [untrustedName]: 'file:' + untrusted,
         [manifest.name]: 'file:' + archivePath,
         '@zenstackhq/orm': manifest.devDependencies['@zenstackhq/orm'],
+        '@zenstackhq/schema': manifest.devDependencies['@zenstackhq/schema'],
         '@zenstackhq/sdk': manifest.devDependencies['@zenstackhq/sdk'],
         kysely: manifest.devDependencies.kysely,
         ...Object.fromEntries(

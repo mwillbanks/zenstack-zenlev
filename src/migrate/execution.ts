@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { CommandContext } from '../engine'
+import { isDynamicNamespace } from '../dynamic/definition'
 import type { PlannedMigrationHandler, WritePlan } from '../plugins'
 import { baselineMode, buildGraph, planMigrations, type MigrationGraph } from './graph'
 import { discoverMigrations, verifyMigrationFile, type LoadedMigration } from './files'
@@ -54,9 +55,7 @@ function assertFileNamespace(context: CommandContext, migrations: readonly Loade
   const dynamic = context.config.dynamicModels
   if (
     migrations.some(
-      (migration) =>
-        registryOwned(migration) ||
-        (dynamic && migration.namespace === (dynamic.namespace ?? 'zenlev-dynamic')),
+      (migration) => registryOwned(migration) || isDynamicNamespace(dynamic, migration.namespace),
     )
   ) {
     throw new Error('Registry-owned migrations must be managed through dynamicModels')

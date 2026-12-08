@@ -61,16 +61,20 @@ The JSON describes complete model definitions, not SQL or a list of migration co
 
 Use `fromJSON(...).sync()` to publish and reconcile only the imported definitions immediately. A later environment-wide `dynamicModels.sync()` needs no JSON or application database loader. It uses the saved snapshots, not subsequent edits to drafts.
 
+If saving an edit reports that its queued definition is stale, fetch the current active definition and review the intended result. Resubmit the complete intended definition with `fromJSON()`; builders do not automatically rebase stale edits.
+
 ## Sync and repair
 
-| Operation     | Effect                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------- |
-| `verify()`    | Reads saved work, exact previews, ledger state, and physical drift without changing them.               |
-| `sync()`      | Creates new tables and applies saved updates or explicit drops. Reports missing active tables as drift. |
-| `push()`      | Recreates eligible missing active tables **empty**, records each repair, then reconciles saved work.    |
-| `apply(plan)` | Applies a single exact revision. An exact preview is not added to the saved queue.                      |
+| Operation     | Effect                                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify()`    | Reads saved work, exact previews, ledger state, and physical drift without changing them.                                             |
+| `sync()`      | Creates new tables and applies saved updates or explicit drops. Reports missing active tables as drift.                               |
+| `push()`      | Applies audited migrations to recreate eligible missing active tables **empty**, then reconciles all saved work, including deletions. |
+| `apply(plan)` | Applies a single exact revision. An exact preview is not added to the saved queue.                                                    |
 
 These operations use the environment selected by `createZenlev({ env })`. Run ordinary file migrations first if they provision prerequisites such as a delegate base. Use `dynamicModels.dependsOn` to enforce that ordering. Dynamic reconciliation does not write migration files or run ordinary migrations. It does not adopt arbitrary tables created outside the registry.
+
+Changing the configured PostgreSQL schema does not move activated tables. Zenlev reports the recorded table as drift rather than using a same-named table in the new schema.
 
 Each model change commits independently. On failure, inspect `applied`, `remaining`, and `issues`. If an issue includes an exact plan, use it for recovery after checking the ledger and catalog. A concurrent edit invalidates an older saved preview. A successful repeated `sync()` creates no new revisions.
 
@@ -102,7 +106,7 @@ if (!check.ready) {
 | `saved`        | Run `sync()` to deploy saved definitions. They are distinct from exact previews.                                                                                                                                  |
 | `pending`      | Review the current-revision candidates. Apply only the approved plan, not every candidate. Two competing plans can target the same next revision; applying one makes the other stale.                             |
 | `fenced`       | Normal runtime callbacks are blocked. Inspect the interrupted attempt and use `recover` after reconciliation.                                                                                                     |
-| `ledgerIssues` | Compare the reported migration IDs with `zenlev.migrate.status({ namespace: ['runtime-models'] })`. An unresolved attempt can include its `attemptId`. Do not repair ledger rows by hand.                         |
+| `ledgerIssues` | Compare the migration IDs with `zenlev.migrate.status()`, or select `dynamicModels.namespace` (default `zenlev-dynamic`). An unresolved attempt can include its `attemptId`. Do not edit ledger rows by hand.     |
 | `drift`        | An active table is missing or its supported physical shape does not match. Restore the expected shape through a reviewed repair, then verify again. Do not restage an unrelated destructive change to hide drift. |
 
 `verify()` checks the active revision chain, unresolved attempts, saved definitions, exact previews, and the registered tables' columns, primary keys, foreign keys, and expected indexes. It does not import arbitrary database tables, check archive contents, compare data rows, or prove that grants and RLS rules are correct. Use an integration test under the application role for policy enforcement. If initialization, schema compilation, or catalog access fails, verification throws rather than reporting readiness.

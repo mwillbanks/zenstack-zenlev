@@ -17,6 +17,7 @@ export interface DynamicState {
   readonly revision: number
   readonly definitions: readonly DynamicDefinition[]
   readonly archives: readonly string[]
+  readonly tableNamespaces?: Readonly<Record<string, string>>
   readonly saved?: readonly DesiredDynamicModel[]
   readonly lastMigrationId?: string
   readonly fence?: string
@@ -29,6 +30,7 @@ export interface StoredDynamicPlan {
   readonly createdAt: string
   readonly dependencies: readonly string[]
   readonly definitions: readonly DynamicDefinition[]
+  readonly tableNamespaces?: Readonly<Record<string, string>>
   readonly archives: readonly string[]
   readonly steps: readonly DynamicStep[]
   readonly schemaHash: string
@@ -52,9 +54,16 @@ export function createRegistry(config: DynamicModelsConfig, dialect: Dialect) {
   const table = config.tableName ?? defaultRegistryName
   const exists = async (db: Kysely<any>) => {
     if (dialect === 'postgresql') {
-      const result = await sql`SELECT 1 FROM pg_catalog.pg_class AS rel
-        JOIN pg_catalog.pg_namespace AS ns ON ns.oid = rel.relnamespace
-        WHERE ns.nspname = pg_catalog.current_schema() AND rel.relname = ${table}`.execute(db)
+      const result = await sql<{
+        present: boolean
+      }>`SELECT pg_catalog.to_regclass(pg_catalog.quote_ident(${table})) IS NOT NULL AS present`.execute(
+        db,
+      )
+      return result.rows[0]?.present === true
+    }
+    if (dialect === 'sqlite') {
+      const result =
+        await sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${table}`.execute(db)
       return result.rows.length > 0
     }
     return (await db.introspection.getTables()).some((item) => item.name === table)
@@ -81,7 +90,14 @@ export function createRegistry(config: DynamicModelsConfig, dialect: Dialect) {
       .set({ payload: JSON.stringify(value) })
       .where('id', '=', id)
       .executeTakeFirst()
-    if (result.numUpdatedRows !== 1n) throw new Error('Dynamic registry entry disappeared: ' + id)
+    if (result.numUpdatedRows !== 1n) {
+      const existing = await db
+        .selectFrom(table)
+        .select('id')
+        .where('id', '=', id)
+        .executeTakeFirst()
+      if (!existing) throw new Error('Dynamic registry entry disappeared: ' + id)
+    }
   }
   const state = async (db: Kysely<any>, lock?: 'share' | 'update') => {
     if (dialect === 'postgresql' && lock) {
@@ -110,11 +126,33 @@ export function createRegistry(config: DynamicModelsConfig, dialect: Dialect) {
     table,
     exists,
     async namespace(db: Kysely<any>) {
-      if (dialect !== 'postgresql') return undefined
-      const result = await sql<{
-        name: string | null
-      }>`SELECT pg_catalog.current_schema() AS name`.execute(db)
-      return result.rows[0]?.name ?? undefined
+      if (dialect === 'postgresql') {
+        const result = await sql<{
+          name: string | null
+        }>`SELECT ns.nspname AS name
+          FROM pg_catalog.pg_class AS rel
+          JOIN pg_catalog.pg_namespace AS ns ON ns.oid = rel.relnamespace
+          WHERE rel.oid = pg_catalog.to_regclass(pg_catalog.quote_ident(${table}))`.execute(db)
+        return result.rows[0]?.name ?? undefined
+      }
+      if (dialect === 'mysql') {
+        const result = await sql<{ name: string | null }>`SELECT DATABASE() AS name`.execute(db)
+        return result.rows[0]?.name ?? undefined
+      }
+      return undefined
+    },
+    async allocationNamespace(db: Kysely<any>) {
+      if (dialect === 'postgresql') {
+        const result = await sql<{
+          name: string | null
+        }>`SELECT pg_catalog.current_schema() AS name`.execute(db)
+        return result.rows[0]?.name ?? undefined
+      }
+      if (dialect === 'mysql') {
+        const result = await sql<{ name: string | null }>`SELECT DATABASE() AS name`.execute(db)
+        return result.rows[0]?.name ?? undefined
+      }
+      return undefined
     },
     async init(db: Kysely<any>, databaseId: string) {
       if (!(await exists(db))) {
@@ -132,6 +170,40 @@ export function createRegistry(config: DynamicModelsConfig, dialect: Dialect) {
           definitions: [],
           archives: [],
         })
+      } else if (dialect === 'mysql' && !(await read<DynamicState>(db, control))) {
+        const columns = await sql<{
+          name: string
+          nullable: string
+          type: string
+          columnKey: string
+        }>`
+          SELECT column_name AS name, is_nullable AS nullable, data_type AS type, column_key AS columnKey
+          FROM information_schema.columns
+          WHERE table_schema = DATABASE() AND table_name = ${table}
+          ORDER BY ordinal_position`.execute(db)
+        const rows = await sql<{
+          count: string
+        }>`SELECT COUNT(*) AS count FROM ${sql.id(table)}`.execute(db)
+        const validShape =
+          columns.rows.length === 2 &&
+          columns.rows[0]?.name === 'id' &&
+          columns.rows[1]?.name === 'payload' &&
+          columns.rows.every(({ nullable }) => nullable === 'NO') &&
+          columns.rows[0]?.columnKey === 'PRI' &&
+          columns.rows[1]?.columnKey === '' &&
+          ['varchar', 'char'].includes(columns.rows[0]?.type ?? '') &&
+          ['longtext', 'text'].includes(columns.rows[1]?.type ?? '')
+        if (validShape && Number(rows.rows[0]?.count) === 0) {
+          await insert(db, control, {
+            version: 1,
+            databaseId,
+            revision: 0,
+            definitions: [],
+            archives: [],
+          })
+        } else {
+          throw new Error('Refusing to adopt an uninitialized dynamic registry table')
+        }
       }
       await state(db)
     },

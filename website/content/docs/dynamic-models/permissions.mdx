@@ -10,6 +10,10 @@ description: 'Separate migration privileges from runtime access and enforce row 
 | Migration and operator     | Can read the live catalog, initialize and write the registry and migration ledger, and execute the reviewed DDL. For a delegate, it needs access to the base, reference targets, and affected rows. Configure any grants and PostgreSQL policies with this connection.             |
 | Runtime in `clientOptions` | Reaches the same database and registry. Needs `SELECT` on the registry and normal data privileges for the operations you expose, including on static relation targets and both tables of a delegate. It does not need migration ledger access, registry writes, or DDL privileges. |
 
+Returning a fresh data dialect and pool from `clientOptions` for each revision transfers ownership to Zenlev. Zenlev disconnects those clients when revisions retire and when the runtime closes. Do not share the application's existing pool with this callback.
+
+A failed database query rolls back the request transaction, even if your callback catches the error. A rejected scope check does not abort the transaction.
+
 For PostgreSQL or MySQL grant only the table permissions needed by the application. A read-only endpoint needs `SELECT`, not `INSERT`, `UPDATE`, or `DELETE`. Grant sequence privileges only if a model uses a sequence and the runtime inserts rows that use it. On SQLite, separate database users and table grants are not available; use OS file permissions and keep schema and application operations behind trusted code.
 
 For PostgreSQL use a non-owner runtime role without `BYPASSRLS`. Grant `USAGE` on the schema, `SELECT` on the registry, and any required per-table rights. Resolve the registry and application tables consistently on both connections. Keep archive grants separate: schema-wide grants and default privileges can expose archives. The migration role must be able to see all relevant rows before deleting a delegate with inbound references.
@@ -45,7 +49,7 @@ import { PolicyPlugin } from '@zenstackhq/plugin-policy'
 const dynamicModels = {
   clientOptions: () => ({ dialect: createDataDialect(), plugins: [new PolicyPlugin()] }),
   policies: (definition) =>
-    definition.key.name === 'Ticket'
+    ['Ticket', 'Article'].includes(definition.key.name)
       ? ["@@allow('all', auth() != null && auth().workspaceKey == workspaceKey)"]
       : [],
 } satisfies DynamicModelsConfig
@@ -53,7 +57,7 @@ const dynamicModels = {
 const rows = await admin.withClient({ workspaceKey }, (db) => db.getDynamicModel(ticket).findMany())
 ```
 
-Here `createDataDialect` returns your normal runtime Kysely dialect, and `DynamicModelsConfig` comes from Zenlev. The `Ticket` specification must declare `workspaceKey`. For a delegate, define the appropriate policy on the static base and check direct child and base queries under the plugin. A separate database connection or raw SQL does not run ZenStack policy evaluation.
+Here `createDataDialect` creates a fresh runtime Kysely dialect and pool, and `DynamicModelsConfig` comes from Zenlev. Returning them transfers ownership to Zenlev, which disconnects them when their revision retires or the runtime closes. Do not return a dialect or pool shared with the rest of your application. Both the `Ticket` standalone specification and the `Article` delegate inherit or declare `workspaceKey`. Protect the static base and check direct child and base queries under the plugin. A separate database connection or raw SQL does not run ZenStack policy evaluation.
 
 ## PostgreSQL row-level security
 

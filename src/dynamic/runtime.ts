@@ -18,6 +18,7 @@ interface Snapshot {
   readonly revision: number
   readonly definitions: readonly DynamicDefinition[]
   readonly namespace?: string
+  readonly tableNamespaces?: Readonly<Record<string, string>>
 }
 
 interface RuntimeOptions {
@@ -37,12 +38,17 @@ interface RuntimeEntry {
   readonly client: ClientContract<SchemaDef>
   readonly schema: SchemaDef
   readonly definitions: readonly DynamicDefinition[]
+}
+
+interface RuntimeSlot {
+  readonly ready: Promise<RuntimeEntry>
   users: number
 }
 
 interface RequestLease {
   active: boolean
   readonly running: Set<Promise<unknown>>
+  readonly failures: unknown[]
 }
 
 function requireActive(lease: RequestLease): void {
@@ -132,7 +138,7 @@ function checkRelationWrites(schema: SchemaDef, model: string, args: unknown): v
   if (!data || typeof data !== 'object' || Array.isArray(data)) return
   for (const [name, value] of Object.entries(data)) {
     const field = schema.models[model]?.fields[name]
-    if (!field?.relation || value === null) continue
+    if (!field?.relation || value == null) continue
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new TypeError('Dynamic relation writes require an existing row connection')
     }
@@ -215,6 +221,12 @@ function checkQueryScope(
   visited.add(args)
   for (const [name, value] of Object.entries(args)) {
     if (value === false || value == null) continue
+    if (name === '_count' && value === true) {
+      for (const field of Object.values(schema.models[model]?.fields ?? {})) {
+        if (field.relation && field.array)
+          checkQueryScope(schema, restricted, field.type, true, seen)
+      }
+    }
     const field = schema.models[model]?.fields[name]
     if (field?.relation) checkQueryScope(schema, restricted, field.type, value, seen)
     if (!field || queryContainers.has(name)) checkQueryScope(schema, restricted, model, value, seen)
@@ -240,7 +252,12 @@ function delegate(
         const query = restricted.size || write ? snapshotQuery(args) : args
         if (restricted.size) checkQueryScope(schema, restricted, model, query)
         if (write) checkRelationWrites(schema, model, query)
-        return native[operation]!(query)
+        try {
+          return await native[operation]!(query)
+        } catch (error) {
+          lease.failures.push(error)
+          throw error
+        }
       })()
       lease.running.add(work)
       void work.then(
@@ -282,14 +299,15 @@ function clientView(
 /** Own the clients produced by clientOptions; ordinary migration clients remain borrowed. */
 export function createDynamicRuntime(options: RuntimeOptions) {
   const requests = new AsyncLocalStorage<Request>()
-  const entries = new Map<number, Promise<RuntimeEntry>>()
+  const entries = new Map<number, RuntimeSlot>()
+  const dialects = new WeakSet<KyselyDialect>()
   const running = new Set<Promise<unknown>>()
   let closed: Promise<void> | undefined
 
-  async function load(snapshot: Snapshot): Promise<RuntimeEntry> {
+  function load(snapshot: Snapshot): RuntimeSlot {
     let entry = entries.get(snapshot.revision)
     if (!entry) {
-      entry = (async () => {
+      const ready = (async () => {
         if (!options.config.clientOptions) {
           throw new Error('Configure dynamicModels.clientOptions to query dynamic models')
         }
@@ -300,19 +318,38 @@ export function createDynamicRuntime(options: RuntimeOptions) {
           dialect: options.dialect,
         })
         const schema =
-          snapshot.namespace && !compiled.provider.defaultSchema
+          compiled.provider.type === 'postgresql' &&
+          snapshot.namespace &&
+          !compiled.provider.defaultSchema
             ? { ...compiled, provider: { ...compiled.provider, defaultSchema: snapshot.namespace } }
             : compiled
+        if (
+          options.dialect === 'postgresql' &&
+          snapshot.definitions.some((definition) => {
+            const recorded = snapshot.tableNamespaces?.[definition.tableName]
+            return recorded !== undefined && recorded !== schema.provider.defaultSchema
+          })
+        )
+          throw new Error(
+            'Dynamic table namespace changed; reconcile the recorded physical identity before querying',
+          )
         const configured = options.config.clientOptions(schema, options.env)
+        if (dialects.has(configured.dialect)) {
+          throw new Error(
+            'dynamicModels.clientOptions must create a fresh dialect and connection pool for each revision',
+          )
+        }
+        dialects.add(configured.dialect)
         const { ZenStackClient } = await import('@zenstackhq/orm')
         const client = new ZenStackClient(schema, {
           ...configured,
           dialect: requestDialect(configured.dialect, requests, options),
         })
-        return { client, schema, definitions: snapshot.definitions, users: 0 }
+        return { client, schema, definitions: snapshot.definitions }
       })()
+      entry = { ready, users: 0 }
       entries.set(snapshot.revision, entry)
-      void entry.catch(() => entries.delete(snapshot.revision))
+      void ready.catch(() => entries.delete(snapshot.revision))
     }
     return entry
   }
@@ -323,13 +360,14 @@ export function createDynamicRuntime(options: RuntimeOptions) {
     actor?: DynamicActor,
   ): Promise<T> {
     const snapshot = await options.snapshot()
-    const entry = await load(snapshot)
-    entry.users++
+    const slot = load(snapshot)
+    slot.users++
     try {
+      const entry = await slot.ready
       for (const [revision, pending] of entries) {
         if (revision >= snapshot.revision) continue
-        const previous = await pending.catch(() => undefined)
-        if (previous?.users === 0 && entries.get(revision) === pending) {
+        const previous = await pending.ready.catch(() => undefined)
+        if (previous && pending.users === 0 && entries.get(revision) === pending) {
           entries.delete(revision)
           await previous.client.$disconnect()
         }
@@ -339,17 +377,20 @@ export function createDynamicRuntime(options: RuntimeOptions) {
       const client = nativeAuth || hasPolicy ? entry.client.$setAuth(auth as never) : entry.client
       return await requests.run({ revision: snapshot.revision, auth }, () =>
         client.$transaction(async (transaction) => {
-          const lease: RequestLease = { active: true, running: new Set() }
+          const lease: RequestLease = { active: true, running: new Set(), failures: [] }
+          let result: T
           try {
-            return await run(clientView(entry, transaction, actor, lease))
+            result = await run(clientView(entry, transaction, actor, lease))
           } finally {
             lease.active = false
             await Promise.allSettled(lease.running)
           }
+          if (lease.failures.length) throw lease.failures[0]
+          return result
         }),
       )
     } finally {
-      entry.users--
+      slot.users--
     }
   }
 
@@ -370,7 +411,7 @@ export function createDynamicRuntime(options: RuntimeOptions) {
     },
     close(): Promise<void> {
       return (closed ??= Promise.allSettled(running).then(async () => {
-        const clients = await Promise.allSettled(entries.values())
+        const clients = await Promise.allSettled([...entries.values()].map(({ ready }) => ready))
         entries.clear()
         await Promise.all(
           clients.map((entry) =>

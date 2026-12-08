@@ -135,7 +135,12 @@ function sourceOptions(
   }
 }
 
-async function schemaCatalog(context: CommandContext, target: SchemaModel, excludeViews: boolean) {
+async function schemaCatalog(
+  context: CommandContext,
+  target: SchemaModel,
+  excludeViews: boolean,
+  managedOnly = false,
+) {
   const store = createStore(database(context), context.config.store)
   const managed = await dynamicCatalogExclusions(context)
   const exclusions = [
@@ -145,12 +150,27 @@ async function schemaCatalog(context: CommandContext, target: SchemaModel, exclu
     ...managed.filter((table) => !('preserve' in table)),
   ]
   const preserved = managed.filter((table) => 'preserve' in table)
+  if (managedOnly && preserved.length === 0) {
+    return {
+      live: {
+        ...target,
+        sourcePath: '<database>',
+        tables: [],
+        enums: [],
+        unsupported: [],
+        warnings: [],
+      },
+      preservedTables: [],
+      ownedTables: [],
+    }
+  }
   const live = await readCatalog(
     database(context).root.physical,
     target,
     exclusions,
     excludeViews,
     preserved,
+    managedOnly ? preserved : [],
   )
   const managedTable = (table: SchemaModel['tables'][number]) =>
     preserved.some(
@@ -160,6 +180,7 @@ async function schemaCatalog(context: CommandContext, target: SchemaModel, exclu
   return {
     live: { ...live, tables: live.tables.filter((table) => !managedTable(table)) },
     preservedTables: live.tables.filter(managedTable),
+    ownedTables: preserved,
   }
 }
 
@@ -177,12 +198,13 @@ export async function push(context: CommandContext, options: PushOptions): Promi
     return { ...(await schemaCatalog(context, target, excludeViews)), target, source }
   }
   const compare = (
-    { live, target, preservedTables }: Awaited<ReturnType<typeof snapshot>>,
+    { live, target, preservedTables, ownedTables }: Awaited<ReturnType<typeof snapshot>>,
     drops?: readonly string[],
   ) =>
     buildChangeSet(live, target, {
       ...changeSettings(physical, options, drops, excludeViews),
       preservedTables,
+      ownedTables,
     })
   const initial = compare(await snapshot())
   if (options.dryRun || options.sql) return { status: 'planned', changes: initial }
@@ -276,7 +298,7 @@ export async function createDiffMigration(
     const from = await alignCatalogSchema(physical, baseline)
     const catalog =
       options.toDb || context.config.dynamicModels
-        ? await schemaCatalog(context, from, excludeViews)
+        ? await schemaCatalog(context, from, excludeViews, !options.toDb)
         : undefined
     const current = options.toDb
       ? catalog!.live
@@ -284,15 +306,21 @@ export async function createDiffMigration(
           physical,
           await loadSchemaModel(sourceOptions(context, excludeViews)),
         )
-    return { from, current, preservedTables: catalog?.preservedTables ?? [] }
+    return {
+      from,
+      current,
+      preservedTables: catalog?.preservedTables ?? [],
+      ownedTables: catalog?.ownedTables ?? [],
+    }
   }
   const compare = (
-    { from, current, preservedTables }: Awaited<ReturnType<typeof snapshot>>,
+    { from, current, preservedTables, ownedTables }: Awaited<ReturnType<typeof snapshot>>,
     drops?: readonly string[],
   ) =>
     buildChangeSet(from, current, {
       ...changeSettings(physical, options, drops, excludeViews),
       preservedTables,
+      ownedTables,
     })
   const initial = compare(await snapshot())
   if (initial.blockers.length > 0) throw blocked(initial)

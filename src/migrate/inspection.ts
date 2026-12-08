@@ -1,5 +1,6 @@
 import { unlink } from 'node:fs/promises'
 import type { CommandContext } from '../engine'
+import { isDynamicNamespace } from '../dynamic/definition'
 import { buildGraph, type GraphNode } from './graph'
 import {
   authorMigration,
@@ -187,8 +188,7 @@ export async function prepareAuthoring(
   return (identity) => {
     if (
       identity.custom?.zenlevDynamic === true ||
-      (context.config.dynamicModels &&
-        identity.namespace === (context.config.dynamicModels.namespace ?? 'zenlev-dynamic'))
+      isDynamicNamespace(context.config.dynamicModels, identity.namespace)
     ) {
       throw new Error('Registry-owned migrations must be managed through dynamicModels')
     }

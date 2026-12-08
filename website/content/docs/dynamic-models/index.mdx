@@ -42,7 +42,7 @@ export default defineConfig({
 })
 ```
 
-`clientOptions` supplies the dialect and options for the ZenStack client that Zenlev creates. Include `PolicyPlugin` only if the application uses ZenStack Access Policies. Dynamic registration does not install or require it.
+`clientOptions` supplies the dialect and options for the ZenStack client that Zenlev creates. Returning a fresh dialect and connection pool for each revision transfers ownership to Zenlev. It disconnects those clients when their model revision retires and when it closes. Do not return an application-shared dialect or pool. Include `PolicyPlugin` only if the application uses ZenStack Access Policies. Dynamic registration does not install or require it.
 
 Open the programmatic API for the intended environment, then initialize the registry as an explicit deployment step. This creates control metadata; it does not register an application model.
 
@@ -63,25 +63,11 @@ The environment comes from the same Zenlev client factory and database configura
 
 The ZenStack SDK compiles the active ZModel and registered definitions into logical ORM metadata and physical table shapes. Zenlev applies the physical changes and records the revision through its migration engine. The runtime opens a transaction, pins the active revision, and binds optional PostgreSQL request identity before the callback runs.
 
-```text title="Registration lifecycle in Mermaid"
-sequenceDiagram
-    participant App as Application
-    participant Lev as Zenlev
-    participant SDK as ZenStack SDK
-    participant DB as Database
-    participant ORM as ZenStack Runtime
-    App->>Lev: Save builder or published JSON
-    Lev->>SDK: Validate the desired schema
-    Lev->>DB: Store the desired definition
-    App->>Lev: Sync the selected environment
-    Lev->>DB: Read saved definitions
-    Lev->>SDK: Compile the next model revision
-    Lev->>DB: Run migration and activate revision
-    App->>Lev: Open scoped client callback
-    Lev->>ORM: Open transaction for active schema
-    ORM->>DB: Pin revision and bind optional identity
-    ORM->>DB: Query with optional policies and database RLS
-```
+1. The application saves a builder or published JSON definition.
+2. Zenlev validates and stores the definition in the selected environment's registry.
+3. `sync()` reads saved definitions, compiles the next model revision, applies its migration, and activates it.
+4. `withClient()` opens a transaction, pins the active revision, and binds optional request identity.
+5. ZenStack runs the query with installed policies. PostgreSQL can also enforce configured RLS.
 
 | Type                                         | Role                                                                           |
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -130,18 +116,11 @@ const tickets = await admin.withClient(session.auth, (db) =>
 
 The application chooses whether to add a scope field and how to filter it. Without an Access Policy plugin or PostgreSQL RLS policy, the application must constrain all tenant-facing reads and writes itself. This includes queries through static models, base delegates, and nested relations. Registry ownership checks do not enforce row authorization.
 
-```text title="Query authorization in Mermaid"
-flowchart TD
-    A[Trusted application code] --> B[Pin the active model revision]
-    B --> C[Check model and relation scopes]
-    C --> D{Policy plugin installed}
-    D -->|Yes| E[Evaluate ZenStack access policies]
-    D -->|No| F[Send the query to the database]
-    E -->|Allowed| F
-    F --> G{PostgreSQL RLS configured}
-    G -->|Yes| H[Enforce database row policies]
-    G -->|No| I[Use application supplied query constraints]
-```
+1. Trusted application code opens a revision-pinned client callback.
+2. Zenlev checks dynamic model and relation scopes before executing the query.
+3. If installed, ZenStack's policy plugin evaluates Access Policies.
+4. PostgreSQL enforces RLS when the application configures it.
+5. Without policies or RLS, the application must supply row-level query constraints.
 
 The generated `id` field is reserved on standalone models. Model definitions support `String`, `Int`, `Boolean`, and `DateTime` fields. Use optional indexes and relations to approved static models or active dynamic models. Relations use optional foreign keys and can define `fields` and `references`. Nested dynamic writes are not supported.
 

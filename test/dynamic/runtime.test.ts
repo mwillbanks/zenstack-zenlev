@@ -42,13 +42,29 @@ async function fixture(overrides: Partial<DynamicModelsConfig> = {}, configureCl
   }
   let activeRevision = 1
   let pins = 0
+  let destroyed = 0
   const runtime = createDynamicRuntime({
     env: { name: 'test', cwd },
     dialect: 'sqlite',
     config: {
       relationTargets: ['Category'],
       ...(configureClient
-        ? { clientOptions: () => ({ dialect: createBunSqliteDialect(new Database(path)) }) }
+        ? {
+            clientOptions: () => {
+              const dialect = createBunSqliteDialect(new Database(path))
+              const createDriver = dialect.createDriver.bind(dialect)
+              dialect.createDriver = () => {
+                const driver = createDriver()
+                const destroy = driver.destroy.bind(driver)
+                driver.destroy = async () => {
+                  destroyed++
+                  await destroy()
+                }
+                return driver
+              }
+              return { dialect }
+            },
+          }
         : {}),
       ...overrides,
     },
@@ -65,6 +81,7 @@ async function fixture(overrides: Partial<DynamicModelsConfig> = {}, configureCl
     definition,
     actor: { id: 'editor', owners: ['workspace-a'] },
     pins: () => pins,
+    destroyed: () => destroyed,
     nextRevision: () => activeRevision++,
     publishRevision() {
       activeRevision++
@@ -133,7 +150,7 @@ test('rejects private lookup and nested writes without adding tenant row filters
         'existing row',
       )
       const created = await tickets.create({
-        data: { subject: 'No forced tenant field' },
+        data: { subject: 'No forced tenant field', category: undefined },
       })
       expect(created.subject).toBe('No forced tenant field')
     },
@@ -159,7 +176,7 @@ test('requires an explicit data client factory', async () => {
 })
 
 test('drains started queries and retires idle clients after a revision changes', async () => {
-  const { runtime, definition, actor, publishRevision } = await fixture()
+  const { runtime, definition, actor, publishRevision, destroyed } = await fixture()
   await runtime.withClient(
     undefined,
     (db) => {
@@ -175,4 +192,125 @@ test('drains started queries and retires idle clients after a revision changes',
       actor,
     ),
   ).toMatchObject([{ subject: 'Started query' }])
+  expect(destroyed()).toBe(1)
+  await runtime.close()
+  expect(destroyed()).toBe(2)
+})
+
+test('checks implicit relation counts without preventing authorized counts', async () => {
+  const { runtime, definition, actor } = await fixture()
+  const inverse = 'zenlev_TicketRuntime_category'
+  await runtime.withClient(
+    undefined,
+    async (db) => {
+      await db.category!.create({ data: { id: 'counted' } })
+      await db.getDynamicModel(definition.key).create({
+        data: {
+          subject: 'Counted',
+          category: { connect: { id: 'counted' } },
+        },
+      })
+      expect(await db.category!.findMany({ include: { _count: true } })).toMatchObject([
+        { _count: { [inverse]: 1 } },
+      ])
+    },
+    actor,
+  )
+  await runtime.withClient(undefined, async (db) => {
+    for (const args of [
+      { include: { _count: true } },
+      { select: { _count: true } },
+      { include: { _count: { select: { [inverse]: true } } } },
+    ]) {
+      await expect(db.category!.findMany(args)).rejects.toThrow('outside this scope')
+    }
+    expect(await db.category!.findMany()).toEqual([{ id: 'counted' }])
+  })
+})
+
+test('rolls back all writes when an unawaited native operation rejects', async () => {
+  const { runtime } = await fixture()
+  await expect(
+    runtime.withClient(undefined, async (db) => {
+      await db.category!.create({ data: { id: 'duplicate' } })
+      void db.category!.create({ data: { id: 'duplicate' } })
+    }),
+  ).rejects.toThrow()
+  expect(await runtime.withClient(undefined, (db) => db.category!.findMany())).toEqual([])
+})
+
+test('rejects a reused factory dialect before closing the previous client', async () => {
+  let shared: ReturnType<typeof createBunSqliteDialect> | undefined
+  let raw: Database | undefined
+  const { runtime, publishRevision } = await fixture({
+    clientOptions: (_schema, env) => {
+      raw ??= new Database(resolve(env.cwd, 'database.sqlite'))
+      shared ??= createBunSqliteDialect(raw)
+      return { dialect: shared }
+    },
+  })
+  await runtime.withClient(undefined, (db) => db.category!.findMany())
+  publishRevision()
+  await expect(runtime.withClient(undefined, () => undefined)).rejects.toThrow(
+    'fresh dialect and connection pool',
+  )
+  expect(raw!.query('SELECT 1 AS value').get()).toEqual({ value: 1 })
+})
+
+test('keeps a pinned old revision alive until its callback finishes', async () => {
+  const { runtime, nextRevision, publishRevision, destroyed } = await fixture()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const request = runtime.withClient(undefined, async (db) => {
+    await db.category!.findMany()
+    entered.resolve()
+    await release.promise
+    return db.category!.findMany()
+  })
+  await entered.promise
+  try {
+    nextRevision()
+    await expect(runtime.withClient(undefined, () => undefined)).rejects.toThrow('Stale revision')
+    expect(destroyed()).toBe(0)
+  } finally {
+    release.resolve()
+    await request
+  }
+  publishRevision()
+  await runtime.withClient(undefined, (db) => db.category!.findMany())
+  expect(destroyed()).toBe(2)
+})
+
+test('rejects changed PostgreSQL physical namespaces before constructing a data client', async () => {
+  const cwd = await mkdtemp(resolve(import.meta.dir, '../.zenlev-runtime-namespace-'))
+  cleanups.push(() => rm(cwd, { recursive: true, force: true }))
+  await Bun.write(resolve(cwd, 'schema.zmodel'), 'datasource db { provider = "postgresql" }')
+  let constructed = false
+  const runtime = createDynamicRuntime({
+    env: { name: 'test', cwd },
+    dialect: 'postgresql',
+    config: {
+      clientOptions: () => {
+        constructed = true
+        throw new Error('The namespace guard must run first')
+      },
+    },
+    snapshot: async () => ({
+      revision: 1,
+      namespace: 'public',
+      tableNamespaces: { article_table: 'original' },
+      definitions: [
+        {
+          key: { name: 'Article', scope: { kind: 'shared' } },
+          modelName: 'ArticleRuntime',
+          tableName: 'article_table',
+          spec: { kind: 'standalone', fields: { title: { type: 'String' } } },
+        },
+      ],
+    }),
+    pin: async () => {},
+  })
+  cleanups.push(() => runtime.close())
+  await expect(runtime.withClient(undefined, () => undefined)).rejects.toThrow('namespace changed')
+  expect(constructed).toBe(false)
 })

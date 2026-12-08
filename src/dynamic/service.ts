@@ -3,7 +3,9 @@ import type { Kysely } from 'kysely'
 import type { CommandContext } from '../engine'
 import { applyRegistryMigration, database } from '../migrate/execution'
 import { createStore } from '../migrate/store'
-import type { DatabaseSession, MigrationCtx } from '../types'
+import { readCatalog, tableKey } from '../schema/catalog'
+import { compare } from '../schema/diff/comparison'
+import type { DatabaseSession, Dialect, MigrationCtx } from '../types'
 import {
   checkDynamicStep,
   executeDynamicStep,
@@ -32,7 +34,7 @@ import {
 } from './publication'
 import { createRegistry, type DynamicState, type StoredDynamicPlan } from './registry'
 import { createDynamicRuntime } from './runtime'
-import { compileDynamicSchema, configuredDynamicSchema } from './schema'
+import { compileDynamicSchema } from './schema'
 import type {
   DynamicActor,
   DynamicClient,
@@ -103,6 +105,46 @@ function registryOf(context: CommandContext) {
   }
 }
 
+function physicalNamespaces(
+  state: DynamicState,
+  plans: readonly StoredDynamicPlan[],
+): Record<string, string> {
+  const recorded = { ...state.tableNamespaces }
+  // Legacy revisions stored their qualified identities in catalog checks.
+  const byId = new Map(plans.map((plan) => [plan.plan.migrationId, plan]))
+  let migrationId = state.lastMigrationId
+  for (let revision = state.revision; revision > 0 && migrationId; revision--) {
+    const plan = byId.get(migrationId)
+    if (!plan) break
+    for (const [name, namespace] of Object.entries(plan.tableNamespaces ?? {})) {
+      recorded[name] ??= namespace
+    }
+    for (const {
+      check: { table },
+    } of plan.steps) {
+      if (table.namespace) recorded[table.name] ??= table.namespace
+    }
+    migrationId = plan.dependencies.find((id) => byId.get(id)?.plan.revision === revision - 1)
+  }
+  return recorded
+}
+
+function needsNamespaces(state: DynamicState, names: Iterable<string>): boolean {
+  return [...names].some((name) => state.tableNamespaces?.[name] === undefined)
+}
+
+async function readNamespaces(
+  registry: ReturnType<typeof createRegistry>,
+  db: Kysely<any>,
+  dialect: Dialect,
+  state: DynamicState,
+  names: Iterable<string>,
+) {
+  return dialect !== 'sqlite' && needsNamespaces(state, names)
+    ? physicalNamespaces(state, await registry.plans(db))
+    : (state.tableNamespaces ?? {})
+}
+
 async function stage(
   context: CommandContext,
   actor: DynamicActor | undefined,
@@ -144,13 +186,30 @@ async function stage(
     }
     const definitions = state.definitions.filter((item) => keyOf(item.key) !== keyOf(key))
     if (next) definitions.push(next)
-    definitions.sort((left, right) => left.modelName.localeCompare(right.modelName))
+    definitions.sort((left, right) => compare(left.modelName, right.modelName))
     const id = randomUUID()
     const base = { cwd: context.env.cwd, config, dialect: adapter.dialect }
     const [actual, desired] = await Promise.all([
       compileDynamicSchema({ ...base, definitions: state.definitions }),
       compileDynamicSchema({ ...base, definitions }),
     ])
+    const recorded = await readNamespaces(
+      registry,
+      db,
+      adapter.dialect,
+      state,
+      state.definitions.map(({ tableName }) => tableName),
+    )
+    const allocation = Object.keys(recorded).length
+      ? await registry.allocationNamespace(db)
+      : undefined
+    const misplaced = actual.tables.find(
+      ({ name, namespace }) =>
+        recorded[name] !== undefined && recorded[name] !== (namespace ?? allocation),
+    )
+    if (misplaced) {
+      throw new Error('Dynamic table namespace changed after activation: ' + misplaced.name)
+    }
     const ddl = await planDynamicDdl({
       db,
       dialect: adapter.dialect,
@@ -163,6 +222,15 @@ async function stage(
       ...(repair ? { repair } : {}),
       retention: options.retention,
     })
+    const archiveNamespace = ddl.archives.length
+      ? await registry.allocationNamespace(db)
+      : undefined
+    const tableNamespaces = {
+      ...(ddl.table.namespace ? { [ddl.table.name]: ddl.table.namespace } : {}),
+      ...(archiveNamespace
+        ? Object.fromEntries(ddl.archives.map((name) => [name, archiveNamespace]))
+        : {}),
+    }
     const plan = {
       id,
       revision: state.revision + 1,
@@ -190,6 +258,7 @@ async function stage(
       archives: ddl.archives,
       steps: ddl.steps,
       schemaHash: digest(desired),
+      ...(Object.keys(tableNamespaces).length ? { tableNamespaces } : {}),
       ...(publicationId ? { publicationId } : {}),
       ...(repair ? { repair: true as const } : {}),
       ...(options.retention ? { retention: options.retention } : {}),
@@ -220,12 +289,20 @@ async function loadOperation(
 }
 
 function activate(state: DynamicState, operation: StoredDynamicPlan): DynamicState {
+  const archives = [...state.archives, ...operation.archives]
+  const known = { ...state.tableNamespaces, ...operation.tableNamespaces }
+  const tableNamespaces = Object.fromEntries(
+    [...archives, ...operation.definitions.map(({ tableName }) => tableName)]
+      .filter((name) => known[name] !== undefined)
+      .map((name) => [name, known[name]!]),
+  )
   return {
     version: 1,
     databaseId: state.databaseId,
     revision: operation.plan.revision,
     definitions: operation.definitions,
-    archives: [...state.archives, ...operation.archives],
+    archives,
+    ...(Object.keys(tableNamespaces).length ? { tableNamespaces } : {}),
     lastMigrationId: operation.plan.migrationId,
     ...(state.saved
       ? { saved: state.saved.filter(({ id }) => id !== operation.publicationId) }
@@ -275,6 +352,14 @@ async function apply(
       })
       if (digest(operations.steps) !== digest(op.steps))
         throw new Error('Dynamic migration catalog changed after preview')
+      const allocation = op.archives.length ? await registry.allocationNamespace(db) : undefined
+      if (
+        op.tableNamespaces &&
+        (op.tableNamespaces[tableName] !== operations.table.namespace ||
+          (op.archives.length > 0 &&
+            op.archives.some((name) => op.tableNamespaces?.[name] !== allocation)))
+      )
+        throw new Error('Dynamic migration physical namespace changed after preview')
     }
     return {
       migration: {
@@ -374,27 +459,33 @@ async function apply(
 
 export async function dynamicCatalogExclusions(context: CommandContext) {
   if (!context.config.dynamicModels) return []
-  const { adapter, config, registry } = registryOf(context)
+  const { adapter, registry } = registryOf(context)
   const db = adapter.root.physical
   if (!(await registry.exists(db))) return []
   const state = await registry.state(db)
   const names = new Set(state.definitions.map(({ tableName }) => tableName))
   const archives = new Set(state.archives)
+  const recorded = {
+    ...(await readNamespaces(registry, db, adapter.dialect, state, [...names, ...archives])),
+  }
   if (state.fence) {
     const plan = await registry.plan(db, state.fence)
     for (const { tableName } of plan?.definitions ?? []) names.add(tableName)
     for (const archive of plan?.archives ?? []) archives.add(archive)
+    for (const {
+      check: { table },
+    } of plan?.steps ?? []) {
+      if (table.namespace) recorded[table.name] ??= table.namespace
+    }
+    Object.assign(recorded, plan?.tableNamespaces)
   }
   const namespace = await registry.namespace(db)
-  const dynamicNamespace =
-    adapter.dialect === 'postgresql' && names.size
-      ? ((await configuredDynamicSchema(context.env.cwd, config.schema)) ?? namespace)
-      : namespace
-  return [
-    { name: registry.table, namespace },
-    ...[...names].map((name) => ({ name, namespace: dynamicNamespace, preserve: true as const })),
-    ...[...archives].map((name) => ({ name, namespace, preserve: true as const })),
-  ]
+  const preserve = (name: string) => {
+    // Legacy archive checks did not record a namespace. Never guess where they were written.
+    const namespace = recorded[name]
+    return { name, ...(namespace === undefined ? {} : { namespace }), preserve: true as const }
+  }
+  return [{ name: registry.table, namespace }, ...[...names, ...archives].map(preserve)]
 }
 
 async function recover(
@@ -495,7 +586,31 @@ async function inspect(context: CommandContext) {
       dialect: adapter.dialect,
       definitions: state.definitions,
     })
-    const drift = await inspectDynamicStorage(db, adapter.dialect, tables)
+    const recorded =
+      adapter.dialect !== 'sqlite' &&
+      needsNamespaces(
+        state,
+        tables.map(({ name }) => name),
+      )
+        ? physicalNamespaces(state, plans)
+        : (state.tableNamespaces ?? {})
+    const allocation = tables.length ? await registry.allocationNamespace(db) : undefined
+    const misplaced = tables.filter(
+      ({ name, namespace }) =>
+        recorded[name] !== undefined && recorded[name] !== (namespace ?? allocation),
+    )
+    const drift = [
+      ...misplaced.map(({ name, model }) => ({
+        model,
+        table: recorded[name] + '.' + name,
+        reason: 'shape-mismatch' as const,
+      })),
+      ...(await inspectDynamicStorage(
+        db,
+        adapter.dialect,
+        tables.filter((table) => !misplaced.includes(table)),
+      )),
+    ]
     const saved = (state.saved ?? []).filter(({ environment }) => environment === context.env.name)
     return {
       ready:
@@ -534,7 +649,7 @@ async function save(
       const definitions = new Map(state.definitions.map((item) => [keyOf(item.key), item]))
       const seen = new Set<string>()
       const selected: DesiredDynamicModel[] = []
-      for (const { key, resolve, options } of edits) {
+      for (const { key, resolve, options, replaceSnapshot } of edits) {
         if (!canPublish(actor, key)) throw new Error('Actor cannot manage this dynamic model scope')
         validateRetention(options?.retention)
         const name = keyOf(key)
@@ -542,7 +657,13 @@ async function save(
         seen.add(name)
         const active = definitions.get(name)
         const queued = saved.get(name)
-        const current = queued ? queued.next : active
+        const baseHash = digest(active ?? null)
+        const stale = queued !== undefined && queued.baseHash !== baseHash
+        if (stale && !replaceSnapshot)
+          throw new Error(
+            'Active dynamic definition changed after publication; publish a complete replacement',
+          )
+        const current = queued && !stale ? queued.next : active
         const spec = resolve(current?.spec)
         const next = spec && defineDynamicModel(key, spec, config)
         if (current && next) assertEvolution(current.spec, next.spec)
@@ -551,8 +672,7 @@ async function save(
           saved.delete(name)
           continue
         }
-        const retention = options?.retention ?? queued?.retention
-        const baseHash = digest(active ?? null)
+        const retention = options?.retention ?? (stale ? undefined : queued?.retention)
         const entry =
           queued &&
           queued.baseHash === baseHash &&
@@ -594,6 +714,71 @@ async function save(
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+async function checkStaticPrerequisites(
+  context: CommandContext,
+  active: readonly DynamicDefinition[],
+  ordered: readonly Pick<DesiredDynamicModel, 'key' | 'next'>[],
+) {
+  const changed = ordered.flatMap(({ next }) => (next ? [next] : []))
+  if (
+    !changed.some(
+      ({ spec }) =>
+        spec.kind === 'delegate' || spec.relations?.some(({ target }) => target.kind === 'static'),
+    )
+  )
+    return
+  const { adapter, config, registry } = registryOf(context)
+  const definitions = new Map(active.map((definition) => [keyOf(definition.key), definition]))
+  for (const { key, next } of ordered) {
+    if (next) definitions.set(keyOf(key), next)
+    else definitions.delete(keyOf(key))
+  }
+  const projection = await compileDynamicSchema({
+    cwd: context.env.cwd,
+    config,
+    dialect: adapter.dialect,
+    definitions: [...definitions.values()],
+  })
+  const db = adapter.root.physical
+  const allocation = await registry.allocationNamespace(db)
+  const changedTables = new Set(changed.map(({ tableName }) => tableName))
+  const dynamicTables = new Set(projection.tables.map(({ name }) => name))
+  const targets = projection.tables
+    .filter(({ name }) => changedTables.has(name))
+    .flatMap(({ foreignKeys }) =>
+      foreignKeys
+        .filter(({ targetTable }) => !dynamicTables.has(targetTable))
+        .map(({ targetTable, targetNamespace }) => {
+          const namespace = targetNamespace ?? allocation
+          return { name: targetTable, ...(namespace ? { namespace } : {}) }
+        }),
+    )
+  if (targets.length === 0) return
+  const namespaces = [
+    ...new Set(targets.flatMap(({ namespace }) => (namespace ? [namespace] : []))),
+  ]
+  const live = await readCatalog(
+    db,
+    {
+      dialect: adapter.dialect,
+      sourcePath: 'dynamicModels',
+      namespaces,
+      tables: [],
+      enums: [],
+      unsupported: [],
+      warnings: [],
+    },
+    [],
+    true,
+    [],
+    targets,
+  )
+  const present = new Set(live.tables.map(tableKey))
+  const missing = targets.find((target) => !present.has(tableKey(target)))
+  if (missing)
+    throw new Error('Dynamic model requires a missing static table: ' + tableKey(missing))
 }
 
 async function reconcile(
@@ -681,6 +866,7 @@ async function reconcile(
     orderedRepairs = orderPublications(check.definitions, repairs, missing)
     for (const { key } of orderedRepairs) missing.delete(keyOf(key))
     ordered = orderPublications(check.definitions, saved, missing)
+    await checkStaticPrerequisites(context, check.definitions, [...orderedRepairs, ...ordered])
   } catch (error) {
     issues.push({ message: message(error) })
     return result('blocked')
@@ -724,32 +910,33 @@ export function createDynamicModels(dispatch: Dispatch, config: DynamicModelsCon
   const status = (actor?: DynamicActor) =>
     dispatch('dynamic status', {}, async (context) => {
       const { adapter, registry } = registryOf(context)
-      const db = adapter.root.physical
-      const state = await registry.state(db)
-      const plans = await registry.plans(db)
-      return {
-        revision: state.revision,
-        definitions: state.definitions.filter(({ key }) => !actor || canAccess(actor, key)),
-        pending: plans
-          .filter(
-            (operation) =>
-              isPending(state, context.env.name, operation) && canPublish(actor, operation.key),
-          )
-          .map(({ plan }) => plan),
-        saved: (state.saved ?? [])
-          .filter(
-            ({ environment, key }) => environment === context.env.name && canPublish(actor, key),
-          )
-          .map(publication),
-        ...(state.fence ? { fenced: state.fence } : {}),
-      }
+      return adapter.transaction(async ({ physical: db }) => {
+        const state = await registry.state(db, 'share')
+        const plans = await registry.plans(db)
+        return {
+          revision: state.revision,
+          definitions: state.definitions.filter(({ key }) => !actor || canAccess(actor, key)),
+          pending: plans
+            .filter(
+              (operation) =>
+                isPending(state, context.env.name, operation) && canPublish(actor, operation.key),
+            )
+            .map(({ plan }) => plan),
+          saved: (state.saved ?? [])
+            .filter(
+              ({ environment, key }) => environment === context.env.name && canPublish(actor, key),
+            )
+            .map(publication),
+          ...(state.fence ? { fenced: state.fence } : {}),
+        }
+      })
     })
-  const withClient = <T>(
+  const withClient = async <T>(
     auth: unknown,
     run: (client: DynamicClient) => PromiseLike<T> | T,
     actor?: DynamicActor,
-  ) =>
-    dispatch('dynamic with client', {}, async (context) => {
+  ) => {
+    const { value } = await dispatch('dynamic with client', {}, async (context) => {
       const { config: resolved, registry, adapter } = registryOf(context)
       let databaseId: string | undefined
       runtime ??= createDynamicRuntime({
@@ -762,8 +949,16 @@ export function createDynamicModels(dispatch: Dispatch, config: DynamicModelsCon
           if (databaseId && databaseId !== state.databaseId)
             throw new Error('Dynamic registry identity changed')
           databaseId = state.databaseId
-          const namespace = await registry.namespace(adapter.root.physical)
-          return { ...state, ...(namespace ? { namespace } : {}) }
+          const db = adapter.root.physical
+          const namespace = await registry.allocationNamespace(db)
+          const tableNamespaces = await readNamespaces(
+            registry,
+            db,
+            adapter.dialect,
+            state,
+            state.definitions.map(({ tableName }) => tableName),
+          )
+          return { ...state, tableNamespaces, ...(namespace ? { namespace } : {}) }
         },
         async pin(db: Kysely<any>, revision: number) {
           const state = await registry.state(db, 'share')
@@ -772,8 +967,10 @@ export function createDynamicModels(dispatch: Dispatch, config: DynamicModelsCon
             throw new Error('Dynamic schema revision changed; retry the request')
         },
       })
-      return await runtime.withClient(auth, run, actor)
+      return { value: await runtime.withClient(auth, run, actor) }
     })
+    return value
+  }
   const admin = (actor?: DynamicActor): DynamicModelAdmin => ({
     ...createPublisher({
       save: (edits) =>

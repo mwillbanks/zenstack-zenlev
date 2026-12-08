@@ -117,4 +117,4 @@ Use the context builders inside handlers so transactional work and ledger transi
 
 See [Namespaces and environments](./guides/namespaces) for selection and routing, and [Plugins and telemetry](./reference/plugins-telemetry) for extension points.
 
-See [Dynamic Models](./dynamic-models) for the opt-in runtime registration API. Use `zenlev.dynamicModels.sync()` to deploy saved database definitions without migration files, or `push()` to explicitly recreate eligible missing active tables. Use `zenlev.dynamicModels.verify()` to check the registry, ledger, and active storage without applying changes.
+See [Dynamic Models](./dynamic-models) for the opt-in runtime registration API. Use `zenlev.dynamicModels.sync()` to deploy saved database definitions without migration files, or `zenlev.dynamicModels.push()` to explicitly recreate eligible missing active tables. This repair records an empty replacement and then reconciles saved work, including removals. Use `zenlev.dynamicModels.verify()` to check the registry, ledger, and active storage without applying changes.

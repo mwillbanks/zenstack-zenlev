@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { compare } from '../schema/diff/comparison'
 import type {
   DynamicActor,
   DynamicDefinition,
@@ -11,6 +12,10 @@ import type {
 
 export const defaultRegistryName = '_zenlev_dynamic_models'
 export const defaultDynamicNamespace = 'zenlev-dynamic'
+
+export function isDynamicNamespace(config: DynamicModelsConfig | undefined, namespace: string) {
+  return config !== undefined && namespace === (config.namespace ?? defaultDynamicNamespace)
+}
 
 export function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -140,7 +145,7 @@ export function defineDynamicModel(
   }
   const fields = Object.fromEntries(
     Object.entries(spec.fields)
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => compare(left, right))
       .map(([name, field]) => {
         identifier(name, 'Dynamic field name')
         if (name === 'id' && spec.kind === 'standalone')
@@ -160,7 +165,7 @@ export function defineDynamicModel(
       ? undefined
       : Object.fromEntries(
           Object.entries(spec.namedIndexes)
-            .sort(([left], [right]) => left.localeCompare(right))
+            .sort(([left], [right]) => compare(left, right))
             .map(([name, index]) => {
               identifier(name, 'Dynamic index name')
               return [name, { fields: columns(index?.fields, 'Dynamic index') }]

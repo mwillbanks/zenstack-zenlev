@@ -1,4 +1,5 @@
 import type { CommandContext } from '../engine'
+import { isDynamicNamespace } from '../dynamic/definition'
 import { buildGraph, type MigrationGraph } from './graph'
 import {
   authorMigration,
@@ -107,6 +108,10 @@ export async function rollback(
     if (active?.record?.status !== 'applied') {
       throw new Error('Target migration must be actively applied: ' + options.id)
     }
+    const namespace = options.namespace ?? active.meta.namespace
+    if (isDynamicNamespace(context.config.dynamicModels, namespace)) {
+      throw new Error('Registry-owned migrations must be managed through dynamicModels')
+    }
     assertReversibleHistory(graph, options.id)
     const dependents = activeDependentIds(graph, options.id)
     const reversals = [...(options.mode === 'cascade' ? dependents : []), options.id]
@@ -127,7 +132,7 @@ export async function rollback(
     if (options.dryRun) return { reversals, warnings }
     const migration = await authorMigration(context.config.migrationsDir, {
       name: options.name ?? 'rollback_' + active.meta.name,
-      namespace: options.namespace ?? active.meta.namespace,
+      namespace,
       supersedes: reversals,
       rollback: { mode: options.mode, target: options.id, reversals },
       warnings,

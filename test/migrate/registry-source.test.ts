@@ -228,6 +228,32 @@ test('reserves the configured dynamic namespace from normal file authoring', asy
   })
 })
 
+test('rejects the registry namespace before authoring a rollback file', async () => {
+  await fixture()
+  const id = 'a12345678901234567890123'
+  await Bun.write(
+    resolve(cwd, 'migrations', id + '_ordinary.ts'),
+    `
+export const meta = { id: '${id}', name: 'ordinary', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' }
+export async function up() {}
+export async function down() {}
+`,
+  )
+  expect((await service.run((context) => apply(context, {}))).status).toBe('ok')
+  await service.run(async (context) => {
+    const scoped = {
+      ...context,
+      config: { ...context.config, dynamicModels: { namespace: 'reserved' } },
+    }
+    await expect(
+      rollback(scoped, { id, mode: 'compensate', namespace: 'reserved' }),
+    ).rejects.toThrow('managed through dynamicModels')
+    expect(
+      (await rollback(scoped, { id, mode: 'compensate', namespace: 'ordinary' })).migration,
+    ).toMatchObject({ namespace: 'ordinary' })
+  })
+})
+
 test('rolls activation back while retaining unresolved nontransactional DDL after finalize fails', async () => {
   const f = await fixture([], false)
   await db.schema.createTable('activation').addColumn('revision', 'integer').execute()

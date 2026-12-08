@@ -15,7 +15,7 @@ import type { Dialect } from '../types'
 import { digest, retentionFor } from './definition'
 import type { DynamicChange, DynamicDefinition, DynamicRetention } from './types'
 
-type TableName = Pick<SchemaTable, 'name' | 'namespace'>
+export type TableName = Pick<SchemaTable, 'name' | 'namespace'>
 
 interface CatalogCheck {
   readonly table: TableName
@@ -28,6 +28,13 @@ interface CatalogCheck {
 export interface DynamicStep {
   readonly statement: SqlStatement
   readonly check: CatalogCheck
+}
+
+export interface DynamicDdlPlan {
+  readonly table: TableName
+  readonly steps: readonly DynamicStep[]
+  readonly changes: readonly DynamicChange[]
+  readonly archives: readonly string[]
 }
 
 interface PlanInput {
@@ -267,14 +274,28 @@ export async function verifyDynamicOutcome(
   }
 }
 
-function archive(
+async function archive(
   input: PlanInput,
   steps: DynamicStep[],
   changes: DynamicChange[],
   table: TableName,
   columns?: readonly string[],
   predicate?: ReturnType<typeof sql>,
-) {
+): Promise<string> {
+  if (input.dialect === 'postgresql') {
+    if (input.applying) {
+      await sql`LOCK TABLE ${qualified(table)} IN SHARE MODE`.execute(input.db)
+    }
+    const { rows } = await sql<{ active: boolean }>`SELECT pg_catalog.row_security_active(
+      pg_catalog.to_regclass(pg_catalog.format('%I.%I', ${table.namespace ?? 'public'}::text, ${table.name}::text))
+    ) AS active`.execute(input.db)
+    if (rows[0]?.active) {
+      throw new Error(
+        'Cannot retain dynamic data while row-level security limits visibility of ' +
+          tableKey(table),
+      )
+    }
+  }
   const name = 'zlv_archive_' + digest([input.id, table.name, columns]).slice(0, 32)
   const names = columns ? sql.join(columns.map((column) => sql.id(column))) : sql`*`
   const query = sql`CREATE TABLE ${sql.id(name)} AS SELECT ${names} FROM ${qualified(table)} ${predicate ?? sql``}`
@@ -333,6 +354,17 @@ async function assertNoBaseReferences(
     )
     if (secured.length)
       throw new Error('Delegate deletion requires an operator that can see all referenced rows')
+  } else if (dialect === 'sqlite') {
+    const selfReferences = rows.parent.foreignKeys.filter(
+      (foreign) =>
+        tableKey(targetOf(foreign)) === tableKey(rows.parent) &&
+        ['Cascade', 'SetNull', 'SetDefault'].includes(foreign.onDelete ?? ''),
+    )
+    if (selfReferences.length) {
+      throw new Error(
+        'Cannot delete delegated rows from a SQLite base with a mutating self-referential foreign key',
+      )
+    }
   }
   if (dialect !== 'sqlite') {
     const { rows: external } = await (
@@ -375,7 +407,7 @@ async function assertNoBaseReferences(
   }
 }
 
-export async function planDynamicDdl(input: PlanInput) {
+export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> {
   const { db, dialect, previous, next } = input
   const targetNames = new Set(input.desired.tables.map(({ name }) => name))
   const tables = [
@@ -415,14 +447,22 @@ export async function planDynamicDdl(input: PlanInput) {
       'Dynamic migration catalog changed after preview or differs from its active definition',
     )
   }
-  if (input.repair) {
+  if (target) {
     for (const fk of identity.foreignKeys) {
-      const target = tableKey(targetOf(fk))
-      if (target !== tableKey(identity) && !live.tables.some((table) => tableKey(table) === target))
+      const foreignTarget = tableKey(targetOf(fk))
+      if (
+        foreignTarget !== tableKey(identity) &&
+        !live.tables.some((table) => tableKey(table) === foreignTarget)
+      ) {
         throw new Error(
-          'Cannot recreate dynamic table with a missing foreign key target: ' + target,
+          (input.repair
+            ? 'Cannot recreate dynamic table with a missing foreign key target: '
+            : 'Dynamic table has a missing foreign key target: ') + foreignTarget,
         )
+      }
     }
+  }
+  if (input.repair) {
     const mysqlReferences =
       dialect === 'mysql' &&
       (
@@ -454,10 +494,10 @@ export async function planDynamicDdl(input: PlanInput) {
     const base = delegatedRows(input, old, live.tables)
     if (base) await assertNoBaseReferences(input, base, old, aligned, live)
     if (retention === 'retain') {
-      archives.push(archive(input, steps, changes, old))
+      archives.push(await archive(input, steps, changes, old))
       if (base)
         archives.push(
-          archive(
+          await archive(
             input,
             steps,
             changes,
@@ -492,7 +532,7 @@ export async function planDynamicDdl(input: PlanInput) {
         sql: [deletion.sql],
       })
     }
-    return { steps, changes, archives }
+    return { table: identity, steps, changes, archives }
   }
   if (!target) throw new Error('Missing projected dynamic model: ' + tableName)
   if (old && !compatibleColumns(old, target, dialect)) {
@@ -504,7 +544,7 @@ export async function planDynamicDdl(input: PlanInput) {
       .map(({ name }) => name) ?? []
   const retention = retentionFor('column', input.defaultRetention, input.retention)
   if (old && dropped.length && retention === 'retain') {
-    archives.push(archive(input, steps, changes, old, [...old.primaryKey, ...dropped]))
+    archives.push(await archive(input, steps, changes, old, [...old.primaryKey, ...dropped]))
   }
   if (
     old &&
@@ -516,9 +556,56 @@ export async function planDynamicDdl(input: PlanInput) {
     if (rows.length) throw new Error('New dynamic fields must be nullable on populated tables')
   }
 
+  let ddlTarget = target
+  const mysqlSupportIndexes: SchemaTable['indexes'][number][] = []
+  const prioritizedMysqlIndexNames = new Set<string>()
+  if (dialect === 'mysql' && old) {
+    const supports = (index: SchemaTable['indexes'][number], columns: readonly string[]) =>
+      columns.length <= index.columns.length &&
+      columns.every((column, position) => index.columns[position] === column)
+    for (const foreign of target.foreignKeys) {
+      if (
+        !old.foreignKeys.some(
+          (previousForeign) => foreignSignature(previousForeign) === foreignSignature(foreign),
+        ) ||
+        (foreign.columns.length <= target.primaryKey.length &&
+          foreign.columns.every((column, position) => target.primaryKey[position] === column)) ||
+        mysqlSupportIndexes.some((index) => supports(index, foreign.columns))
+      )
+        continue
+      const previousSupport = old.indexes.filter((index) => supports(index, foreign.columns))
+      const survivingSupport = previousSupport.some(
+        (index) =>
+          target.indexes.some((desired) => indexSignature(desired) === indexSignature(index)) ||
+          (!index.unique && same(index.columns, foreign.columns)),
+      )
+      if (survivingSupport) continue
+      const desiredSupport = target.indexes.filter(
+        (index) =>
+          supports(index, foreign.columns) &&
+          index.columns.every((column) => old.columns.some(({ name }) => name === column)),
+      )
+      if (desiredSupport.length) {
+        for (const index of desiredSupport) {
+          if (!old.indexes.some((previous) => indexSignature(previous) === indexSignature(index)))
+            prioritizedMysqlIndexNames.add(indexName(target, index))
+        }
+        continue
+      }
+      if (!previousSupport.length) continue
+      const name = 'zlv_fk_' + digest([identity.name, foreignSignature(foreign)]).slice(0, 20)
+      if (target.indexes.some((index) => index.name === name))
+        throw new Error('Cannot allocate a MySQL foreign-key support index name: ' + name)
+      mysqlSupportIndexes.push({ name, columns: [...foreign.columns], unique: false })
+      prioritizedMysqlIndexNames.add(name)
+    }
+    if (mysqlSupportIndexes.length)
+      ddlTarget = { ...target, indexes: [...target.indexes, ...mysqlSupportIndexes] }
+  }
+
   // Static migrations own schemas and enum types. Supply their metadata only to render columns.
   const from = withoutNamespaces(aligned, old ? [old] : [])
-  const to = withoutNamespaces(aligned, [target])
+  const to = withoutNamespaces(aligned, [ddlTarget])
   const plan = buildChangeSet(from, to, { db })
   if (
     plan.blockers.length > 0 &&
@@ -588,8 +675,39 @@ export async function planDynamicDdl(input: PlanInput) {
   } else {
     if (plan.blockers.length)
       throw new Error(plan.blockers.map(({ message }) => message).join('\n'))
-    for (const operation of plan.operations) {
-      const check = changeCheck(operation, old, target)
+    const operations = [
+      ...plan.operations.filter(
+        (operation) =>
+          operation.kind === 'create-index' &&
+          prioritizedMysqlIndexNames.has(operation.id.split(':').at(-1) ?? ''),
+      ),
+      ...plan.operations.filter(
+        (operation) =>
+          operation.kind !== 'create-index' ||
+          !prioritizedMysqlIndexNames.has(operation.id.split(':').at(-1) ?? ''),
+      ),
+    ]
+    for (const operation of operations) {
+      const supportingIndex =
+        dialect === 'mysql' &&
+        operation.kind === 'drop-index' &&
+        old?.indexes.some(
+          (candidate) =>
+            indexName(old, candidate) === operation.id.split(':').at(-1) &&
+            target.foreignKeys.some(
+              (fk) =>
+                !candidate.unique &&
+                old.foreignKeys.some(
+                  (previousForeign) => foreignSignature(previousForeign) === foreignSignature(fk),
+                ) &&
+                fk.columns.length === candidate.columns.length &&
+                fk.columns.every((column, position) => candidate.columns[position] === column),
+            ),
+        )
+      if (supportingIndex) {
+        continue
+      }
+      const check = changeCheck(operation, old, ddlTarget)
       for (const statement of operation.up) steps.push({ statement, check })
       changes.push({
         kind: operation.kind,
@@ -599,5 +717,5 @@ export async function planDynamicDdl(input: PlanInput) {
       })
     }
   }
-  return { steps, changes, archives }
+  return { table: identity, steps, changes, archives }
 }

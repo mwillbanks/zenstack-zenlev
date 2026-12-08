@@ -6,6 +6,7 @@ import {
   retentionFor,
   validateDynamicConfig,
 } from '../../src/dynamic/definition'
+import { assertEvolution } from '../../src/dynamic/publication'
 import type {
   DynamicModelKey,
   DynamicModelsConfig,
@@ -19,7 +20,15 @@ const privateKey = (owner: string): DynamicModelKey => ({
 })
 const spec = { kind: 'standalone', fields: { title: { type: 'String' } } } as const
 
-test('validates enabled dynamic configuration before acquiring a connection', () => {
+test('permits dropping a field with a name inherited by ordinary objects', () => {
+  const previous: DynamicModelSpec = {
+    kind: 'standalone',
+    fields: { toString: { type: 'String' as const } },
+  }
+  expect(() => assertEvolution(previous, { kind: 'standalone', fields: {} })).not.toThrow()
+})
+
+test('validates enabled dynamic configuration', () => {
   validateDynamicConfig(undefined)
   validateDynamicConfig({ relationTargets: '*' })
   validateDynamicConfig({

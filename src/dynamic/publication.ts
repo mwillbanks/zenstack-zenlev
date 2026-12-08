@@ -1,4 +1,5 @@
 import { digest, identifier, keyOf, normalizeKey } from './definition'
+import { compare } from '../schema/diff/comparison'
 import type {
   DynamicDefinition,
   DynamicField,
@@ -24,6 +25,7 @@ export interface DesiredDynamicModel extends DynamicPublication {
 
 export interface PublicationEdit {
   readonly key: DynamicModelKey
+  readonly replaceSnapshot?: true
   readonly resolve: (current: DynamicModelSpec | undefined) => DynamicModelSpec | undefined
   readonly options?: DynamicMutationOptions
 }
@@ -56,7 +58,7 @@ export function assertEvolution(previous: DynamicModelSpec, next: DynamicModelSp
   )
     throw new Error('A dynamic model cannot change its storage kind or delegate base')
   for (const [name, field] of Object.entries(previous.fields)) {
-    const replacement = next.fields[name]
+    const replacement = Object.hasOwn(next.fields, name) ? next.fields[name] : undefined
     if (
       replacement &&
       (field.type !== replacement.type || (field.nullable && !replacement.nullable))
@@ -209,7 +211,7 @@ function jsonEdits(input: unknown): PublicationEdit[] {
       ...(item.indexes === undefined ? {} : { namedIndexes: item.indexes }),
       ...(item.relations === undefined ? {} : { relations: item.relations }),
     }
-    return { key, resolve: () => spec }
+    return { key, replaceSnapshot: true, resolve: () => spec }
   })
 }
 
@@ -270,9 +272,7 @@ export function orderPublications<Entry extends Pick<DesiredDynamicModel, 'key' 
   const active = new Map(
     initial.filter(({ key }) => !missing.has(keyOf(key))).map((item) => [keyOf(item.key), item]),
   )
-  const remaining = [...saved].sort((left, right) =>
-    keyOf(left.key).localeCompare(keyOf(right.key)),
-  )
+  const remaining = [...saved].sort((left, right) => compare(keyOf(left.key), keyOf(right.key)))
   const ordered: Entry[] = []
   while (remaining.length) {
     const index = remaining.findIndex(({ key, next }) => {

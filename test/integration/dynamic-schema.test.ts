@@ -163,6 +163,32 @@ test('allows same-owner private relations and rejects cross-owner or shared-to-p
   }
 })
 
+test('compiles dynamic relations to delegate models and uses their base identity', async () => {
+  const article = definition({
+    key: { name: 'Article', scope: shared },
+    modelName: 'DynamicArticle',
+    tableName: 'dyn_article',
+    spec: { kind: 'delegate', base: 'Content', fields: { headline: { type: 'String' } } },
+  })
+  const reference = definition({
+    key: { name: 'Reference', scope: shared },
+    modelName: 'DynamicReference',
+    tableName: 'dyn_reference',
+    spec: {
+      kind: 'standalone',
+      fields: {},
+      relations: [{ name: 'article', target: { kind: 'dynamic', key: article.key } }],
+    },
+  })
+  const { schema, tables } = await compile([article, reference], { bases: ['Content'] })
+  expect(schema.models.DynamicReference!.fields.articleId!.type).toBe('String')
+  expect(
+    tables
+      .find(({ model }) => model === 'DynamicReference')!
+      .foreignKeys.map(({ columns }) => columns),
+  ).toContainEqual(['articleId'])
+})
+
 test('preserves imported source and relative schema plugin resolution', async () => {
   await Bun.write(resolve(cwd, 'imported.zmodel'), 'model Imported { id String @id }')
   await Bun.write(resolve(cwd, 'plugin.zmodel'), 'attribute @@custom()')
@@ -254,6 +280,87 @@ test('rejects invalid fields, indexes, policies, and relation declarations befor
   ).rejects.toThrow('Invalid dynamic')
 })
 
+test('rejects missing dynamic relation keys and inherited key collisions', async () => {
+  const target = definition({
+    key: { name: 'Target', scope: shared },
+    modelName: 'DynamicTarget',
+    tableName: 'dyn_target',
+    spec: { kind: 'standalone', fields: { title: { type: 'String' } } },
+  })
+  const missingKey = definition({
+    spec: {
+      kind: 'standalone',
+      fields: {},
+      relations: [
+        {
+          name: 'target',
+          target: { kind: 'dynamic', key: target.key },
+          fields: ['targetId'],
+          references: ['missing'],
+        },
+      ],
+    },
+  })
+  await expect(compile([missingKey, target])).rejects.toThrow('Unsupported dynamic relation key')
+
+  await expect(
+    compile(
+      [
+        definition({
+          spec: {
+            kind: 'standalone',
+            fields: {},
+            relations: [
+              {
+                name: 'category',
+                target: { kind: 'static', model: 'Category' },
+                fields: ['id'],
+                references: ['id'],
+              },
+            ],
+          },
+        }),
+      ],
+      { relationTargets: ['Category'] },
+    ),
+  ).rejects.toThrow('cannot overwrite inherited keys')
+})
+
+test('rejects generated inverse relation names that collide with dynamic fields', async () => {
+  const target = definition({
+    key: { name: 'Target', scope: shared },
+    modelName: 'DynamicTarget',
+    tableName: 'dyn_target',
+    spec: {
+      kind: 'standalone',
+      fields: { zenlev_DynamicSource_target: { type: 'String' } },
+    },
+  })
+  const source = definition({
+    modelName: 'DynamicSource',
+    spec: {
+      kind: 'standalone',
+      fields: {},
+      relations: [{ name: 'target', target: { kind: 'dynamic', key: target.key } }],
+    },
+  })
+  await expect(compile([source, target])).rejects.toThrow('Generated inverse relation conflicts')
+})
+
+test('filters static projection diagnostics outside dynamic model source ranges', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    `
+datasource db { provider = "sqlite" }
+model One { id String @id twos Two[] }
+model Two { id String @id ones One[] }
+`,
+  )
+  const { tables } = await compile([definition()])
+  expect(tables).toHaveLength(1)
+  expect(tables[0]!.model).toBe('DynamicNote')
+})
+
 test('preserves native and enum key types on generated foreign key columns', async () => {
   await Bun.write(
     resolve(cwd, 'schema.zmodel'),
@@ -282,4 +389,37 @@ model EnumTarget { id Code @id }
   )
   expect(tables[0]!.columns.find((column) => column.field === 'nativeId')!.type).toBe('uuid')
   expect(tables[0]!.columns.find((column) => column.field === 'codedId')!.enumName).toBe('Code')
+})
+
+test('preserves PostgreSQL relation namespaces when mapped names collide across schemas', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    `
+datasource db { provider = "postgresql" schemas = ["public", "left_schema", "right_schema"] }
+model Left { id String @id @@map("Item") @@schema("left_schema") }
+model Right { id String @id @@map("Item") @@schema("right_schema") }
+`,
+  )
+  const { tables } = await compile(
+    [
+      definition({
+        spec: {
+          kind: 'standalone',
+          fields: {},
+          relations: [
+            { name: 'left', target: { kind: 'static', model: 'Left' } },
+            { name: 'right', target: { kind: 'static', model: 'Right' } },
+          ],
+        },
+      }),
+    ],
+    { relationTargets: ['Left', 'Right'] },
+    'postgresql',
+  )
+  expect(tables[0]!.foreignKeys).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ targetTable: 'Item', targetNamespace: 'left_schema' }),
+      expect.objectContaining({ targetTable: 'Item', targetNamespace: 'right_schema' }),
+    ]),
+  )
 })

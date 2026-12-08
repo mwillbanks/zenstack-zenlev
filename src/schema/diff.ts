@@ -77,6 +77,8 @@ export interface ChangeSetOptions {
   readonly excludeViews?: boolean
   /** Tables owned by another schema workflow. Inspect their references without altering them. */
   readonly preservedTables?: readonly SchemaTable[]
+  /** Registered managed identities, including tables that are currently missing. */
+  readonly ownedTables?: readonly Pick<SchemaTable, 'name' | 'namespace'>[]
 }
 
 function warning(code: Warning['code'], message: string, table: string): Warning {
@@ -119,13 +121,14 @@ export function buildChangeSet(
   const oldTables = new Map(from.tables.filter(visible).map((table) => [key(table), table]))
   const newTables = new Map(to.tables.filter(visible).map((table) => [key(table), table]))
   const preserved = options.preservedTables ?? []
+  const ownedTables = options.ownedTables ?? []
   const referencedTable = (fk: SchemaForeignKey) =>
     key({
       name: fk.targetTable,
       ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
     })
-  for (const table of preserved) {
-    const name = key(table)
+  const managedTables = new Map([...preserved, ...ownedTables].map((table) => [key(table), table]))
+  for (const name of managedTables.keys()) {
     if (oldTables.has(name) || newTables.has(name)) {
       blockers.push({
         code: 'MANAGED_TABLE_OWNERSHIP',
@@ -396,7 +399,12 @@ export function buildChangeSet(
             !desiredKeys.some((columns) => same(columns, index.columns)) &&
             preserved.some((other) =>
               other.foreignKeys.some(
-                (fk) => referencedTable(fk) === name && same(fk.targetColumns, index.columns),
+                (fk) =>
+                  referencedTable(fk) === name &&
+                  (dialect === 'sqlite'
+                    ? fk.targetColumns.length === index.columns.length &&
+                      fk.targetColumns.every((column) => index.columns.includes(column))
+                    : same(fk.targetColumns, index.columns)),
               ),
             )
           )
@@ -685,6 +693,7 @@ export function buildChangeSet(
       if (!newEnums.has(key(item))) {
         const retained = [
           ...newTables.values(),
+          ...preserved,
           ...[...oldTables.values()].filter(
             (table) => !dropping.has(key(table)) && !newTables.has(key(table)),
           ),

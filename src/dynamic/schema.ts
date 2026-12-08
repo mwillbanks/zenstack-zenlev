@@ -63,62 +63,6 @@ function ids(model: DataModel): string[] {
         .map((field) => field.name)
 }
 
-type SchemaAttributes = SchemaDef['models'][string]['attributes']
-
-function mappedLiteral(attributes: SchemaAttributes, name: string): string | undefined {
-  const value = attributes?.find((item) => item.name === name)?.args?.[0]?.value
-  return value && 'value' in value && typeof value.value === 'string' ? value.value : undefined
-}
-
-function postgresNamespaces(
-  schema: SchemaDef,
-  tables: readonly SchemaTable[],
-  enums: readonly SchemaEnum[],
-) {
-  const defaultSchema = schema.provider.defaultSchema
-  const tableNamespaces = new Map(
-    Object.values(schema.models).map((model) => [
-      mappedLiteral(model.attributes, '@@map') ?? model.name,
-      mappedLiteral(model.attributes, '@@schema') ?? defaultSchema,
-    ]),
-  )
-  const enumNamespaces = new Map(
-    Object.values(schema.enums ?? {}).map((item) => [
-      mappedLiteral(item.attributes, '@@map') ?? item.name,
-      mappedLiteral(item.attributes, '@@schema') ?? defaultSchema,
-    ]),
-  )
-  const namespaceProperty = (name: string | undefined) =>
-    name === undefined ? {} : { namespace: name }
-  return {
-    tables: tables.map(({ namespace: _namespace, foreignKeys, columns, ...table }) => ({
-      ...table,
-      ...namespaceProperty(tableNamespaces.get(table.name)),
-      foreignKeys: foreignKeys.map(({ targetNamespace: _targetNamespace, ...key }) => {
-        const targetNamespace = tableNamespaces.get(key.targetTable)
-        return { ...key, ...(targetNamespace === undefined ? {} : { targetNamespace }) }
-      }),
-      columns: columns.map(({ enumNamespace: _enumNamespace, ...column }) => {
-        const enumNamespace = column.enumName && enumNamespaces.get(column.enumName)
-        return { ...column, ...(enumNamespace ? { enumNamespace } : {}) }
-      }),
-    })),
-    enums: enums.map(({ namespace: _namespace, ...item }) => ({
-      ...item,
-      ...namespaceProperty(enumNamespaces.get(item.name)),
-    })),
-  }
-}
-
-export async function configuredDynamicSchema(cwd: string, schema: string | undefined) {
-  const source = await loadResolvedZModel({ cwd, ...(schema === undefined ? {} : { schema }) })
-  return getStringLiteral(
-    source.model.declarations
-      .find(isDataSource)
-      ?.fields.find(({ name }) => name === 'defaultSchema')?.value,
-  )
-}
-
 /** Compile the logical ORM schema and the matching physical dynamic tables together. */
 export async function compileDynamicSchema(input: {
   readonly cwd: string
@@ -133,6 +77,11 @@ export async function compileDynamicSchema(input: {
   if (getDataSourceProvider(source.model) !== input.dialect) {
     throw new Error('Dynamic schema provider does not match the configured database')
   }
+  const explicitDefaultSchema = getStringLiteral(
+    source.model.declarations
+      .find(isDataSource)
+      ?.fields.find(({ name }) => name === 'defaultSchema')?.value,
+  )
   const staticModels = new Map(
     source.model.declarations.filter(isDataModel).map((model) => [model.name, model]),
   )
@@ -353,7 +302,11 @@ export async function compileDynamicSchema(input: {
     const physicalPath = resolve(temporary, 'physical.zmodel')
     await Bun.write(physicalPath, await new PrismaSchemaGenerator(loaded.model).generate())
     const physical = await loadResolvedZModel({ cwd: input.cwd, schema: physicalPath })
-    const projected = projectResolvedZModel(physical)
+    const projected = projectResolvedZModel(
+      physical,
+      true,
+      explicitDefaultSchema === undefined ? {} : { postgresDefaultSchema: explicitDefaultSchema },
+    )
     const dynamicNames = new Set(input.definitions.map((definition) => definition.modelName))
     const tables = projected.tables.filter((table) => dynamicNames.has(table.model))
     const ranges = physical.model.declarations
@@ -368,11 +321,15 @@ export async function compileDynamicSchema(input: {
     )
     if (tables.length !== input.definitions.length || relevantErrors.length)
       throw new Error('Dynamic physical schema cannot be projected safely')
+    const { defaultSchema: _providerDefaultSchema, ...provider } = schema.provider
+    const runtimeSchema =
+      input.dialect === 'postgresql' && explicitDefaultSchema === undefined
+        ? { ...schema, provider }
+        : schema
     return {
-      schema,
-      ...(input.dialect === 'postgresql'
-        ? postgresNamespaces(schema, tables, projected.enums)
-        : { tables, enums: projected.enums }),
+      schema: runtimeSchema,
+      tables,
+      enums: projected.enums,
     }
   } finally {
     await rm(temporary, { recursive: true, force: true })

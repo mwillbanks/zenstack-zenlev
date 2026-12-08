@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { sql } from 'kysely'
 import type { CommandContext } from '../engine'
-import { defaultDynamicNamespace } from '../dynamic/definition'
+import { isDynamicNamespace } from '../dynamic/definition'
 import { dynamicCatalogExclusions } from '../dynamic/service'
 import { database } from './execution'
 import { buildGraph, planMigrations } from './graph'
@@ -31,10 +31,7 @@ export async function squash(
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
   const namespace = options.namespace ?? 'default'
-  if (
-    context.config.dynamicModels &&
-    namespace === (context.config.dynamicModels.namespace ?? defaultDynamicNamespace)
-  ) {
+  if (isDynamicNamespace(context.config.dynamicModels, namespace)) {
     throw new Error('Registry-owned migrations must be managed through dynamicModels')
   }
   const generate = async (): Promise<SquashResult> => {

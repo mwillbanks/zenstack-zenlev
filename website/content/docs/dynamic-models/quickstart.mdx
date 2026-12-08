@@ -108,6 +108,8 @@ try {
 }
 ```
 
+The application owns `database`, which supplies the migration adapter. Returning the fresh dialect from `clientOptions` transfers each runtime pool to Zenlev. Zenlev disconnects those pools when revisions retire and when it closes. Do not return the migration database or an application-shared pool from `clientOptions`.
+
 The example saves the standalone model with the builder and the delegated model from JSON. The worker applies both saved definitions without migration files.
 
 The result shows revision `2`, one ticket, and one article. The `content` query also returns the article with its subtype fields. It does not return the standalone ticket. ZenStack writes the article's inherited `workspaceKey` and discriminator to the base table and its `title` to the child table.
