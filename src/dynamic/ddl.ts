@@ -521,7 +521,9 @@ async function assertNoBaseReferences(
       // PostgreSQL RESTRICT checks after this DELETE statement, even though it cannot be deferred.
       // SQLite RESTRICT checks each row immediately.
       const surviving = deletedTogether
-        ? sql`AND ${sql.id('ref', rows.column)} IS DISTINCT FROM ${rows.value}`
+        ? dialect === 'sqlite'
+          ? sql`AND ${sql.id('ref', rows.column)} IS NOT ${rows.value}`
+          : sql`AND ${sql.id('ref', rows.column)} IS DISTINCT FROM ${rows.value}`
         : sql``
       const result = await sql`SELECT 1 FROM ${qualified(reference)} AS ${sql.id('ref')}
         JOIN ${qualified(rows.parent)} AS ${sql.id('base')} ON ${sql.join(join, sql` AND `)}

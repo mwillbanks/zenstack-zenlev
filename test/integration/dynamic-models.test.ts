@@ -2404,7 +2404,14 @@ for (const kind of ['standalone', 'delegate'] as const) {
         .forActor(operator)
         .deleteDynamicModel(key, { retention: { table: 'destroy' } })
       const drop = plan.changes.find(({ kind }) => kind === 'drop-table')!
-      const attemptId = await interruptMysqlDeletion(f, plan, drop.sql![0]!)
+      let attemptId = await interruptMysqlDeletion(f, plan, drop.sql![0]!)
+      const baseRows = await f.db.selectFrom('Content').selectAll().execute()
+      if (kind === 'delegate') {
+        await f.db
+          .insertInto('Content')
+          .values({ ...baseRows[0]!, id: 'replacement-base' })
+          .execute()
+      }
       await f.db.schema.createTable(drop.table).addColumn('id', 'varchar(191)').execute()
       await f.db.insertInto(drop.table).values({ id: 'replacement' }).execute()
       await expect(
@@ -2416,12 +2423,78 @@ for (const kind of ['standalone', 'delegate'] as const) {
       expect((await models.status()).fenced).toBe(plan.id)
 
       await f.db.schema.alterTable(drop.table).renameTo('PreservedReplacement').execute()
+      if (kind === 'delegate') {
+        await expect(
+          models.recover({ ...plan, attemptId, evidence: 'Preserved the replacement child' }),
+        ).rejects.toThrow('Cannot replay interrupted MySQL deletion')
+        const rows = await f.db.selectFrom('Content').select('id').orderBy('id').execute()
+        expect(rows.map(({ id }) => id)).toEqual([baseRows[0]!.id, 'replacement-base'].sort())
+        expect((await models.status()).fenced).toBe(plan.id)
+        await sql`CREATE TABLE PreservedBaseRows AS SELECT * FROM Content`.execute(f.db)
+        await f.db
+          .deleteFrom('Content')
+          .where(
+            'id',
+            'in',
+            rows.map(({ id }) => id),
+          )
+          .execute()
+        const recovery = await createZenlev({
+          cwd: f.cwd,
+          env: 'dynamic-test',
+          adapter: createKyselyAdapter(f.db, 'mysql'),
+          store: { location: 'table', tableName: 'dynamic_migrations' },
+          dynamicModels: f.options,
+          plugins: [
+            definePlugin({
+              name: 'insert-after-recovery-validation',
+              setup(api) {
+                api.onBeforeMigration(async () => {
+                  await f.db
+                    .insertInto('Content')
+                    .values({ ...baseRows[0]!, id: 'late-base' })
+                    .execute()
+                })
+              },
+            }),
+          ],
+        })
+        cleanups.push(() => recovery.close())
+        expect(
+          await recovery.dynamicModels.recover({
+            ...plan,
+            attemptId,
+            evidence: 'Preserved the replacement child and rows visible during validation',
+          }),
+        ).toMatchObject({
+          status: 'partial',
+          migrations: [
+            { error: expect.stringContaining('Cannot replay interrupted MySQL deletion') },
+          ],
+        })
+        expect(await f.db.selectFrom('Content').select('id').execute()).toEqual([
+          { id: 'late-base' },
+        ])
+        await sql`INSERT INTO PreservedBaseRows SELECT * FROM Content WHERE id = 'late-base'`.execute(
+          f.db,
+        )
+        await f.db.deleteFrom('Content').where('id', '=', 'late-base').execute()
+        const attempt = await f.db
+          .selectFrom('dynamic_migrations')
+          .select('attempt_id')
+          .where('id', '=', plan.migrationId)
+          .executeTakeFirstOrThrow()
+        attemptId = attempt.attempt_id
+      }
       expectApplied(
         await models.recover({ ...plan, attemptId, evidence: 'Preserved the replacement table' }),
       )
       expect(await f.db.selectFrom('PreservedReplacement').selectAll().execute()).toEqual([
         { id: 'replacement' },
       ])
+      if (kind === 'delegate') {
+        expect(await f.db.selectFrom('PreservedBaseRows').selectAll().execute()).toHaveLength(3)
+      }
       expect(await f.db.selectFrom('Content').select('id').execute()).toEqual([])
       expect((await models.status()).fenced).toBeUndefined()
     },

@@ -416,6 +416,14 @@ async function executeMysqlDestruction(
   })
 }
 
+function assertInterruptedMysqlDeletionComplete(observed: boolean | undefined) {
+  if (observed !== true) {
+    throw new Error(
+      'Cannot replay interrupted MySQL deletion while its target still exists; reconcile it before retrying',
+    )
+  }
+}
+
 async function apply(
   context: CommandContext,
   actor: DynamicActor | undefined,
@@ -596,8 +604,22 @@ async function apply(
             mysqlRetention,
             op.steps.flatMap(({ mysqlForeignTargets }) => mysqlForeignTargets ?? []),
             delegate,
-            (connection, checkpoint) =>
-              run(connection, Math.max(next, mysqlRetention.length), op.steps.length, checkpoint),
+            async (connection, checkpoint) => {
+              if (delegate && !delegate.lockChild) {
+                // No write lock covered the gap since the child was dropped. Never delete these rows.
+                assertInterruptedMysqlDeletionComplete(
+                  await checkDynamicStep(connection, 'mysql', op.steps[next]!),
+                )
+                await registry.writeJournal(connection, op.plan.id, { next: op.steps.length })
+                return
+              }
+              await run(
+                connection,
+                Math.max(next, mysqlRetention.length),
+                op.steps.length,
+                checkpoint,
+              )
+            },
           )
         } else {
           await run(db, next, op.steps.length)
@@ -742,8 +764,9 @@ async function recover(
         return
       }
       if (mysqlRetention.length) assertMysqlArchiveResume(op, journal)
+      let next = journal?.next ?? 0
       if (journal?.started) {
-        const step = op.steps[journal.next]!
+        const step = op.steps[next]!
         const observed = await checkDynamicStep(physical, adapter.dialect, step)
         if (observed === undefined)
           throw new Error('Cannot reconcile dynamic migration step from the catalog')
@@ -753,17 +776,19 @@ async function recover(
         const { kind, exists } = step.check
         if (
           adapter.dialect === 'mysql' &&
-          !observed &&
           !exists &&
           (kind === 'table' || kind === 'column' || kind === 'rows')
         ) {
-          throw new Error(
-            'Cannot replay interrupted MySQL deletion while its target still exists; reconcile it before retrying',
-          )
+          assertInterruptedMysqlDeletionComplete(observed)
         }
-        await registry.writeJournal(physical, op.plan.id, {
-          next: journal.next + Number(observed),
-        })
+        next += Number(observed)
+      }
+      const step = op.steps[next]
+      if (adapter.dialect === 'mysql' && step?.check.kind === 'rows') {
+        assertInterruptedMysqlDeletionComplete(await checkDynamicStep(physical, 'mysql', step))
+      }
+      if (journal?.started) {
+        await registry.writeJournal(physical, op.plan.id, { next })
       }
     },
   )
