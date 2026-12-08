@@ -512,9 +512,19 @@ async function assertNoBaseReferences(
         (column, index) =>
           sql`${sql.id('ref', column)} = ${sql.id('base', fk.targetColumns[index]!)}`,
       )
+      const action = fk.onDelete ?? 'NoAction'
+      const deletedTogether =
+        !input.repair &&
+        sameTable(dialect, reference, rows.parent) &&
+        (action === 'NoAction' || (dialect === 'postgresql' && action === 'Restrict')) &&
+        dialect !== 'mysql'
+      // SQLite RESTRICT checks each row immediately; PostgreSQL checks the statement outcome.
+      const surviving = deletedTogether
+        ? sql`AND ${sql.id('ref', rows.column)} IS DISTINCT FROM ${rows.value}`
+        : sql``
       const result = await sql`SELECT 1 FROM ${qualified(reference)} AS ${sql.id('ref')}
         JOIN ${qualified(rows.parent)} AS ${sql.id('base')} ON ${sql.join(join, sql` AND `)}
-        WHERE ${sql.id('base', rows.column)} = ${rows.value} LIMIT 1`.execute(db)
+        WHERE ${sql.id('base', rows.column)} = ${rows.value} ${surviving} LIMIT 1`.execute(db)
       if (result.rows.length)
         throw new Error('Delegate base rows still have inbound references from ' + reference.name)
     }

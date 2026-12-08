@@ -150,7 +150,9 @@ if (!(await zenlev.dynamicModels.verify()).ready) throw new Error('Dynamic regis
 
 Recovery checks the interrupted step and final storage. If the catalog differs from the reviewed outcome, fix the inconsistency before trying again. Do not use ordinary migration recovery to clear a dynamic attempt. Do not use `verify()` as a background repair loop: it never approves or applies DDL.
 
-On MySQL, retention and delegate deletion need `LOCK TABLES`. Retention locks the source, archive, and registry tables. Delegate deletion also locks the base and the tables that reference it, then checks for affected references again before deleting anything. Delegate deletion refuses MySQL bases with self-referential foreign keys. Grant the migrator access to these tables.
+If an interrupted MySQL deletion still finds the table, column, or rows, `recover` will not delete them again. It cannot tell whether they are the original data or a replacement. Preserve any replacement and reconcile the database to the reviewed outcome before retrying with your evidence. If the table has already disappeared, recovery can advance without dropping it again.
+
+On MySQL, retention and delegate deletion need `LOCK TABLES`. Retention locks the source, archive, and registry tables. Delegate deletion also locks the base and the tables that reference it, then checks for affected references before deleting anything. Zenlev holds those locks through the base-row deletion and commit. Delegate deletion refuses MySQL bases with self-referential foreign keys. Grant the migrator access to these tables.
 
 Zenlev creates each MySQL archive empty, then copies and removes data under the same locks. The preview shows a retained-column update as one `alter-table` change with its component `operations` and a single `ALTER TABLE` statement. New foreign-key targets are locked for reading. Use separate revisions to add and remove foreign keys when retaining removed columns. Preview unapplied legacy plans again if Zenlev cannot confirm the write barrier.
 

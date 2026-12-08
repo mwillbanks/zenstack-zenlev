@@ -13,6 +13,7 @@ import {
   definePlugin,
   type DynamicModelsConfig,
   type DynamicModelKey,
+  type DynamicModelPlan,
   type Zenlev,
 } from '../../src'
 import { planDynamicDdl } from '../../src/dynamic/ddl'
@@ -538,6 +539,66 @@ test('refuses to remove delegate base rows with a mutating SQLite self-reference
     await f.db.selectFrom('Content').select('id').where('id', '=', 'retained').execute(),
   ).toEqual([{ id: 'retained' }])
 })
+
+for (const dialect of ['sqlite', 'postgresql'] as const) {
+  test.skipIf(dialect === 'postgresql' && !process.env.ZENLEV_TEST_POSTGRES_URL)(
+    `${dialect} checks only surviving delegate rows for a statement-end self-reference`,
+    async () => {
+      const f = await fixture(dialect, false, {}, true)
+      const models = f.zenlev.dynamicModels
+      const key = shared('DeletionGroup')
+      await models.init()
+      const admin = models.forActor(operator)
+      expectApplied(
+        await admin.apply(
+          await admin.createDynamicModel(key, {
+            kind: 'delegate',
+            base: 'Content',
+            fields: {},
+          }),
+        ),
+      )
+      const [parent, child] = await models.withClient(undefined, async (db) => {
+        const subtype = db.getDynamicModel(key)
+        return [
+          await subtype.create({ data: { workspace: 'a' } }),
+          await subtype.create({ data: { workspace: 'a' } }),
+        ]
+      })
+      const action = dialect === 'sqlite' ? 'no action' : 'restrict'
+      await f.db.schema
+        .alterTable('Content')
+        .addColumn('parentId', 'varchar(191)', (column) =>
+          column.references('Content.id').onDelete(action),
+        )
+        .execute()
+      await f.db
+        .updateTable('Content')
+        .set({ parentId: parent!.id })
+        .where('id', '=', child!.id)
+        .execute()
+      await f.db
+        .insertInto('Content')
+        .values({
+          id: 'survivor',
+          type: 'StaticPost',
+          workspace: 'a',
+          parentId: parent!.id,
+        })
+        .execute()
+      await expect(admin.deleteDynamicModel(key)).rejects.toThrow('inbound references')
+      await f.db
+        .updateTable('Content')
+        .set({ parentId: null })
+        .where('id', '=', 'survivor')
+        .execute()
+      expectApplied(
+        await admin.apply(await admin.deleteDynamicModel(key, { retention: { table: 'destroy' } })),
+      )
+      expect(await f.db.selectFrom('Content').select('id').execute()).toEqual([{ id: 'survivor' }])
+    },
+  )
+}
 
 test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   'refuses retained PostgreSQL deletion when the migration role cannot archive every row',
@@ -2166,6 +2227,202 @@ test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
     }
   },
 )
+
+async function interruptMysqlDeletion(
+  f: Fixture,
+  plan: DynamicModelPlan,
+  statement: string,
+  verifyLockedCommit?: () => Promise<void>,
+) {
+  const uri = new URL(f.url!)
+  uri.pathname = '/' + f.namespace
+  let awaitingCommit = false
+  const migrator = new Kysely({
+    dialect: new MysqlDialect({ pool: createPool({ uri: uri.href, connectionLimit: 1 }) }),
+    async log(event) {
+      if (event.level !== 'query') return
+      if (event.query.sql === statement) {
+        if (verifyLockedCommit) {
+          awaitingCommit = true
+          return
+        }
+        throw new Error('Lost confirmation after destructive step')
+      }
+      if (awaitingCommit && event.query.sql === 'COMMIT') {
+        await verifyLockedCommit!()
+        throw new Error('Lost confirmation after destructive commit')
+      }
+    },
+  })
+  cleanups.push(() => migrator.destroy())
+  const worker = await createZenlev({
+    cwd: f.cwd,
+    env: 'dynamic-test',
+    adapter: createKyselyAdapter(migrator, 'mysql'),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: f.options,
+  })
+  cleanups.push(() => worker.close())
+  expect(await worker.dynamicModels.apply(plan)).toMatchObject({
+    status: 'partial',
+    migrations: [{ error: expect.stringContaining('Lost confirmation') }],
+  })
+  expect((await sql`SELECT @@SESSION.autocommit AS enabled`.execute(migrator)).rows).toEqual([
+    { enabled: 1 },
+  ])
+  const { attempt_id: attemptId } = await f.db
+    .selectFrom('dynamic_migrations')
+    .select('attempt_id')
+    .where('id', '=', plan.migrationId)
+    .executeTakeFirstOrThrow()
+  return attemptId
+}
+
+for (const deletion of ['column', 'rows'] as const) {
+  test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+    `MySQL preserves replacement ${deletion} after an interrupted deletion`,
+    async () => {
+      const f = await fixture('mysql')
+      const models = f.zenlev.dynamicModels
+      const key = shared('InterruptedDeletion')
+      await models.init()
+      const builder = models.create(
+        deletion === 'column'
+          ? { kind: 'standalone', name: key.name }
+          : { kind: 'delegate', base: 'Content', name: key.name },
+      )
+      if (deletion === 'column') builder.addField('obsolete', { type: 'String', nullable: true })
+      expect(await builder.apply()).toMatchObject({ status: 'ok' })
+      const [definition] = (await models.status()).definitions
+      const table = definition!.tableName
+      const row = await models.withClient(undefined, (db) =>
+        db.getDynamicModel(key).create({
+          data: deletion === 'column' ? { obsolete: 'original' } : { workspace: 'a' },
+        }),
+      )
+      const baseRow =
+        deletion === 'rows'
+          ? await f.db
+              .selectFrom('Content')
+              .selectAll()
+              .where('id', '=', row.id)
+              .executeTakeFirstOrThrow()
+          : undefined
+      const admin = models.forActor(operator)
+      const plan =
+        deletion === 'column'
+          ? await admin.updateDynamicModel(
+              key,
+              { kind: 'standalone', fields: {} },
+              { retention: { column: 'destroy' } },
+            )
+          : await admin.deleteDynamicModel(key, { retention: { table: 'destroy' } })
+      const step = plan.changes.find(
+        ({ kind }) => kind === (deletion === 'column' ? 'drop-column' : 'delete-delegate-rows'),
+      )!
+      const verifyLockedCommit =
+        deletion === 'rows'
+          ? () =>
+              f.db.connection().execute(async (writer) => {
+                await sql`SET SESSION lock_wait_timeout = 1`.execute(writer)
+                try {
+                  await expect(
+                    writer.insertInto('Content').values(baseRow!).execute(),
+                  ).rejects.toThrow('Lock wait timeout exceeded')
+                } finally {
+                  await sql`SET SESSION lock_wait_timeout = DEFAULT`.execute(writer)
+                }
+              })
+          : undefined
+      const attemptId = await interruptMysqlDeletion(f, plan, step.sql![0]!, verifyLockedCommit)
+      if (deletion === 'column') {
+        await f.db.schema.alterTable(table).addColumn('obsolete', 'text').execute()
+        await f.db
+          .updateTable(table)
+          .set({ obsolete: 'replacement' })
+          .where('id', '=', row.id)
+          .execute()
+      } else {
+        await f.db.insertInto('Content').values(baseRow!).execute()
+      }
+      const source = deletion === 'column' ? table : 'Content'
+      const replacement = deletion === 'column' ? { id: row.id, obsolete: 'replacement' } : baseRow!
+      await expect(
+        models.recover({ ...plan, attemptId, evidence: 'Replacement data exists' }),
+      ).rejects.toThrow('Cannot replay interrupted MySQL deletion')
+      expect(await f.db.selectFrom(source).selectAll().execute()).toEqual([replacement])
+      expect((await models.status()).fenced).toBe(plan.id)
+
+      await sql`CREATE TABLE ${sql.id('PreservedReplacement')} AS SELECT * FROM ${sql.id(source)}`.execute(
+        f.db,
+      )
+      if (deletion === 'column') {
+        await f.db.schema.alterTable(table).dropColumn('obsolete').execute()
+      } else {
+        await f.db.deleteFrom('Content').where('id', '=', row.id).execute()
+      }
+      expectApplied(
+        await models.recover({
+          ...plan,
+          attemptId,
+          evidence: 'Preserved replacement data and reconciled the deletion',
+        }),
+      )
+      expect(await f.db.selectFrom('PreservedReplacement').selectAll().execute()).toEqual([
+        replacement,
+      ])
+      expect(await f.db.selectFrom(source).select('id').execute()).toEqual(
+        deletion === 'column' ? [{ id: row.id }] : [],
+      )
+      expect((await models.status()).fenced).toBeUndefined()
+    },
+  )
+}
+
+for (const kind of ['standalone', 'delegate'] as const) {
+  test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
+    `MySQL preserves replacement storage after an interrupted ${kind} drop`,
+    async () => {
+      const f = await fixture('mysql')
+      const models = f.zenlev.dynamicModels
+      const key = shared('InterruptedDrop')
+      await models.init()
+      const target = kind === 'delegate' ? { kind, base: 'Content' } : { kind }
+      expect(await models.create({ ...target, name: key.name }).apply()).toMatchObject({
+        status: 'ok',
+      })
+      if (kind === 'delegate') {
+        await models.withClient(undefined, (db) =>
+          db.getDynamicModel(key).create({ data: { workspace: 'a' } }),
+        )
+      }
+      const plan = await models
+        .forActor(operator)
+        .deleteDynamicModel(key, { retention: { table: 'destroy' } })
+      const drop = plan.changes.find(({ kind }) => kind === 'drop-table')!
+      const attemptId = await interruptMysqlDeletion(f, plan, drop.sql![0]!)
+      await f.db.schema.createTable(drop.table).addColumn('id', 'varchar(191)').execute()
+      await f.db.insertInto(drop.table).values({ id: 'replacement' }).execute()
+      await expect(
+        models.recover({ ...plan, attemptId, evidence: 'A replacement table exists' }),
+      ).rejects.toThrow('Cannot replay interrupted MySQL deletion')
+      expect(await f.db.selectFrom(drop.table).selectAll().execute()).toEqual([
+        { id: 'replacement' },
+      ])
+      expect((await models.status()).fenced).toBe(plan.id)
+
+      await f.db.schema.alterTable(drop.table).renameTo('PreservedReplacement').execute()
+      expectApplied(
+        await models.recover({ ...plan, attemptId, evidence: 'Preserved the replacement table' }),
+      )
+      expect(await f.db.selectFrom('PreservedReplacement').selectAll().execute()).toEqual([
+        { id: 'replacement' },
+      ])
+      expect(await f.db.selectFrom('Content').select('id').execute()).toEqual([])
+      expect((await models.status()).fenced).toBeUndefined()
+    },
+  )
+}
 
 test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   'PostgreSQL refuses delegated deletion with external-schema cascading references',

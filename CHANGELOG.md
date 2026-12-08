@@ -18,6 +18,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 - Require a fresh preview before applying a PostgreSQL retention plan with no recorded archive schema. Keep the dynamic migration namespace reserved during rollback.
 - Require MySQL `LOCK TABLES` for retained copies and delegate deletion. Show retained-column changes as one alteration and recheck delegate references before deletion. Audit manual completion of interrupted retention without rewriting archives.
 - Require MySQL `PROCESS` for delegate deletion and missing-table repair to detect foreign keys hidden by table-level permissions.
+- Refuse to replay an interrupted MySQL deletion when its target may contain replacement data.
 
 ## [0.4.3] - 2026-12-07
 

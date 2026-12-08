@@ -349,12 +349,14 @@ async function executeMysqlDestruction(
   archives: ReturnType<typeof mysqlArchives>,
   foreignTargets: readonly TableName[],
   delegate: MysqlDelegateDeletion | undefined,
-  run: (connection: Kysely<any>) => Promise<void>,
+  run: (connection: Kysely<any>, checkpoint: () => Promise<unknown>) => Promise<void>,
 ) {
   await db.connection().execute(async (connection) => {
-    const { rows } = await sql<{ name: string | null }>`SELECT DATABASE() AS name`.execute(
-      connection,
-    )
+    const { rows } = await sql<{
+      name: string | null
+      autocommit: number
+    }>`SELECT DATABASE() AS name,
+      @@SESSION.autocommit AS autocommit`.execute(connection)
     const namespace = rows[0]?.name
     if (
       !namespace ||
@@ -382,7 +384,11 @@ async function executeMysqlDestruction(
         lock(table, 'write')
       }
     }
+    const restoreAutocommit = Number(rows[0]!.autocommit) === 1
+    const checkpoint = () => sql`COMMIT`.execute(connection)
     try {
+      // Keep InnoDB's transaction context while the explicit MySQL table locks are held.
+      if (restoreAutocommit) await sql`SET SESSION autocommit = 0`.execute(connection)
       await sql`LOCK TABLES ${sql.join(
         [...lockTables.values()].map(({ table, mode }) =>
           mode === 'write' ? sql`${qualified(table)} WRITE` : sql`${qualified(table)} READ`,
@@ -394,9 +400,18 @@ async function executeMysqlDestruction(
         // Before destructive work starts, a resumed attempt can safely replace its snapshot.
         for (const statement of refresh) await executeDynamicStep(connection, { statement })
       }
-      await run(connection)
+      await run(connection, checkpoint)
+      await checkpoint()
     } finally {
-      await sql`UNLOCK TABLES`.execute(connection)
+      try {
+        await sql`ROLLBACK`.execute(connection)
+      } finally {
+        try {
+          await sql`UNLOCK TABLES`.execute(connection)
+        } finally {
+          if (restoreAutocommit) await sql`SET SESSION autocommit = 1`.execute(connection)
+        }
+      }
     }
   })
 }
@@ -534,11 +549,19 @@ async function apply(
         const journal = await registry.journal(db, op.plan.id)
         if (journal?.started)
           throw new Error('An interrupted dynamic migration step requires recovery')
-        const run = async (connection: Kysely<any>, from: number, end: number) => {
+        const run = async (
+          connection: Kysely<any>,
+          from: number,
+          end: number,
+          checkpoint?: () => Promise<unknown>,
+        ) => {
           for (let index = from; index < end; index += 1) {
             const step = op.steps[index]!
             await registry.writeJournal(connection, op.plan.id, { next: index, started: true })
+            // Persist DDL intent and archive refresh first. The row delete commits with its intent.
+            if (step.check.kind !== 'rows') await checkpoint?.()
             await executeDynamicStep(connection, step)
+            if (step.check.kind === 'rows') await checkpoint?.()
             const observed = await checkDynamicStep(connection, adapter.dialect, step)
             if (observed === false || (step.additionalChecks && observed !== true)) {
               throw new Error('Dynamic migration step did not reach its expected catalog state')
@@ -573,7 +596,8 @@ async function apply(
             mysqlRetention,
             op.steps.flatMap(({ mysqlForeignTargets }) => mysqlForeignTargets ?? []),
             delegate,
-            (connection) => run(connection, Math.max(next, mysqlRetention.length), op.steps.length),
+            (connection, checkpoint) =>
+              run(connection, Math.max(next, mysqlRetention.length), op.steps.length, checkpoint),
           )
         } else {
           await run(db, next, op.steps.length)
@@ -719,11 +743,23 @@ async function recover(
       }
       if (mysqlRetention.length) assertMysqlArchiveResume(op, journal)
       if (journal?.started) {
-        const observed = await checkDynamicStep(physical, adapter.dialect, op.steps[journal.next]!)
+        const step = op.steps[journal.next]!
+        const observed = await checkDynamicStep(physical, adapter.dialect, step)
         if (observed === undefined)
           throw new Error('Cannot reconcile dynamic migration step from the catalog')
         if (mysqlRetention.length && observed) {
           throw new Error('Confirm ownership of the interrupted MySQL archive before recovering it')
+        }
+        const { kind, exists } = step.check
+        if (
+          adapter.dialect === 'mysql' &&
+          !observed &&
+          !exists &&
+          (kind === 'table' || kind === 'column' || kind === 'rows')
+        ) {
+          throw new Error(
+            'Cannot replay interrupted MySQL deletion while its target still exists; reconcile it before retrying',
+          )
         }
         await registry.writeJournal(physical, op.plan.id, {
           next: journal.next + Number(observed),
