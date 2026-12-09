@@ -17,7 +17,36 @@ const skillFields = new Set([
   'allowed-tools',
 ])
 
-type Skill = { name: string; source: string; manifest: string; scripts: string[] }
+type Skill = {
+  name: string
+  source: string
+  manifest: string
+  scripts: string[]
+  references: string[]
+}
+
+async function collectFiles(directory: string, prefix: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    },
+  )
+  const files: string[] = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+    const relative = prefix ? prefix + '/' + entry.name : entry.name
+    const absolute = join(directory, entry.name)
+    const details = await lstat(absolute)
+    assert(!details.isSymbolicLink(), 'Skill paths must not cross symlinks: ' + relative)
+    if (entry.isDirectory()) {
+      files.push(...(await collectFiles(absolute, relative)))
+    } else {
+      assert(details.isFile(), 'Expected a regular skill reference file: ' + relative)
+      files.push(relative)
+    }
+  }
+  return files.sort()
+}
 
 async function loadSkills(root: string): Promise<Skill[]> {
   const directory = join(root, skillDirectory)
@@ -90,11 +119,48 @@ async function loadSkills(root: string): Promise<Skill[]> {
           scripts.push(script.name)
         }
       }
+      const referencesDirectory = join(directory, entry.name, 'references')
+      const referencesDetails = await lstat(referencesDirectory).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        },
+      )
+      const references: string[] = []
+      if (referencesDetails) {
+        assert(
+          referencesDetails.isDirectory(),
+          'Expected a regular skill references directory: ' + referencesDirectory,
+        )
+        references.push(...(await collectFiles(referencesDirectory, '')))
+        for (const reference of references) {
+          assert(
+            !reference.includes('\\') && reference !== '.' && reference !== '..',
+            'Invalid skill reference: ' + reference,
+          )
+        }
+      }
+      for (const reference of references) {
+        const content = await read(root, `${skillDirectory}/${entry.name}/references/${reference}`)
+        assert(
+          !/(?:^|[\s"'(])\/(?:Users|Volumes)\//.test(content),
+          'Skill references must not contain absolute machine paths: ' + reference,
+        )
+      }
+      const referenced = [...source.matchAll(/\]\((references\/[^)]+)\)/g)].map(
+        (match) => match[1]!,
+      )
+      for (const path of referenced) {
+        assert(
+          references.includes(path.replace(/^references\//, '')),
+          file + ' references missing reference file: ' + path,
+        )
+      }
       return {
         name: entry.name,
         source,
         manifest,
         scripts: scripts.sort(),
+        references: references.sort(),
       }
     }),
   )
@@ -157,6 +223,13 @@ export async function prepareSkills(root: string): Promise<void> {
           const source = await read(root, path)
           await Bun.write(join(scriptsDirectory, script), source)
         }
+      }
+      for (const reference of skill.references) {
+        const path = `${skillDirectory}/${skill.name}/references/${reference}`
+        const source = await read(root, path)
+        const target = join(temporary, skill.name, 'references', reference)
+        await mkdir(dirname(target), { recursive: true })
+        await Bun.write(target, source)
       }
     }
     if (existing) await rm(output, { recursive: true })

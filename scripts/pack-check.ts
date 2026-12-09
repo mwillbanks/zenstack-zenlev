@@ -9,6 +9,7 @@ const skillNames = [
   'zenlev-deployment-planning',
   'zenlev-linting',
   'zenlev-migration-authoring',
+  'zenlev-multi-tenancy',
   'zenlev-plugin-authoring',
   'zenlev-recovery',
   'zenlev-schema-diff',
@@ -20,6 +21,44 @@ const sqlParsers = {
   mysql: 'dt-sql-parser',
 } as const
 const planScript = 'skills/zenlev-deployment-planning/scripts/check-plan.ts'
+
+// Expected published skill files: SKILL.md plus any staged scripts and references.
+async function publishedSkillEntries(): Promise<string[]> {
+  const entries: string[] = []
+  for (const name of skillNames) {
+    const directory = resolve(root, 'website/content/docs/guides/_skills', name)
+    entries.push('skills/' + name + '/SKILL.md')
+    for (const subdirectory of ['scripts', 'references']) {
+      const absolute = resolve(directory, subdirectory)
+      const list = await walk(absolute, '')
+      for (const file of list) {
+        entries.push('skills/' + name + '/' + subdirectory + '/' + file)
+      }
+    }
+  }
+  return entries
+}
+
+async function walk(directory: string, prefix: string): Promise<string[]> {
+  const { readdir } = await import('node:fs/promises')
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    },
+  )
+  const files: string[] = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+    const relative = prefix ? prefix + '/' + entry.name : entry.name
+    const absolute = resolve(directory, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...(await walk(absolute, relative)))
+    } else if (entry.isFile()) {
+      files.push(relative)
+    }
+  }
+  return files.sort()
+}
 const intentCli = resolve(root, 'node_modules/@tanstack/intent/dist/cli.mjs')
 type SkillCatalog = {
   skills: { use: string; packageName: string; packageVersion: string; skillName: string }[]
@@ -68,14 +107,14 @@ try {
   const archive = packed[0]!
   assert.equal(archive.filename, basename(archive.filename), 'Pack output must be a filename')
   const published = new Set(archive.files.map((file) => file.path))
+  const expected = await publishedSkillEntries()
   for (const required of [
     'dist/index.js',
     'dist/index.d.ts',
     'dist/cli.js',
     'README.md',
     'LICENSE',
-    ...skillNames.map((name) => 'skills/' + name + '/SKILL.md'),
-    planScript,
+    ...expected,
   ]) {
     assert(published.has(required), 'Missing package entry ' + required)
   }
@@ -85,7 +124,7 @@ try {
 
   assert.deepEqual(
     [...published].filter((path) => path.startsWith('skills/')).sort(),
-    [...skillNames.map((name) => 'skills/' + name + '/SKILL.md'), planScript].sort(),
+    expected.sort(),
   )
   const untrustedName = 'zenlev-untrusted-fixture'
   const untrusted = resolve(temporary, untrustedName)

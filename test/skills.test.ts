@@ -12,6 +12,9 @@ test('stages valid skills and bundled scripts at the package version', async () 
     await mkdir(join(skill, 'scripts'), { recursive: true })
     const script = join(skill, 'scripts/example.ts')
     await Bun.write(script, 'console.log(1)\n')
+    const references = join(skill, 'references')
+    await mkdir(references, { recursive: true })
+    await Bun.write(join(references, 'guide.md'), '# Guide\n')
     const markdown = join(skill, 'SKILL.md')
     await Bun.write(
       markdown,
@@ -24,6 +27,8 @@ test('stages valid skills and bundled scripts at the package version', async () 
         '  type: core',
         '---',
         '# Example',
+        '',
+        'See [the guide](references/guide.md).',
         '',
       ].join('\n'),
     )
@@ -48,6 +53,28 @@ test('stages valid skills and bundled scripts at the package version', async () 
     expect(await Bun.file(join(root, 'skills/zenlev-example/scripts/example.ts')).text()).toBe(
       'console.log(1)\n',
     )
+    expect(await Bun.file(join(root, 'skills/zenlev-example/references/guide.md')).text()).toBe(
+      '# Guide\n',
+    )
+
+    // A link to a missing reference file must fail staging.
+    await Bun.write(
+      markdown,
+      [
+        '---',
+        'name: zenlev-example',
+        'description: Use when checking the fixture.',
+        'metadata:',
+        '  library: "@mwillbanks/zenstack-zenlev"',
+        '  type: core',
+        '---',
+        '# Example',
+        '',
+        'See [the guide](references/missing.md).',
+        '',
+      ].join('\n'),
+    )
+    await expect(prepareSkills(root)).rejects.toThrow('references missing reference file')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
