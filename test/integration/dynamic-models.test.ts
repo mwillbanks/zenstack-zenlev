@@ -178,107 +178,140 @@ model Category { id String @id }
   return { db, zenlev, namespace, registry, dialect, url, options, cwd }
 }
 
+async function namingWorker(f: Fixture, format: 'snake_case' | 'UPPER_SNAKE_CASE' = 'snake_case') {
+  const { dialect } = f
+  const worker = await createZenlev({
+    cwd: f.cwd,
+    env: 'dynamic-test',
+    adapter: createKyselyAdapter(f.db, dialect),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: f.options,
+    lint: {
+      presets: [],
+      overrides: [
+        {
+          kinds: ['column'],
+          identities: [`${dialect === 'sqlite' ? 'main' : f.namespace}.news_articles.*Label`],
+          rules: { 'zenlev/naming/column-case': ['error', { format: 'PascalCase' }] },
+        },
+        {
+          kinds: ['column'],
+          identities: ['*.news_articles.*'],
+          rules: {
+            'zenlev/naming/identifier': ['warn', { deny: ['cover_title', 'obsolete'] }],
+          },
+        },
+        {
+          kinds: ['foreign-key'],
+          identities: ['*.long_relations.*'],
+          rules: {
+            'zenlev/naming/foreign-key': ['error', { template: 'category_id' }],
+            'zenlev/naming/constraint': ['error', { template: 'fk_{columns}' }],
+          },
+        },
+        {
+          kinds: ['column'],
+          identities: ['*.case_models.*'],
+          rules: { 'zenlev/naming/column-case': 'off' },
+        },
+      ],
+      rules: {
+        'zenlev/naming/table-case': ['error', { format }],
+        'zenlev/naming/table-number': ['error', { form: 'plural' }],
+        'zenlev/naming/column-case': ['error', { format }],
+        'zenlev/naming/identifier': ['warn', { kinds: ['table'], prefix: 'cms-' }],
+        'zenlev/naming/foreign-key': ['error', { template: '{name}_ref' }],
+        'zenlev/keys/primary-name': [
+          'error',
+          { template: dialect === 'mysql' ? 'article_key' : '{name}' },
+        ],
+        'zenlev/naming/constraint': [
+          'error',
+          {
+            templates: {
+              index: (format === 'snake_case' ? 'idx_' : 'new_idx_') + '{table}_{columns}',
+              'foreign-key': 'fk_{table}',
+              'primary-key': 'pk_{table}',
+            },
+          },
+        ],
+      },
+    },
+    plugins: [lintPlugin()],
+  })
+  cleanups.push(() => worker.close())
+  return worker.dynamicModels
+}
+
 for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
-  test.skipIf(
+  const testDialect = test.skipIf(
     dialect === 'postgresql'
       ? !process.env.ZENLEV_TEST_POSTGRES_URL
       : dialect === 'mysql' && !process.env.ZENLEV_TEST_MYSQL_URL,
-  )(
+  )
+  testDialect(`${dialect} validates physical names before applying them`, async () => {
+    const f = await fixture(dialect, false, {}, true, 'content_key')
+    const models = await namingWorker(f)
+    await models.init()
+    await expect(
+      models
+        .create({ kind: 'standalone', name: 'DuplicatePage' })
+        .addField('coverTitle', { type: 'String' })
+        .addField('cover_title', { type: 'String' })
+        .save(),
+    ).rejects.toThrow('Multiple dynamic fields map to physical column duplicate_pages.cover_title')
+    await expect(
+      models
+        .create({ kind: 'delegate', base: 'Content', name: 'DuplicateChild' })
+        .addField('contentKey', { type: 'String' })
+        .save(),
+    ).rejects.toThrow(
+      'Multiple dynamic fields map to physical column duplicate_children.content_key',
+    )
+    expect((await models.status()).saved).toEqual([])
+    expect(
+      await models
+        .create({ kind: 'standalone', name: 'LongRelation' })
+        .addRelation('category', {
+          target: { kind: 'static', model: 'Category' },
+          fields: ['x'.repeat(63)],
+        })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+  })
+
+  testDialect(`${dialect} keeps naming diagnostics for surviving published fields`, async () => {
+    const f = await fixture(dialect)
+    const models = await namingWorker(f)
+    await models.init()
+    await models
+      .create({ kind: 'standalone', name: 'NewsArticle' })
+      .addField('coverTitle', { type: 'String' })
+      .addField('obsolete', { type: 'String' })
+      .save()
+    await models.alter({ name: 'NewsArticle' }).dropField('obsolete').save()
+    const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
+    expect(await models.sync()).toMatchObject({
+      status: 'ok',
+      applied: [
+        { diagnostics: [warning, { ...warning, message: expect.stringContaining('cover_title') }] },
+      ],
+    })
+  })
+
+  testDialect(
     `${dialect} publishes lint-aligned physical names and preserves them across configuration changes`,
     async () => {
       const f = await fixture(dialect, false, {}, true, 'content_key')
-      const connect = async (format: 'snake_case' | 'UPPER_SNAKE_CASE') => {
-        const worker = await createZenlev({
-          cwd: f.cwd,
-          env: 'dynamic-test',
-          adapter: createKyselyAdapter(f.db, dialect),
-          store: { location: 'table', tableName: 'dynamic_migrations' },
-          dynamicModels: f.options,
-          lint: {
-            presets: [],
-            overrides: [
-              {
-                kinds: ['column'],
-                identities: [`${dialect === 'sqlite' ? 'main' : f.namespace}.news_articles.*Label`],
-                rules: { 'zenlev/naming/column-case': ['error', { format: 'PascalCase' }] },
-              },
-              {
-                kinds: ['column'],
-                identities: ['*.news_articles.*'],
-                rules: {
-                  'zenlev/naming/identifier': ['warn', { deny: ['cover_title', 'obsolete'] }],
-                },
-              },
-              {
-                kinds: ['foreign-key'],
-                identities: ['*.long_relations.*'],
-                rules: {
-                  'zenlev/naming/foreign-key': ['error', { template: 'category_id' }],
-                  'zenlev/naming/constraint': ['error', { template: 'fk_{columns}' }],
-                },
-              },
-              {
-                kinds: ['column'],
-                identities: ['*.case_models.*'],
-                rules: { 'zenlev/naming/column-case': 'off' },
-              },
-            ],
-            rules: {
-              'zenlev/naming/table-case': ['error', { format }],
-              'zenlev/naming/table-number': ['error', { form: 'plural' }],
-              'zenlev/naming/column-case': ['error', { format }],
-              'zenlev/naming/identifier': ['warn', { kinds: ['table'], prefix: 'cms-' }],
-              'zenlev/naming/foreign-key': ['error', { template: '{name}_ref' }],
-              'zenlev/keys/primary-name': [
-                'error',
-                { template: dialect === 'mysql' ? 'article_key' : '{name}' },
-              ],
-              'zenlev/naming/constraint': [
-                'error',
-                {
-                  templates: {
-                    index: (format === 'snake_case' ? 'idx_' : 'new_idx_') + '{table}_{columns}',
-                    'foreign-key': 'fk_{table}',
-                    'primary-key': 'pk_{table}',
-                  },
-                },
-              ],
-            },
-          },
-          plugins: [lintPlugin()],
-        })
-        cleanups.push(() => worker.close())
-        return worker.dynamicModels
-      }
-      const models = await connect('snake_case')
+      const models = await namingWorker(f)
       await models.init()
-      await expect(
-        models
-          .create({ kind: 'standalone', name: 'DuplicatePage' })
-          .addField('coverTitle', { type: 'String' })
-          .addField('cover_title', { type: 'String' })
-          .save(),
-      ).rejects.toThrow(
-        'Multiple dynamic fields map to physical column duplicate_pages.cover_title',
-      )
-      await expect(
-        models
-          .create({ kind: 'delegate', base: 'Content', name: 'DuplicateChild' })
-          .addField('contentKey', { type: 'String' })
-          .save(),
-      ).rejects.toThrow(
-        'Multiple dynamic fields map to physical column duplicate_children.content_key',
-      )
-      expect((await models.status()).saved).toEqual([])
       const key = shared('NewsArticle')
       await models
         .create({ kind: 'standalone', name: key.name })
         .addField('coverTitle', { type: 'String' })
-        .addField('obsolete', { type: 'String' })
         .addIndex('byCover', { fields: ['coverTitle'] })
         .addRelation('category', { target: { kind: 'static', model: 'Category' } })
         .save()
-      await models.alter({ name: key.name }).dropField('obsolete').save()
       const delegate = shared('GalleryEntry')
       const exact = await models.createDynamicModel(delegate, {
         kind: 'delegate',
@@ -286,7 +319,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         fields: { heroImage: { type: 'String', nullable: true } },
       })
 
-      const restarted = await connect('UPPER_SNAKE_CASE')
+      const restarted = await namingWorker(f, 'UPPER_SNAKE_CASE')
       const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
       const applied = await restarted.apply(exact)
       expectApplied(applied)
@@ -301,30 +334,6 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
           },
         ],
       })
-      expect(
-        await models
-          .create({ kind: 'standalone', name: 'LongRelation' })
-          .addRelation('category', {
-            target: { kind: 'static', model: 'Category' },
-            fields: ['x'.repeat(63)],
-          })
-          .apply(),
-      ).toMatchObject({ status: 'ok' })
-      if (dialect === 'postgresql') {
-        expect(
-          await models
-            .create({ kind: 'standalone', name: 'CaseModel' })
-            .addField('label', { type: 'String', nullable: true })
-            .apply(),
-        ).toMatchObject({ status: 'ok' })
-        expect(
-          await models
-            .alter({ name: 'CaseModel' })
-            .dropField('label')
-            .addField('Label', { type: 'String', nullable: true })
-            .apply(),
-        ).toMatchObject({ status: 'ok' })
-      }
       expect(
         await restarted
           .alter({ name: key.name })
@@ -401,6 +410,28 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
     },
   )
 }
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'PostgreSQL distinguishes case when replacing a physical column',
+  async () => {
+    const f = await fixture('postgresql')
+    const models = await namingWorker(f)
+    await models.init()
+    expect(
+      await models
+        .create({ kind: 'standalone', name: 'CaseModel' })
+        .addField('label', { type: 'String', nullable: true })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+    expect(
+      await models
+        .alter({ name: 'CaseModel' })
+        .dropField('label')
+        .addField('Label', { type: 'String', nullable: true })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+  },
+)
 
 test('enforces configured naming restrictions without losing tenant table identity', async () => {
   const f = await fixture('sqlite')
