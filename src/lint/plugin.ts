@@ -3,6 +3,7 @@ import { definePlugin, type WritePlan, type WriteProject } from '../plugins'
 import { identity } from '../identity'
 import { readLintCatalog } from './live'
 import { createLintRunner } from './runner'
+import { isAllocatedNamingRule } from './rules/naming'
 import { parseSqlLintInput, readMigrationLintInputs } from './source'
 import type { LintInput, LintNode } from './types'
 
@@ -115,6 +116,9 @@ export function lintPlugin() {
             gaps: [...gaps, ...catalog.gaps],
             capabilities: [...capabilities, ...(catalog.capabilities ?? [])],
             context: catalog.nodes,
+            ...(plan.command === 'db push' && plan.registryNames
+              ? { includeRule: (id: string) => !isAllocatedNamingRule(id) }
+              : {}),
           },
         ])
         return [

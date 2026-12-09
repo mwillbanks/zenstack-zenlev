@@ -36,6 +36,7 @@ interface RuleGroup {
 
 export interface LintBatch extends LintInput {
   readonly context?: readonly LintNode[]
+  readonly includeRule?: (id: string) => boolean
 }
 
 const severity = new Set(['off', 'warn', 'error'])
@@ -262,11 +263,25 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
     exceptionKeys.add(key)
   }
 
-  return async (
+  const run = async (
     batches: readonly LintBatch[],
     options: LintOptions = {},
     files = 0,
   ): Promise<LintResult> => evaluate(groups, batches, cwd, exceptions, options, files)
+  return Object.assign(run, {
+    optionsFor(id: string, node: LintNode): unknown {
+      const group = groups.find((group) => group.id === id)
+      if (!group) return
+      const setting = effectiveSetting(group, node)
+      if (setting.severity !== 'off') return setting.options[0] ?? {}
+    },
+  })
+}
+
+function effectiveSetting(group: RuleGroup, node: LintNode): Setting {
+  let setting = group.setting
+  for (const entry of group.selectors) if (entry.match(node)) setting = entry.setting
+  return setting
 }
 
 async function evaluate(
@@ -314,11 +329,12 @@ async function evaluate(
         'zenlev/coverage',
       )
 
-    for (const { id, rule, setting, selectors } of groups) {
+    for (const group of groups) {
+      const { id, rule } = group
+      if (batch.includeRule && !batch.includeRule(id)) continue
       const partitions = new Map<Setting, LintNode[]>()
       for (const node of nodes) {
-        let effective = setting
-        for (const entry of selectors) if (entry.match(node)) effective = entry.setting
+        const effective = effectiveSetting(group, node)
         if (effective.severity === 'off') continue
         const partition = partitions.get(effective) ?? []
         partition.push(node)

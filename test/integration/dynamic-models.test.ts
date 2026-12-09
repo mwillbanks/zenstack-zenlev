@@ -11,6 +11,7 @@ import {
   createKyselyAdapter,
   createZenlev,
   definePlugin,
+  lintPlugin,
   type DynamicModelsConfig,
   type DynamicModelKey,
   type DynamicModelPlan,
@@ -61,6 +62,7 @@ async function fixture(
   policy = false,
   overrides: Partial<DynamicModelsConfig> = {},
   foreignKeys = false,
+  baseKeyColumn = 'id',
 ): Promise<Fixture> {
   const cwd = await mkdtemp(resolve(import.meta.dir, '../.zenlev-dynamic-models-'))
   cleanups.push(() => rm(cwd, { recursive: true, force: true }))
@@ -127,7 +129,7 @@ async function fixture(
 datasource db { provider = "${dialect}" }
 ${policy ? 'plugin policy { provider = "@zenstackhq/plugin-policy" }' : ''}
 model Content {
-  id String @id @default(uuid())
+  id String @id @default(uuid())${baseKeyColumn === 'id' ? '' : ` @map("${baseKeyColumn}")`}
   type String
   workspace String
   @@delegate(type)
@@ -139,15 +141,15 @@ model Category { id String @id }
   )
   await db.schema
     .createTable('Content')
-    .addColumn('id', 'varchar(191)', (column) => column.primaryKey())
+    .addColumn(baseKeyColumn, 'varchar(191)', (column) => column.primaryKey())
     .addColumn('type', 'varchar(191)', (column) => column.notNull())
     .addColumn('workspace', 'text', (column) => column.notNull())
     .execute()
   await db.schema
     .createTable('StaticPost')
-    .addColumn('id', 'varchar(191)', (column) => column.primaryKey())
+    .addColumn(baseKeyColumn, 'varchar(191)', (column) => column.primaryKey())
     .addColumn('title', 'text', (column) => column.notNull())
-    .addForeignKeyConstraint('static_post_base', ['id'], 'Content', ['id'])
+    .addForeignKeyConstraint('static_post_base', [baseKeyColumn], 'Content', [baseKeyColumn])
     .execute()
   await db.schema
     .createTable('Category')
@@ -175,6 +177,173 @@ model Category { id String @id }
   cleanups.push(() => zenlev.close())
   return { db, zenlev, namespace, registry, dialect, url, options, cwd }
 }
+
+for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
+  test.skipIf(
+    dialect === 'postgresql'
+      ? !process.env.ZENLEV_TEST_POSTGRES_URL
+      : dialect === 'mysql' && !process.env.ZENLEV_TEST_MYSQL_URL,
+  )(
+    `${dialect} publishes lint-aligned physical names and preserves them across configuration changes`,
+    async () => {
+      const f = await fixture(dialect, false, {}, true, 'content_key')
+      const connect = async (format: 'snake_case' | 'UPPER_SNAKE_CASE') => {
+        const worker = await createZenlev({
+          cwd: f.cwd,
+          env: 'dynamic-test',
+          adapter: createKyselyAdapter(f.db, dialect),
+          store: { location: 'table', tableName: 'dynamic_migrations' },
+          dynamicModels: f.options,
+          lint: {
+            presets: [],
+            overrides: [
+              {
+                kinds: ['column'],
+                identities: ['*news_articles.*Label'],
+                rules: { 'zenlev/naming/column-case': ['error', { format: 'PascalCase' }] },
+              },
+            ],
+            rules: {
+              'zenlev/naming/table-case': ['error', { format }],
+              'zenlev/naming/table-number': ['error', { form: 'plural' }],
+              'zenlev/naming/column-case': ['error', { format }],
+              'zenlev/naming/foreign-key': ['error', { template: 'category_ref' }],
+              'zenlev/keys/primary-name': ['error', { template: 'article_key' }],
+              'zenlev/naming/constraint': [
+                'error',
+                {
+                  templates: {
+                    index: 'idx_{table}_{columns}',
+                    'foreign-key': 'fk_{table}_{columns}',
+                    'primary-key': 'pk_{table}',
+                  },
+                },
+              ],
+            },
+          },
+          plugins: [lintPlugin()],
+        })
+        cleanups.push(() => worker.close())
+        return worker.dynamicModels
+      }
+      const models = await connect('snake_case')
+      await models.init()
+      const key = shared('NewsArticle')
+      await models
+        .create({ kind: 'standalone', name: key.name })
+        .addField('coverTitle', { type: 'String' })
+        .addIndex('byCover', { fields: ['coverTitle'] })
+        .addRelation('category', { target: { kind: 'static', model: 'Category' } })
+        .save()
+      const delegate = shared('GalleryEntry')
+      const exact = await models.createDynamicModel(delegate, {
+        kind: 'delegate',
+        base: 'Content',
+        fields: { heroImage: { type: 'String', nullable: true } },
+      })
+
+      const restarted = await connect('UPPER_SNAKE_CASE')
+      expectApplied(await restarted.apply(exact))
+      expect(await restarted.sync()).toMatchObject({ status: 'ok' })
+      expect(
+        await restarted
+          .alter({ name: key.name })
+          .addField('draftLabel', {
+            type: 'String',
+            nullable: true,
+          })
+          .apply(),
+      ).toMatchObject({ status: 'ok' })
+      const table = (await f.db.introspection.getTables()).find(
+        ({ name }) => name === 'news_articles',
+      )
+      expect(table?.columns.map(({ name }) => name)).toEqual([
+        'article_key',
+        'cover_title',
+        'category_ref',
+        'DraftLabel',
+      ])
+      const index = 'idx_news_articles_cover_title'
+      const indexes =
+        dialect === 'sqlite'
+          ? sql`SELECT name FROM pragma_index_list('news_articles') WHERE name = ${index}`
+          : dialect === 'postgresql'
+            ? sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${f.namespace} AND indexname = ${index}`
+            : sql`SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${f.namespace} AND INDEX_NAME = ${index}`
+      expect((await indexes.execute(f.db)).rows).toHaveLength(1)
+      expect(
+        await restarted.withClient(undefined, (db) =>
+          db.getDynamicModel(key).create({ data: { coverTitle: 'Cover', draftLabel: 'Draft' } }),
+        ),
+      ).toMatchObject({ coverTitle: 'Cover', draftLabel: 'Draft' })
+      const delegateSql = exact.changes
+        .flatMap(({ sql }) => sql ?? [])
+        .join(' ')
+        .replace(/["`]/g, '')
+      if (dialect !== 'mysql') expect(delegateSql).toContain('constraint pk_gallery_entries')
+      expect(delegateSql).toContain('constraint fk_gallery_entries_content_key')
+      expect(
+        await restarted.withClient(undefined, (db) =>
+          db.getDynamicModel(delegate).create({ data: { workspace: 'a', heroImage: 'image' } }),
+        ),
+      ).toMatchObject({ heroImage: 'image' })
+      await expect(
+        restarted
+          .alter({ name: key.name })
+          .dropIndex('byCover')
+          .dropField('coverTitle')
+          .addField('cover_title', { type: 'String' })
+          .apply(),
+      ).rejects.toThrow('reuses an existing physical column')
+    },
+  )
+}
+
+test('enforces configured naming restrictions without losing tenant table identity', async () => {
+  const f = await fixture('sqlite')
+  const service = await createZenlev({
+    cwd: f.cwd,
+    env: 'dynamic-test',
+    adapter: createKyselyAdapter(f.db, 'sqlite'),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: f.options,
+    lint: {
+      presets: [],
+      rules: {
+        'zenlev/naming/table-case': ['error', { format: 'kebab-case' }],
+        'zenlev/naming/identifier': [
+          'error',
+          { kinds: ['table'], prefix: 'cms-', suffix: '-data', deny: ['cms-blocked-data'] },
+        ],
+      },
+    },
+  })
+  cleanups.push(() => service.close())
+  const models = service.dynamicModels
+  await models.init()
+  await expect(models.create({ kind: 'standalone', name: 'Blocked' }).save()).rejects.toThrow(
+    'must choose an allowed name',
+  )
+  expect((await models.status()).saved).toEqual([])
+  expect(
+    await models
+      .fromJSON(
+        ['alpha', 'beta'].map((owner) => ({
+          name: 'TenantPage',
+          owner,
+          kind: 'standalone',
+          fields: {},
+        })),
+      )
+      .sync(),
+  ).toMatchObject({ status: 'ok' })
+  const names = (await models.status()).definitions.map(({ tableName }) => tableName)
+  expect(new Set(names).size).toBe(2)
+  expect(names.every((name) => /^cms-zlv-[\da-f]+-tenant-page-data$/.test(name))).toBe(true)
+  expect((await f.db.introspection.getTables()).map(({ name }) => name)).toEqual(
+    expect.arrayContaining(names),
+  )
+})
 
 test('keeps the opt-in registry and actor permissions separate from static migration commands', async () => {
   const f = await fixture('sqlite', false, { tableName: '_custom_registry', namespace: 'models' })

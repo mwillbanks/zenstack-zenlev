@@ -36,6 +36,14 @@ export interface DynamicDefinition {
   readonly spec: DynamicModelSpec
   readonly modelName: string
   readonly tableName: string
+  /** Physical names pinned when this definition was published or staged. */
+  readonly storageNames?: {
+    readonly columns: Readonly<Record<string, string>>
+    readonly indexes: Readonly<Record<string, string>>
+    readonly foreignKeys: Readonly<Record<string, string>>
+    readonly primaryKey?: string
+    readonly delegateForeignKey?: string
+  }
 }
 
 export type Retention = 'retain' | 'destroy'

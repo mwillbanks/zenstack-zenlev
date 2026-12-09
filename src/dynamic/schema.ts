@@ -27,8 +27,14 @@ import {
 } from '../schema/model'
 import type { SchemaEnum, SchemaTable } from '../schema/model'
 import type { Dialect } from '../types'
-import { allowsStaticRelation } from './definition'
-import type { DynamicDefinition, DynamicModelsConfig, DynamicModelKey } from './types'
+import { allowsStaticRelation, storageName } from './definition'
+import type {
+  DynamicDefinition,
+  DynamicModelsConfig,
+  DynamicModelKey,
+  DynamicModelSpec,
+  DynamicRelation,
+} from './types'
 
 const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
 const fieldTypes = new Set(['String', 'Int', 'Boolean', 'DateTime'])
@@ -54,13 +60,45 @@ function sameScope(source: DynamicModelKey, target: DynamicModelKey): boolean {
   )
 }
 
-function ids(model: DataModel): string[] {
+export function relationKeys(relation: DynamicRelation, model?: DataModel) {
+  const referenced = relation.references ?? (model ? ids(model) : ['id'])
+  const foreign =
+    relation.fields ?? referenced.map((id) => relation.name + id[0]!.toUpperCase() + id.slice(1))
+  return { referenced, foreign }
+}
+
+export function dynamicIndexes(spec: DynamicModelSpec) {
+  return [
+    ...(spec.indexes ?? []).map((fields) => ({ key: JSON.stringify(fields), fields })),
+    ...Object.entries(spec.namedIndexes ?? {}).map(([key, index]) => ({
+      key,
+      fields: index.fields,
+    })),
+  ]
+}
+
+function mappedName(value: string | undefined): string {
+  return value === undefined ? '' : ' @map(' + JSON.stringify(value) + ')'
+}
+
+export function ids(model: DataModel): string[] {
   const composite = references(arg(attr(model, '@@id'), 'fields'))
   return composite.length
     ? composite
     : getAllFields(model, true)
         .filter((field) => attr(field, '@id'))
         .map((field) => field.name)
+}
+
+export function defaultDynamicSchema(model: Parameters<typeof getDataSourceProvider>[0]) {
+  const datasource = model.declarations.find(isDataSource)
+  const explicit = getStringLiteral(
+    datasource?.fields.find(({ name }) => name === 'defaultSchema')?.value,
+  )
+  // The SDK assigns public to unannotated models and enums when schemas is present.
+  return (
+    explicit ?? (datasource?.fields.some(({ name }) => name === 'schemas') ? 'public' : undefined)
+  )
 }
 
 /** Compile the logical ORM schema and the matching physical dynamic tables together. */
@@ -77,14 +115,7 @@ export async function compileDynamicSchema(input: {
   if (getDataSourceProvider(source.model) !== input.dialect) {
     throw new Error('Dynamic schema provider does not match the configured database')
   }
-  const datasource = source.model.declarations.find(isDataSource)
-  const explicitDefaultSchema = getStringLiteral(
-    datasource?.fields.find(({ name }) => name === 'defaultSchema')?.value,
-  )
-  // The SDK assigns public to unannotated models and enums when schemas is present.
-  const effectiveDefaultSchema =
-    explicitDefaultSchema ??
-    (datasource?.fields.some(({ name }) => name === 'schemas') ? 'public' : undefined)
+  const effectiveDefaultSchema = defaultDynamicSchema(source.model)
   const staticModels = new Map(
     source.model.declarations.filter(isDataModel).map((model) => [model.name, model]),
   )
@@ -99,7 +130,8 @@ export async function compileDynamicSchema(input: {
   )
   for (const definition of input.definitions) {
     name(definition.modelName)
-    name(definition.tableName)
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(definition.tableName))
+      throw new TypeError('Invalid dynamic table name: ' + definition.tableName)
     if (
       modelNames.has(definition.modelName.toLowerCase()) ||
       tableNames.has(definition.tableName.toLowerCase())
@@ -114,7 +146,7 @@ export async function compileDynamicSchema(input: {
   const inverses = new Map<string, string[]>()
   const generated: string[] = []
   for (const definition of input.definitions) {
-    const { spec, modelName } = definition
+    const { spec, modelName, storageNames } = definition
     let base: DataModel | undefined
     if (spec.kind === 'delegate') {
       base = staticModels.get(spec.base)
@@ -130,12 +162,25 @@ export async function compileDynamicSchema(input: {
     }
     const inherited = new Set(base ? getAllFields(base, true).map((field) => field.name) : ['id'])
     const fieldLines = new Map<string, string>()
-    if (!base) fieldLines.set('id', 'id String @id @default(uuid())')
+    if (!base) {
+      const constraint = storageNames?.primaryKey
+      fieldLines.set(
+        'id',
+        'id String @id' +
+          (constraint ? '(map: ' + JSON.stringify(constraint) + ')' : '') +
+          ' @default(uuid())' +
+          mappedName(storageName(storageNames?.columns, 'id')),
+      )
+    }
     for (const [fieldName, field] of Object.entries(spec.fields)) {
       name(fieldName)
       if (inherited.has(fieldName) || !fieldTypes.has(field.type))
         throw new Error('Invalid or inherited dynamic field: ' + fieldName)
-      fieldLines.set(fieldName, `${fieldName} ${field.type}${field.nullable ? '?' : ''}`)
+      fieldLines.set(
+        fieldName,
+        `${fieldName} ${field.type}${field.nullable ? '?' : ''}` +
+          mappedName(storageName(storageNames?.columns, fieldName)),
+      )
     }
     const relations: string[] = []
     for (const relation of spec.relations ?? []) {
@@ -170,10 +215,7 @@ export async function compileDynamicSchema(input: {
       const targetFields = new Map(
         targetModel ? getAllFields(targetModel, true).map((field) => [field.name, field]) : [],
       )
-      const referenced = relation.references ?? (targetModel ? ids(targetModel) : ['id'])
-      const foreign =
-        relation.fields ??
-        referenced.map((id) => relation.name + id[0]!.toUpperCase() + id.slice(1))
+      const { referenced, foreign } = relationKeys(relation, targetModel)
       if (
         !referenced.length ||
         foreign.length !== referenced.length ||
@@ -204,12 +246,15 @@ export async function compileDynamicSchema(input: {
           ) ?? []
         fieldLines.set(
           local,
-          `${local} ${type}? ${native.map((attribute) => generator.generate(attribute)).join(' ')}`.trimEnd(),
+          `${local} ${type}? ${native.map((attribute) => generator.generate(attribute)).join(' ')}`.trimEnd() +
+            mappedName(storageName(storageNames?.columns, local)),
         )
       }
       const relationId = `${modelName}_${relation.name}`
+      const constraint = storageName(storageNames?.foreignKeys, relation.name)
+      const mapping = constraint === undefined ? '' : ', map: ' + JSON.stringify(constraint)
       relations.push(
-        `${relation.name} ${targetName}? @relation(${JSON.stringify(relationId)}, fields: [${foreign.join(', ')}], references: [${referenced.join(', ')}], onDelete: Restrict, onUpdate: Restrict)`,
+        `${relation.name} ${targetName}? @relation(${JSON.stringify(relationId)}, fields: [${foreign.join(', ')}], references: [${referenced.join(', ')}], onDelete: Restrict, onUpdate: Restrict${mapping})`,
       )
       const inverse = `zenlev_${modelName}_${relation.name}`
       const existingFields = targetModel
@@ -222,13 +267,11 @@ export async function compileDynamicSchema(input: {
         `${inverse} ${modelName}[] @relation(${JSON.stringify(relationId)})`,
       ])
     }
-    const indexes = [
-      ...(spec.indexes ?? []),
-      ...Object.values(spec.namedIndexes ?? {}).map(({ fields }) => fields),
-    ].map((fields) => {
+    const indexes = dynamicIndexes(spec).map(({ key, fields }) => {
       if (!fields.length || fields.some((field) => !fieldLines.has(field) && !inherited.has(field)))
         throw new Error('Dynamic index references an unknown field')
-      return `@@index([${fields.map(name).join(', ')}])`
+      const physical = storageName(storageNames?.indexes, key)
+      return `@@index([${fields.map(name).join(', ')}]${physical === undefined ? '' : ', map: ' + JSON.stringify(physical)})`
     })
     const policies = input.config.policies?.(definition) ?? []
     if (policies.some((rule) => !/^@@(?:allow|deny)\s*\(/.test(rule)))
@@ -310,11 +353,33 @@ export async function compileDynamicSchema(input: {
       true,
       effectiveDefaultSchema === undefined ? {} : { postgresDefaultSchema: effectiveDefaultSchema },
     )
-    const dynamicNames = new Set(input.definitions.map((definition) => definition.modelName))
-    const tables = projected.tables.filter((table) => dynamicNames.has(table.model))
+    const byModel = new Map(
+      input.definitions.map((definition) => [definition.modelName, definition]),
+    )
+    const tables = projected.tables
+      .filter((table) => byModel.has(table.model))
+      .map((table) => {
+        const definition = byModel.get(table.model)!
+        if (definition.spec.kind !== 'delegate') return table
+        const { primaryKey, delegateForeignKey } = definition.storageNames ?? {}
+        if (!primaryKey && !delegateForeignKey) return table
+        const base = staticModels.get(definition.spec.base)!
+        const target = mapped(base, base.name, true)
+        return {
+          ...table,
+          ...(primaryKey ? { primaryKeyName: primaryKey } : {}),
+          foreignKeys: table.foreignKeys.map((fk) =>
+            delegateForeignKey &&
+            fk.targetTable === target &&
+            JSON.stringify(fk.columns) === JSON.stringify(table.primaryKey)
+              ? { ...fk, name: delegateForeignKey }
+              : fk,
+          ),
+        }
+      })
     const ranges = physical.model.declarations
       .filter(isDataModel)
-      .filter((model) => dynamicNames.has(model.name))
+      .filter((model) => byModel.has(model.name))
       .map((model) => model.$cstNode!.range)
     const relevantErrors = projected.unsupported.filter((issue) =>
       ranges.some(

@@ -21,6 +21,10 @@ export function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
+export function storageName(names: Readonly<Record<string, string>> | undefined, member: string) {
+  return names && Object.hasOwn(names, member) ? names[member] : undefined
+}
+
 export function identifier(value: unknown, label: string): asserts value is string {
   if (
     typeof value !== 'string' ||

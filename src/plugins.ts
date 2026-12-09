@@ -60,6 +60,8 @@ export type WritePlan =
       readonly desired: SchemaModel
       readonly affected: readonly string[]
       readonly zmodel?: LintInput
+      /** Dynamic registry names are checked when published, rather than renamed during replay. */
+      readonly registryNames?: true
     }
 
 export interface WriteProject {

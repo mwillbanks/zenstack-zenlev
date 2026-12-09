@@ -44,6 +44,7 @@ import {
   type DynamicState,
   type StoredDynamicPlan,
 } from './registry'
+import { allocateDynamicNames } from './naming'
 import { createDynamicRuntime } from './runtime'
 import { compileDynamicSchema } from './schema'
 import type {
@@ -190,7 +191,19 @@ async function stage(
       throw new Error('Saved dynamic definition changed before preview')
     if (entry && publicationId && entry.baseHash !== digest(previous ?? null))
       throw new Error('Active dynamic definition changed after publication')
-    const next = repair ? previous : spec && defineDynamicModel(key, spec, config)
+    const proposed = repair
+      ? previous
+      : publicationId
+        ? entry?.next
+        : spec && defineDynamicModel(key, spec, config)
+    const next =
+      !proposed || repair || publicationId
+        ? proposed
+        : (
+            await nameDefinitions(context, db, state.definitions, [
+              { definition: proposed, previous: previous ? [previous] : [] },
+            ])
+          )[0]!
     if (previous && next && !repair) {
       assertEvolution(previous.spec, next.spec)
       if (sameDefinition(previous, next)) throw new Error('Dynamic model is unchanged')
@@ -500,6 +513,7 @@ async function apply(
       },
       writePlan: {
         command: 'db push',
+        registryNames: true,
         statements: op.steps.flatMap(({ statement, mysqlArchive }) => [
           statement.sql,
           ...(mysqlArchive?.refresh.map(({ sql }) => sql) ?? []),
@@ -923,6 +937,12 @@ async function save(
       const definitions = new Map(state.definitions.map((item) => [keyOf(item.key), item]))
       const seen = new Set<string>()
       const selected: DesiredDynamicModel[] = []
+      const pending: {
+        key: DynamicModelKey
+        next?: DynamicDefinition
+        previous: readonly DynamicDefinition[]
+        retention?: DynamicMutationOptions['retention']
+      }[] = []
       for (const { key, resolve, options, replaceSnapshot } of edits) {
         if (!canPublish(actor, key)) throw new Error('Actor cannot manage this dynamic model scope')
         validateRetention(options?.retention)
@@ -942,11 +962,37 @@ async function save(
         const next = spec && defineDynamicModel(key, spec, config)
         if (current && next) assertEvolution(current.spec, next.spec)
         if (active && next) assertEvolution(active.spec, next.spec)
+        const retention = options?.retention ?? (stale ? undefined : queued?.retention)
+        const previous = [active, current].filter(
+          (definition): definition is DynamicDefinition => definition !== undefined,
+        )
+        pending.push({
+          key,
+          previous,
+          ...(next ? { next } : {}),
+          ...(retention ? { retention } : {}),
+        })
+      }
+      const named = await nameDefinitions(
+        context,
+        physical,
+        [
+          ...definitions.values(),
+          ...[...saved.values()].flatMap(({ next }) => (next ? [next] : [])),
+        ],
+        pending.flatMap(({ next, previous }) => (next ? [{ definition: next, previous }] : [])),
+      )
+      const byKey = new Map(named.map((item) => [keyOf(item.key), item]))
+      for (const { key, retention } of pending) {
+        const name = keyOf(key)
+        const active = definitions.get(name)
+        const queued = saved.get(name)
+        const next = byKey.get(name)
+        const baseHash = digest(active ?? null)
         if (sameDefinition(active, next)) {
           saved.delete(name)
           continue
         }
-        const retention = options?.retention ?? (stale ? undefined : queued?.retention)
         const entry =
           queued &&
           queued.baseHash === baseHash &&
@@ -984,6 +1030,28 @@ async function save(
       return selected
     }),
   )
+}
+
+async function nameDefinitions(
+  context: CommandContext,
+  db: Kysely<any>,
+  definitions: readonly DynamicDefinition[],
+  candidates: Parameters<typeof allocateDynamicNames>[0]['candidates'],
+) {
+  const { adapter, config, registry } = registryOf(context)
+  const lint =
+    context.config.lint ??
+    (context.config.plugins?.some(({ name }) => name === 'zenlev-lint') ? {} : undefined)
+  return allocateDynamicNames({
+    cwd: context.env.cwd,
+    config,
+    lint,
+    ...(context.config.lintPluginBase ? { lintPluginBase: context.config.lintPluginBase } : {}),
+    dialect: adapter.dialect,
+    namespace: lint && candidates.length ? await registry.allocationNamespace(db) : undefined,
+    definitions,
+    candidates,
+  })
 }
 
 function message(error: unknown): string {
