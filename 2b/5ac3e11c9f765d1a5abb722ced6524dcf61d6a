@@ -1,0 +1,25 @@
+src/lint/runner.ts
+  s_f4343e73c0ad20::t_d69debc7a3f349 105,119,394-395,412,435,439,441-449
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_92de3963a077bb 334,382-404,417-451,462-489,492-513
+test/lint/project.test.ts
+  s_f4343e73c0ad20::t_aa5d221cb74e33 736-773
+website/content/docs/reference/plugins-telemetry.mdx
+  s_f4343e73c0ad20::t_ec2d7def40115b 46-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2b5ac3e11c9f765d1a5abb722ced6524dcf61d6a",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
