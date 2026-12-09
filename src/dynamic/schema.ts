@@ -27,7 +27,7 @@ import {
 } from '../schema/model'
 import type { SchemaEnum, SchemaTable } from '../schema/model'
 import type { Dialect } from '../types'
-import { allowsStaticRelation, storageName } from './definition'
+import { allowsStaticRelation, dynamicColumnKey, storageName } from './definition'
 import type {
   DynamicDefinition,
   DynamicModelsConfig,
@@ -283,7 +283,7 @@ export async function compileDynamicSchema(input: {
     }
     const seenColumns = new Set<string>()
     for (const column of physicalColumns) {
-      const key = input.dialect === 'postgresql' ? column : column.toLowerCase()
+      const key = dynamicColumnKey(input.dialect, column)
       if (seenColumns.has(key))
         throw new Error(
           `Multiple dynamic fields map to physical column ${definition.tableName}.${column}`,

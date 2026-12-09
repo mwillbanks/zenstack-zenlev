@@ -3,6 +3,7 @@ import { sql, type Kysely } from 'kysely'
 import type { CommandContext } from '../engine'
 import { applyRegistryMigration, database } from '../migrate/execution'
 import { createStore } from '../migrate/store'
+import type { WriteDiagnostic } from '../plugins'
 import { readCatalog, tableKey } from '../schema/catalog'
 import { tableNameKey } from '../schema/catalog/shared'
 import { compare } from '../schema/diff/comparison'
@@ -945,6 +946,7 @@ async function save(
         key: DynamicModelKey
         next?: DynamicDefinition
         previous: readonly DynamicDefinition[]
+        diagnostics?: readonly WriteDiagnostic[]
         retention?: DynamicMutationOptions['retention']
       }[] = []
       for (const { key, resolve, options, replaceSnapshot } of edits) {
@@ -973,6 +975,7 @@ async function save(
         pending.push({
           key,
           previous,
+          ...(queued?.diagnostics && !stale ? { diagnostics: queued.diagnostics } : {}),
           ...(next ? { next } : {}),
           ...(retention ? { retention } : {}),
         })
@@ -984,7 +987,9 @@ async function save(
           ...definitions.values(),
           ...[...saved.values()].flatMap(({ next }) => (next ? [next] : [])),
         ],
-        pending.flatMap(({ next, previous }) => (next ? [{ definition: next, previous }] : [])),
+        pending.flatMap(({ next, previous, diagnostics }) =>
+          next ? [{ definition: next, previous, ...(diagnostics ? { diagnostics } : {}) }] : [],
+        ),
       )
       const byKey = new Map(named.map((item) => [keyOf(item.definition.key), item]))
       for (const { key, retention } of pending) {
@@ -1048,7 +1053,7 @@ async function nameDefinitions(
     context.config.lint ??
     (context.config.plugins?.some(({ name }) => name === 'zenlev-lint') ? {} : undefined)
   const namespace =
-    lint && candidates.length
+    candidates.length && (lint || candidates.some(({ diagnostics }) => diagnostics?.length))
       ? adapter.dialect === 'sqlite'
         ? 'main'
         : await registry.allocationNamespace(db)

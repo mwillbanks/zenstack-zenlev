@@ -202,6 +202,26 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
                 identities: [`${dialect === 'sqlite' ? 'main' : f.namespace}.news_articles.*Label`],
                 rules: { 'zenlev/naming/column-case': ['error', { format: 'PascalCase' }] },
               },
+              {
+                kinds: ['column'],
+                identities: ['*.news_articles.*'],
+                rules: {
+                  'zenlev/naming/identifier': ['warn', { deny: ['cover_title', 'obsolete'] }],
+                },
+              },
+              {
+                kinds: ['foreign-key'],
+                identities: ['*.long_relations.*'],
+                rules: {
+                  'zenlev/naming/foreign-key': ['error', { template: 'category_id' }],
+                  'zenlev/naming/constraint': ['error', { template: 'fk_{columns}' }],
+                },
+              },
+              {
+                kinds: ['column'],
+                identities: ['*.case_models.*'],
+                rules: { 'zenlev/naming/column-case': 'off' },
+              },
             ],
             rules: {
               'zenlev/naming/table-case': ['error', { format }],
@@ -254,9 +274,11 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       await models
         .create({ kind: 'standalone', name: key.name })
         .addField('coverTitle', { type: 'String' })
+        .addField('obsolete', { type: 'String' })
         .addIndex('byCover', { fields: ['coverTitle'] })
         .addRelation('category', { target: { kind: 'static', model: 'Category' } })
         .save()
+      await models.alter({ name: key.name }).dropField('obsolete').save()
       const delegate = shared('GalleryEntry')
       const exact = await models.createDynamicModel(delegate, {
         kind: 'delegate',
@@ -273,8 +295,36 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       )
       expect(await restarted.sync()).toMatchObject({
         status: 'ok',
-        applied: [{ diagnostics: [warning] }],
+        applied: [
+          {
+            diagnostics: [warning, { ...warning, message: expect.stringContaining('cover_title') }],
+          },
+        ],
       })
+      expect(
+        await models
+          .create({ kind: 'standalone', name: 'LongRelation' })
+          .addRelation('category', {
+            target: { kind: 'static', model: 'Category' },
+            fields: ['x'.repeat(63)],
+          })
+          .apply(),
+      ).toMatchObject({ status: 'ok' })
+      if (dialect === 'postgresql') {
+        expect(
+          await models
+            .create({ kind: 'standalone', name: 'CaseModel' })
+            .addField('label', { type: 'String', nullable: true })
+            .apply(),
+        ).toMatchObject({ status: 'ok' })
+        expect(
+          await models
+            .alter({ name: 'CaseModel' })
+            .dropField('label')
+            .addField('Label', { type: 'String', nullable: true })
+            .apply(),
+        ).toMatchObject({ status: 'ok' })
+      }
       expect(
         await restarted
           .alter({ name: key.name })
@@ -329,7 +379,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         ),
       ).toMatchObject({ heroImage: 'image' })
       await expect(
-        restarted
+        models
           .alter({ name: key.name })
           .dropIndex('renamedLookup')
           .dropField('coverTitle')

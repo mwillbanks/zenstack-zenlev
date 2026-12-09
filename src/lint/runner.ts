@@ -74,7 +74,7 @@ function selector(entry: LintSelector, cwd: string): (node: LintNode) => boolean
     (!files ||
       (!!node.source &&
         files.some((glob) => glob.match(relativeSource(cwd, node.source!).path)))) &&
-    (!identities || identities.some((glob) => glob.match(identity(node)))) &&
+    (!identities || identities.some((glob) => glob.match(lintIdentity(node)))) &&
     (!entry.kinds || entry.kinds.includes(node.kind)) &&
     (!entry.origins || entry.origins.includes(node.origin)) &&
     (!entry.dialects || (!!node.dialect && entry.dialects.includes(node.dialect)))
@@ -84,7 +84,7 @@ function relativeSource(cwd: string, source: LintSource): LintSource {
   return isAbsolute(source.path) ? { ...source, path: relative(cwd, source.path) } : source
 }
 
-function identity(node: LintNode): string {
+export function lintIdentity(node: LintNode): string {
   if (node.identity) return node.identity
   const tableName = node.table === node.name ? undefined : node.table
   return (
@@ -369,7 +369,7 @@ async function evaluate(
               {
                 message: id + ': ' + message,
                 ...(target?.source ? { source: relativeSource(cwd, target.source) } : {}),
-                ...(node ? { identity: identity(node) } : {}),
+                ...(node ? { identity: lintIdentity(node) } : {}),
               },
               id,
             )
@@ -380,7 +380,7 @@ async function evaluate(
           if (Object.hasOwn(visitors, '*')) visitors['*']?.(node)
         }
         for (const { node, message } of pending) {
-          const objectId = identity(node)
+          const objectId = lintIdentity(node)
           const source = node.source && relativeSource(cwd, node.source)
           const sourceHash = source ? await fileHash(source) : undefined
           const key = source && fingerprint(source, id, objectId, sourceHash)
