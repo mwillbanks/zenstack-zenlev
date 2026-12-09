@@ -178,6 +178,30 @@ model Category { id String @id }
   return { db, zenlev, namespace, registry, dialect, url, options, cwd }
 }
 
+async function articleIndexColumns(f: Fixture, index: string): Promise<string[]> {
+  const query =
+    f.dialect === 'sqlite'
+      ? sql<{
+          columnName: string
+        }>`SELECT name AS columnName FROM pragma_index_info(${index}) ORDER BY seqno`
+      : f.dialect === 'postgresql'
+        ? sql<{ columnName: string }>`
+          SELECT a.attname AS "columnName"
+          FROM pg_index i
+          JOIN pg_class idx ON idx.oid = i.indexrelid
+          JOIN pg_class t ON t.oid = i.indrelid
+          JOIN pg_namespace n ON n.oid = t.relnamespace
+          JOIN unnest(i.indkey) WITH ORDINALITY AS k(attnum, pos) ON true
+          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+          WHERE n.nspname = ${f.namespace} AND t.relname = 'news_articles' AND idx.relname = ${index}
+          ORDER BY k.pos`
+        : sql<{ columnName: string }>`
+          SELECT COLUMN_NAME AS columnName FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = ${f.namespace} AND TABLE_NAME = 'news_articles' AND INDEX_NAME = ${index}
+          ORDER BY SEQ_IN_INDEX`
+  return (await query.execute(f.db)).rows.map(({ columnName }) => columnName)
+}
+
 async function namingWorker(f: Fixture, format: 'snake_case' | 'UPPER_SNAKE_CASE' = 'snake_case') {
   const { dialect } = f
   const worker = await createZenlev({
@@ -347,9 +371,10 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         applied: [
           {
             diagnostics: expect.arrayContaining([
-              expect.objectContaining(warning),
+              expect.objectContaining({ ...warning, objectKind: 'table' }),
               expect.objectContaining({
                 ...warning,
+                objectKind: 'column',
                 message: expect.stringContaining('cover_title'),
               }),
             ]),
@@ -400,7 +425,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       const applied = await restarted.apply(exact)
       expectApplied(applied)
       expect(applied.diagnostics).toEqual(
-        expect.arrayContaining([expect.objectContaining(warning)]),
+        expect.arrayContaining([expect.objectContaining({ ...warning, objectKind: 'table' })]),
       )
       const delegateSql = exact.changes
         .flatMap(({ sql }) => sql ?? [])
@@ -441,14 +466,11 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
           .addIndex('byCategory', { fields: ['categoryId'] })
           .apply(),
       ).toMatchObject({ status: 'ok' })
-      const index = 'idx_news_articles_cover_title'
-      const indexes =
-        dialect === 'sqlite'
-          ? sql`SELECT name FROM pragma_index_list('news_articles') WHERE name = ${index}`
-          : dialect === 'postgresql'
-            ? sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${f.namespace} AND indexname = ${index}`
-            : sql`SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${f.namespace} AND INDEX_NAME = ${index}`
-      expect((await indexes.execute(f.db)).rows).toHaveLength(1)
+      expect(await articleIndexColumns(f, 'idx_news_articles_cover_title')).toEqual(['cover_title'])
+      expect(await articleIndexColumns(f, 'new_idx_news_articles_cover_title')).toEqual([])
+      expect(await articleIndexColumns(f, 'new_idx_news_articles_fk_news_articles_ref')).toEqual([
+        'fk_news_articles_ref',
+      ])
       await expect(
         models
           .alter({ name: key.name })
@@ -485,7 +507,10 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
     const revised = (await restarted.status()).definitions.find(
       ({ key: entry }) => entry.name === key.name,
     )
-    expect(revised?.storageNames?.indexes.byCover).toBe('new_idx_news_articles_DraftLabel')
+    const replacement = 'new_idx_news_articles_DraftLabel'
+    expect(revised?.storageNames?.indexes.byCover).toBe(replacement)
+    expect(await articleIndexColumns(f, replacement)).toEqual(['DraftLabel'])
+    expect(await articleIndexColumns(f, 'idx_news_articles_cover_title')).toEqual([])
   })
 }
 
@@ -502,11 +527,12 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
         .addIndex('byCover', { fields: ['coverTitle'] })
         .apply(),
     ).toMatchObject({ status: 'ok' })
+    expect(await models.verify()).toMatchObject({ drift: [] })
     await sql`ALTER INDEX idx_news_articles_cover_title RENAME TO manually_renamed_index`.execute(
       f.db,
     )
     expect(await models.verify()).toMatchObject({
-      drift: [expect.objectContaining({ reason: 'shape-mismatch' })],
+      drift: [{ table: f.namespace + '.news_articles', reason: 'shape-mismatch' }],
     })
   },
 )
