@@ -320,9 +320,9 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         .flatMap(({ sql }) => sql ?? [])
         .join(' ')
         .replace(/["`]/g, '')
-      if (dialect !== 'mysql') expect(delegateSql).toContain('constraint pk_gallery_entries')
-      expect(delegateSql).toContain('constraint fk_gallery_entries')
-      expect(delegateSql).toContain('foreign key (content_key)')
+      if (dialect !== 'mysql')
+        expect(delegateSql).toContain('constraint pk_gallery_entries primary key (content_key)')
+      expect(delegateSql).toContain('constraint fk_gallery_entries foreign key (content_key)')
       expect(
         await restarted.withClient(undefined, (db) =>
           db.getDynamicModel(delegate).create({ data: { workspace: 'a', heroImage: 'image' } }),
