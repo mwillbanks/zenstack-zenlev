@@ -9,6 +9,166 @@ import { readBuiltinLintCatalog } from '../../../src/lint/catalog'
 
 const postgresUrl = process.env.ZENLEV_TEST_POSTGRES_URL
 describe.skipIf(postgresUrl === undefined)('PostgreSQL lint catalog', () => {
+  test('blocks db push when a new ZModel table has no native row security', async () => {
+    const cwd = await mkdtemp(join(import.meta.dir, '.zenlev-rls-'))
+    const schema = 'zenlev_lint_rls_' + randomUUID().replaceAll('-', '')
+    const db = new Kysely<any>({
+      dialect: new PostgresDialect({ pool: new Pool({ connectionString: postgresUrl!, max: 2 }) }),
+    })
+    try {
+      await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(db)
+      await Bun.write(
+        join(cwd, 'schema.zmodel'),
+        `
+datasource db { provider = "postgresql" schemas = ["${schema}"] }
+model Order {
+  id Int @id
+  @@map("orders")
+  @@schema("${schema}")
+}
+`,
+      )
+      const service = await createZenlev({
+        cwd,
+        adapter: createKyselyAdapter(db, 'postgresql'),
+        store: { schemaName: schema },
+        lint: { presets: [], rules: { 'zenlev/postgres/rls': ['error', { force: true }] } },
+        plugins: [lintPlugin()],
+      })
+      try {
+        const result = await service.db.push({ dropMissingTables: 'skip' })
+        expect(result.status).toBe('blocked')
+        expect(result.diagnostics?.map(({ message }) => message)).toEqual([
+          'Enable row-level security on ' + schema + '.orders.',
+          'Force row-level security on ' + schema + '.orders.',
+        ])
+      } finally {
+        await service.close()
+      }
+    } finally {
+      try {
+        await sql`DROP SCHEMA IF EXISTS ${sql.id(schema)} CASCADE`.execute(db)
+      } finally {
+        await db.destroy()
+        await rm(cwd, { recursive: true, force: true })
+      }
+    }
+  })
+
+  test('uses only contiguous plain index keys for foreign key coverage', async () => {
+    const db = new Kysely<any>({
+      dialect: new PostgresDialect({ pool: new Pool({ connectionString: postgresUrl!, max: 2 }) }),
+    })
+    const adapter = createKyselyAdapter(db, 'postgresql')
+    const schema = 'zenlev_lint_expression_' + randomUUID().replaceAll('-', '')
+    const cases = [
+      {
+        name: 'tail',
+        columns: ['parent_id'],
+        keys: "parent_id, (document ->> 'token')",
+        unique: true,
+        prefix: ['parent_id'],
+        covered: true,
+      },
+      {
+        name: 'composite_tail',
+        columns: ['parent_id', 'parent_code'],
+        keys: "parent_id, parent_code, (document ->> 'token')",
+        prefix: ['parent_id', 'parent_code'],
+        covered: true,
+      },
+      {
+        name: 'head',
+        columns: ['parent_id'],
+        keys: "(document ->> 'token'), parent_id",
+        prefix: [],
+        covered: false,
+      },
+      {
+        name: 'middle',
+        columns: ['parent_id', 'parent_code'],
+        keys: "parent_id, (document ->> 'token'), parent_code",
+        prefix: ['parent_id'],
+        covered: false,
+      },
+      {
+        name: 'included',
+        columns: ['parent_id', 'parent_code'],
+        keys: 'parent_id',
+        suffix: ' INCLUDE (parent_code)',
+        prefix: ['parent_id'],
+        covered: false,
+      },
+      {
+        name: 'partial',
+        columns: ['parent_id'],
+        keys: "parent_id, (document ->> 'token')",
+        suffix: ' WHERE parent_id IS NOT NULL',
+        prefix: ['parent_id'],
+        covered: false,
+      },
+      {
+        name: 'hash',
+        columns: ['parent_id'],
+        keys: 'parent_id',
+        method: 'hash',
+        prefix: ['parent_id'],
+        covered: false,
+      },
+    ]
+    try {
+      await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(db)
+      await sql`CREATE TABLE ${sql.id(schema, 'parents')} (parent_id bigint PRIMARY KEY, parent_code bigint, UNIQUE (parent_id, parent_code))`.execute(
+        db,
+      )
+      for (const scenario of cases) {
+        await sql`CREATE TABLE ${sql.id(schema, scenario.name)} (
+          parent_id bigint, parent_code bigint, document jsonb,
+          CONSTRAINT ${sql.id('fk_' + scenario.name)} FOREIGN KEY (${sql.join(scenario.columns.map((column) => sql.id(column)))})
+          REFERENCES ${sql.id(schema, 'parents')} (${sql.join(scenario.columns.map((column) => sql.id(column)))})
+        )`.execute(db)
+        await sql`CREATE ${sql.raw(scenario.unique ? 'UNIQUE ' : '')}INDEX ${sql.id('idx_' + scenario.name)} ON ${sql.id(schema, scenario.name)}
+          USING ${sql.raw(scenario.method ?? 'btree')} (${sql.raw(scenario.keys)})${sql.raw(scenario.suffix ?? '')}`.execute(
+          db,
+        )
+      }
+      const catalog = await readBuiltinLintCatalog({ adapter, namespaces: [schema] })
+      for (const scenario of cases) {
+        expect(catalog.nodes).toContainEqual(
+          expect.objectContaining({
+            kind: 'index',
+            table: scenario.name,
+            columns: scenario.prefix,
+            partial: scenario.name === 'partial' || scenario.name === 'hash',
+          }),
+        )
+      }
+      const result = await lintProject(
+        {
+          adapter,
+          lint: {
+            presets: [],
+            namespaces: [schema],
+            rules: { 'zenlev/keys/foreign-key-index': 'error' },
+          },
+        },
+        { live: true },
+      )
+      expect(result.diagnostics.map((diagnostic) => diagnostic.identity).sort()).toEqual(
+        cases
+          .filter((scenario) => !scenario.covered)
+          .map((scenario) => schema + '.' + scenario.name + '.fk_' + scenario.name)
+          .sort(),
+      )
+    } finally {
+      try {
+        await sql`DROP SCHEMA IF EXISTS ${sql.id(schema)} CASCADE`.execute(db)
+      } finally {
+        await db.destroy()
+      }
+    }
+  })
+
   test('reads object, policy, key, and security metadata while excluding extension members and ledger tables', async () => {
     const db = new Kysely<any>({
       dialect: new PostgresDialect({ pool: new Pool({ connectionString: postgresUrl!, max: 2 }) }),
@@ -132,7 +292,12 @@ describe.skipIf(postgresUrl === undefined)('PostgreSQL lint catalog', () => {
         expect.objectContaining({ kind: 'index', name: 'idx_children_partial', partial: true }),
       )
       expect(result.nodes).toContainEqual(
-        expect.objectContaining({ kind: 'index', name: 'idx_children_expression', partial: true }),
+        expect.objectContaining({
+          kind: 'index',
+          name: 'idx_children_expression',
+          columns: [],
+          partial: false,
+        }),
       )
       expect(result.nodes).toContainEqual(
         expect.objectContaining({ kind: 'column', table: 'parents', name: 'id', sequential: true }),

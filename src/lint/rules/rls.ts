@@ -1,4 +1,4 @@
-import type { LintNode } from '../types'
+import type { LintNode, LintRule } from '../types'
 import {
   configuredRule,
   isTrue,
@@ -160,8 +160,19 @@ const rls = defineRule('Check configured PostgreSQL native row security.', (cont
   }
 })
 
+const nativeRls: LintRule = {
+  ...rls,
+  create(context) {
+    // Exclude model declarations before activeNodes can replace physical evidence.
+    return rls.create({
+      ...context,
+      nodes: context.nodes.filter((node) => node.origin !== 'zmodel'),
+    })
+  },
+}
+
 export const rlsRules = {
-  'postgres/rls': configuredRule(rls, {
+  'postgres/rls': configuredRule(nativeRls, {
     tables: stringList,
     enabled: booleanValue,
     force: booleanValue,

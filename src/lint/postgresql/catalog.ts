@@ -153,10 +153,13 @@ export async function postgres(
       db,
       sql<{ oid: string; name: string; unique: boolean; partial: boolean; columns: string[] }>`
       SELECT i.indrelid::text AS oid, c.relname AS name, i.indisunique AS "unique",
-        (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready OR am.amname <> 'btree') AS partial,
+        (i.indpred IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready OR am.amname <> 'btree') AS partial,
         ARRAY(SELECT a.attname::text FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(num, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
-          WHERE k.ord <= i.indnkeyatts ORDER BY k.ord) AS columns
+          WHERE k.ord <= i.indnkeyatts AND NOT EXISTS (
+            SELECT 1 FROM unnest(i.indkey::smallint[]) WITH ORDINALITY preceding(num, ord)
+            WHERE preceding.ord <= k.ord AND preceding.num = 0
+          ) ORDER BY k.ord) AS columns
       FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
       JOIN pg_catalog.pg_am am ON am.oid = c.relam
       WHERE i.indrelid::text IN (${sql.join(tableOids)}) ORDER BY i.indrelid, c.relname

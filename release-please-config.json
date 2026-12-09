@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "pull-request-title-pattern": "chore: release Zenlev ${version}",
   "pull-request-header": "## Zenlev release candidate",
-  "pull-request-footer": "Before merging, review the changelog, versioned documentation, and required checks. Merging publishes the qualified package to npm through GitHub Actions.",
+  "pull-request-footer": "This commit includes the versioned changelog and website notes. Review the generated files and required checks before merging. To correct draft notes, edit [Unreleased] on the base branch.",
   "packages": {
     ".": {
       "release-type": "node",

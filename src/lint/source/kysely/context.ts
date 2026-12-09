@@ -3,7 +3,7 @@ import { identity } from '../../../identity'
 import type { LintGap, LintNode, LintSource } from '../../types'
 import { extractExpressionCalls } from '../query'
 import { identifier, keyword, tokenize, words } from '../tokens'
-import { memberName, staticString } from './ast'
+import { staticSql } from './ast'
 
 export interface BuilderContext {
   readonly dialect: string | undefined
@@ -86,16 +86,7 @@ export function expression(value: Node | undefined, context: BuilderContext): st
     const number = value.operator === '-' ? -value.argument.value : value.argument.value
     return words(tokenize(String(number), context.dialect ?? ''))
   }
-  let text: string | undefined
-  if (value?.type === 'TaggedTemplateExpression' && context.isSql(value.tag))
-    text = staticString(value.quasi)
-  if (
-    value?.type === 'CallExpression' &&
-    value.callee.type === 'MemberExpression' &&
-    memberName(value.callee) === 'raw' &&
-    context.isSql(value.callee.object)
-  )
-    text = staticString(value.arguments[0])
+  const text = staticSql(value, context.isSql)
   if (text === undefined) return
   if (!context.dialect) {
     context.gap(value!, 'SQL expression analysis requires a supported dialect.')

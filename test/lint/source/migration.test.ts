@@ -732,4 +732,83 @@ describe('migration source inspection', () => {
       'SQL expression analysis requires a supported dialect.',
     ])
   })
+
+  test('reads PostgreSQL array columns from assertions and static sql fragments', async () => {
+    const input = await migration(
+      "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.createTable('records').addColumn('domains', 'text[]' as any, c => c.notNull()).addColumn('tags', sql`varchar(32)[]`, c => c.notNull()).addColumn('ids', sql.raw('integer[]'), c => c.notNull()).addColumn('scores', sql`double precision[]`).addColumn('roles', 'text[]', c => c.notNull()).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(node(input, 'column', 'domains').type).toBe('text[]')
+    expect(node(input, 'column', 'tags').type).toBe('varchar(32)[]')
+    expect(node(input, 'column', 'ids').type).toBe('integer[]')
+    expect(node(input, 'column', 'scores').type).toBe('double precision[]')
+    expect(node(input, 'column', 'roles').type).toBe('text[]')
+    const plain = await migration(
+      "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.createTable('records').addColumn('value', sql`text`, c => c.notNull()).execute(); }",
+      'postgresql',
+    )
+    expect(plain.gaps.map(({ message }) => message)).toContain(
+      'Dynamic Kysely column definition cannot be analyzed.',
+    )
+  })
+
+  test('reads qualified PostgreSQL array types and leaves dynamic clauses opaque', async () => {
+    const body = `
+      import { sql } from 'kysely'
+      export async function up(ctx) {
+        await ctx.db.schema.createTable('records')
+          .addColumn('states', sql.raw('"App"."Status  Code"[]'))
+          .addColumn('dates', sql\`timestamp(3) with time zone []\`)
+          .addColumn('lengths', sql\`interval[]\`)
+          .addColumn('unsafe', sql\`text[] DEFAULT \${ctx.fallback}\`)
+          .execute()
+      }
+    `
+    const input = await migration(body, 'postgresql')
+    expect(node(input, 'column', 'states').type).toBe('"App"."Status  Code"[]')
+    expect(node(input, 'column', 'dates').type).toBe('timestamp(3) with time zone[]')
+    expect(node(input, 'column', 'lengths').type).toBe('interval[]')
+    expect(input.nodes.some(({ kind, name }) => kind === 'column' && name === 'unsafe')).toBe(false)
+    expect(input.gaps.map(({ message }) => message)).toEqual([
+      'Dynamic Kysely column definition cannot be analyzed.',
+    ])
+    const mysql = await migration(body, 'mysql')
+    expect(mysql.nodes.filter(({ kind }) => kind === 'column')).toEqual([])
+    expect(mysql.gaps).toHaveLength(4)
+  })
+
+  test('reports unknown createSchema modifiers and dynamic schema qualifiers', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createSchema('app').unknown().execute(); await ctx.db.schema.withSchema(ctx.namespace).createTable('records').execute(); }",
+      'postgresql',
+    )
+    expect(node(input, 'schema', 'app').identity).toBe('app')
+    expect(input.nodes.filter(({ kind }) => kind === 'table')).toEqual([])
+    expect(input.gaps.map(({ message }) => message)).toEqual([
+      'Kysely schema modifier is outside static analysis: unknown',
+      'Dynamic Kysely schema cannot be analyzed.',
+    ])
+  })
+
+  test('reads createSchema as schema evidence', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createSchema('identity').ifNotExists().execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(node(input, 'schema', 'identity')).toMatchObject({
+      action: 'create',
+      origin: 'migration',
+      identity: 'identity',
+    })
+    const dynamic = await migration(
+      'export async function up(ctx) { await ctx.db.schema.createSchema(ctx.name).execute(); }',
+      'postgresql',
+    )
+    expect(dynamic.nodes.filter(({ kind }) => kind === 'schema')).toEqual([])
+    expect(dynamic.gaps.map(({ message }) => message)).toEqual([
+      'Dynamic Kysely object identity cannot be analyzed.',
+    ])
+  })
 })

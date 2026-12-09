@@ -11,6 +11,24 @@ export function memberName(node: Node | null | undefined): string | undefined {
     return node.property.name
 }
 
+export function isRawSql(node: Node | undefined, isSql: (node: Node) => boolean): boolean {
+  return (
+    node?.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    memberName(node.callee) === 'raw' &&
+    isSql(node.callee.object)
+  )
+}
+
+export function staticSql(
+  node: Node | undefined,
+  isSql: (node: Node) => boolean,
+): string | undefined {
+  if (node?.type === 'TaggedTemplateExpression' && isSql(node.tag)) return staticString(node.quasi)
+  if (node?.type === 'CallExpression' && isRawSql(node, isSql))
+    return staticString(node.arguments[0])
+}
+
 export function chainOf(expression: Node) {
   const calls: CallExpression[] = []
   let root = expression

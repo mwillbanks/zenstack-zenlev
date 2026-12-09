@@ -1,11 +1,67 @@
-import type { CallExpression } from 'oxc-parser'
+import type { CallExpression, Node } from 'oxc-parser'
 import { serialType } from '../tokens'
 import { constraint, emit, expression, sequentialDefault, type BuilderContext } from './context'
-import { methodOf, modifierCalls, qualified, staticString, strings } from './ast'
+import { methodOf, modifierCalls, qualified, staticSql, staticString, strings } from './ast'
+
+const typeIdentifier = /(?:[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|"(?:[^"]|"")+")/
+const typeName =
+  typeIdentifier.source +
+  '(?:\\.' +
+  typeIdentifier.source +
+  ')?' +
+  '|double precision|(?:character|char|bit) varying|national (?:character|char)(?: varying)?'
+const typeModifier = /\([+-]?\d+(?:,[+-]?\d+)?\)/
+const postgresArrayType = new RegExp(
+  '^(?:(?:' +
+    typeName +
+    ')(?:' +
+    typeModifier.source +
+    ')?' +
+    '|(?:time|timestamp)(?:' +
+    typeModifier.source +
+    ')? (?:with|without) time zone' +
+    '|interval (?:year(?: to month)?|month|day(?: to (?:hour|minute|second))?|hour(?: to (?:minute|second))?|minute(?: to second)?|second)(?:' +
+    typeModifier.source +
+    ')?)' +
+    '(?:\\[\\d*\\])+$',
+  'i',
+)
+
+function unwrap(node: Node | undefined): Node | undefined {
+  let current = node
+  while (
+    current &&
+    (current.type === 'ChainExpression' ||
+      current.type === 'TSNonNullExpression' ||
+      current.type === 'TSAsExpression' ||
+      current.type === 'TSSatisfiesExpression' ||
+      current.type === 'TSTypeAssertion' ||
+      current.type === 'ParenthesizedExpression')
+  )
+    current = current.expression
+  return current
+}
+
+function columnType(argument: Node | undefined, context: BuilderContext): string | undefined {
+  const node = unwrap(argument)
+  const literal = staticString(node)
+  if (literal !== undefined) return literal
+  if (context.dialect && context.dialect !== 'postgresql') return
+  const fragment = staticSql(node, context.isSql)
+  if (fragment === undefined) return
+  const compact = fragment
+    .trim()
+    .replace(
+      /"(?:[^"]|"")*"|\s*([,(.[\]])\s*|\s*(\))|\s+/g,
+      (match, punctuation: string | undefined, close: string | undefined) =>
+        match.startsWith('"') ? match : (punctuation ?? close ?? ' '),
+    )
+  return postgresArrayType.test(compact) ? compact : undefined
+}
 
 function addColumn(call: CallExpression, context: BuilderContext): void {
   const name = staticString(call.arguments[0])
-  const type = staticString(call.arguments[1])
+  const type = columnType(call.arguments[1], context)
   if (!name || !type) {
     context.gap(call, 'Dynamic Kysely column definition cannot be analyzed.')
     return

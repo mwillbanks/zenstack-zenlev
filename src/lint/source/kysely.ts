@@ -83,7 +83,8 @@ export function readKyselyBuilder(
     const first = chain[0]
     if (!first) return false
     const method = methodOf(first)
-    if (!['createTable', 'dropTable', 'createIndex', 'dropIndex'].includes(method)) return false
+    if (!['createTable', 'dropTable', 'createIndex', 'dropIndex', 'createSchema'].includes(method))
+      return false
     const objectName = staticString(first.arguments[0])
     if (!objectName) {
       gap(first, 'Dynamic Kysely object identity cannot be analyzed.')
@@ -120,6 +121,18 @@ export function readKyselyBuilder(
           ...[table?.name, target.name].filter((part): part is string => !!part),
         ),
         action: 'drop',
+      })
+    } else if (method === 'createSchema') {
+      for (const call of chain.slice(1)) {
+        const modifier = methodOf(call)
+        if (modifier !== 'ifNotExists')
+          gap(call, 'Kysely schema modifier is outside static analysis: ' + modifier)
+      }
+      emit(context, 'schema', objectName, {
+        table: undefined,
+        schema: undefined,
+        identity: identity(undefined, objectName),
+        action: 'create',
       })
     } else {
       emit(context, 'table', target.name, {

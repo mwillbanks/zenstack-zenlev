@@ -429,4 +429,46 @@ model User {
       result.unsupported.find((item) => item.source.path.endsWith('shared.zmodel')),
     ).toBeDefined()
   })
+
+  test('keeps an explicit self one-to-many and still reports a self many-to-many', async () => {
+    await write(
+      'schema.zmodel',
+      schema(
+        'postgresql',
+        `
+model Organization {
+  id String @id
+  parentOrganizationId String? @map("organization_id")
+  parent Organization? @relation("OrganizationTree", fields: [parentOrganizationId], references: [id])
+  children Organization[] @relation("OrganizationTree")
+  @@map("organizations")
+}
+`,
+      ),
+    )
+    const tree = await loadSchemaModel({ cwd })
+    expect(tree.unsupported.map((item) => item.code)).not.toContain('IMPLICIT_MANY_TO_MANY')
+    expect(tree.tables[0]?.foreignKeys).toEqual([
+      expect.objectContaining({
+        columns: ['organization_id'],
+        targetTable: 'organizations',
+        targetColumns: ['id'],
+      }),
+    ])
+    await write(
+      'schema.zmodel',
+      schema(
+        'postgresql',
+        `
+model Person {
+  id String @id
+  friends Person[] @relation("Friends")
+  friendOf Person[] @relation("Friends")
+}
+`,
+      ),
+    )
+    const friends = await loadSchemaModel({ cwd })
+    expect(friends.unsupported.map((item) => item.code)).toContain('IMPLICIT_MANY_TO_MANY')
+  })
 })
