@@ -1,0 +1,19 @@
+README.md
+  s_d020cbad41708c::t_15fefed16a98ff 127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ff2bba12dd871fe14dea6611432eb203c6cd5231",
+  "prompts": {},
+  "sessions": {
+    "s_d020cbad41708c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25733-74c0-7fd3-840b-6203e92f2691",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
