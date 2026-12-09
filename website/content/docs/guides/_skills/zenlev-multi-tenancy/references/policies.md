@@ -10,16 +10,20 @@ Declare the shape of `auth()` in ZModel so policy rules can reference it:
 ```
 type Auth {
   userId            String @id
-  organizationId    String
+  organizationId    String?
   organizationRole  String?
   @@auth
 }
 ```
 
+`organizationId` is optional (`String?`) because better-auth's
+`session.activeOrganizationId` can be `null` — a user with no active organization is a
+legitimate state. Do not declare it non-nullable.
+
 ## Model policies
 
 Make the tenant column non-nullable and deny rows that are outside the tenant —
-including rows with a NULL tenant column, which would otherwise slip through:
+including rows with a NULL tenant column, and a request with no active organization:
 
 ```
 model Todo {
@@ -27,13 +31,21 @@ model Todo {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   organizationId  String        @default(auth().organizationId) @map("organization_id")
 
-  @@deny ('all', organizationId == null || auth().organizationId != organizationId)
+  @@deny ('all', auth().organizationId == null || organizationId == null || auth().organizationId != organizationId)
   @@allow ('all', auth().userId == ownerId || auth().organizationRole == 'owner' || auth().organizationRole == 'admin')
 }
 ```
 
-The null check is required: `auth().organizationId != organizationId` evaluates to
-NULL when the column is NULL, and the row would slip past the deny rule.
+The null checks are required:
+
+- `auth().organizationId == null` — the request has no active organization. The deny
+  rule fires, so the row is never reachable — do not fall through to an allow rule.
+- `organizationId == null` — the row has no tenant. `auth().organizationId !=
+organizationId` evaluates to NULL for such a row, which would not deny it. The
+  explicit check closes the gap.
+
+The `@default(auth().organizationId)` also yields NULL for an org-less request — the
+denial above is the only correct outcome there.
 
 ## Querying
 
@@ -53,6 +65,10 @@ does **not** satisfy the post-update check — add an explicit post-update allow
 @@deny ('post-update', before().organizationId != organizationId)
 ```
 
+With a nullable `auth().organizationId`, `auth().organizationId == organizationId` is
+FALSE for an org-less request, so the allow never fires there — the update is denied,
+which is correct.
+
 ## Field-level policies
 
 Per-field control with `@allow`/`@deny` on fields (read/update only; cannot be
@@ -61,7 +77,7 @@ defined on relation or computed fields):
 ```
 model Todo {
   ...
-  organizationId  String  @deny ('update', auth().organizationId != organizationId)
+  organizationId  String?  @deny ('update', auth().organizationId == null || auth().organizationId != organizationId)
 }
 ```
 

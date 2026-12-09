@@ -32,7 +32,9 @@ let policy
 export function withPolicy() {
   if (policy) return policy
   // `dangerouslyAllowRawSql` is required for the SET LOCAL setter in the RLS plugin
-  // (references/rls-and-fallback.md); keep raw SQL restricted to that trusted path.
+  // (references/rls-and-fallback.md). It applies to EVERY query on the policy client —
+  // not just the RLS plugin's trusted setter — so raw SQL must never run through
+  // `policy` outside `$withRLSScope`. Keep raw SQL restricted to that trusted path.
   policy = core.$use(new PolicyPlugin({ dangerouslyAllowRawSql: true })).$use(withRLSPlugin()) // see references/rls-and-fallback.md
   return policy
 }
@@ -71,7 +73,9 @@ export function withPolicy() {
 ## Gotchas
 
 - Raw SQL (`$queryRaw`, `$executeRaw`, the `sql` tag) bypasses access control entirely —
-  never use it for tenant data.
+  never use it for tenant data. With `dangerouslyAllowRawSql: true` on the policy
+  client, raw SQL is reachable on every query through that client, not just inside
+  `$withRLSScope` — do not use it outside the trusted scope setter.
 - RLS is for tenant/organization isolation, not for every user boundary. Keep Access
   Policies as the enforcement layer.
 - Admins and platform/management tenants bypass RLS by design; do not let platform

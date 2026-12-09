@@ -7,7 +7,7 @@ Use the ZenStack adapter so better-auth talks to the same ORM the app uses:
 ```ts
 import { betterAuth } from 'better-auth'
 import { zenstackAdapter } from '@zenstackhq/better-auth'
-import { db } from './db'
+import { db } from './db' // the core client — better-auth writes to its own tables, not tenant data
 
 export const auth = betterAuth({
   database: zenstackAdapter(db, { provider: 'postgresql' }),
@@ -81,28 +81,56 @@ fields, then map the session to a user context:
 
 ```ts
 export async function userContextFromRequest(headers: Headers) {
-  const { session } = await auth.api.getSession({ headers })
+  // Store the response first — getSession can return null, and reading
+  // response.session before the null check throws.
+  const response = await auth.api.getSession({ headers })
+  if (!response) return null
+  const session = response.session
   if (!session) return null
 
-  const organizationId = session.activeOrganizationId
-  const org = await auth.api.getFullOrganization({ headers })
-  const organizationRole = org?.members.find((m) => m.userId === session.userId)?.role
+  const organizationId = session.activeOrganizationId // may be null
 
-  const userContext = {
+  // Skip the lookup entirely when no organization is active — a null
+  // organizationId is a legitimate state, not an error.
+  if (!organizationId) {
+    return {
+      userId: session.userId,
+      organizationId: null,
+      organizationRole: null,
+    }
+  }
+
+  // Pass the captured organizationId explicitly so org id and role come from
+  // the same organization — reading the active organization again would race
+  // a concurrent active-organization switch.
+  const org = await auth.api.getFullOrganization({
+    query: { organizationId },
+    headers,
+  })
+  const organizationRole = org?.members.find((m) => m.userId === session.userId)?.role ?? null
+
+  return {
     userId: session.userId,
     organizationId,
     organizationRole,
   }
-  return userContext
 }
 
 // Per request: build the auth-scoped client from the session — never cache it.
+// Build it from the policy-enabled client so Access Policies enforce scoping.
 export async function authenticatedDb(headers: Headers) {
   const userContext = await userContextFromRequest(headers)
   if (!userContext) return null
-  return db.$setAuth(userContext)
+  const policy = withPolicy() // core + PolicyPlugin (+ RLS plugin), kept in the singleton
+  return policy.$setAuth(userContext)
 }
 ```
+
+`authenticatedDb` builds the request client from `withPolicy()` — the policy-enabled
+client — not a core-only `db`. Without `PolicyPlugin`, `$setAuth` does nothing and
+access control is not enforced. The adapter stays wired to the core client (see the
+adapter example above): better-auth writes to its own tables, which are not
+tenant-scoped data.
 
 Run the better-auth CLI (`auth@latest generate` or `migrate`) for the database schema,
 then push the matching ZModel changes through the ZenStack migration workflow.

@@ -75,6 +75,47 @@ test('stages valid skills and bundled scripts at the package version', async () 
       ].join('\n'),
     )
     await expect(prepareSkills(root)).rejects.toThrow('references missing reference file')
+
+    // A link with a leading ./ prefix and an anchor must pass staging.
+    await Bun.write(
+      markdown,
+      [
+        '---',
+        'name: zenlev-example',
+        'description: Use when checking the fixture.',
+        'metadata:',
+        '  library: "@mwillbanks/zenstack-zenlev"',
+        '  type: core',
+        '---',
+        '# Example',
+        '',
+        'See [the guide](./references/guide.md#section).',
+        '',
+      ].join('\n'),
+    )
+    await prepareSkills(root)
+
+    // A non-.md file under references/ must fail staging.
+    await Bun.write(join(references, 'notes.txt'), 'not markdown\n')
+    await Bun.write(
+      markdown,
+      [
+        '---',
+        'name: zenlev-example',
+        'description: Use when checking the fixture.',
+        'metadata:',
+        '  library: "@mwillbanks/zenstack-zenlev"',
+        '  type: core',
+        '---',
+        '# Example',
+        '',
+        'See [the guide](references/guide.md).',
+        '',
+      ].join('\n'),
+    )
+    await expect(prepareSkills(root)).rejects.toThrow(
+      'Expected a regular .md skill reference file: notes.txt',
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }

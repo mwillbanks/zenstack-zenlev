@@ -111,22 +111,36 @@ async function main(): Promise<void> {
     const rule = rules['zenlev/postgres/rls'] ?? rules['postgres/rls']
     if (rule !== undefined) {
       fullConfig = true
-      const ruleValue = Array.isArray(rule) ? rule : [rule]
-      const first = ruleValue[0]
-      const second = ruleValue[1]
-      if (typeof first === 'string') {
+      if (Array.isArray(rule)) {
+        if (rule.length !== 2) {
+          throw new Error(
+            'zenlev/postgres/rls rule must be ["severity", options] with exactly two entries.',
+          )
+        }
+        const [first, second] = rule
+        if (typeof first !== 'string') {
+          throw new Error(
+            'zenlev/postgres/rls rule must be ["severity", options] with exactly two entries.',
+          )
+        }
         severity = first
-        if (ruleValue.length === 1) options = {}
-        else if (isObject(second)) options = second as Options
-        else throw new Error('Rule options must be an object.')
+        if (!isObject(second)) {
+          throw new Error('Rule options must be an object.')
+        }
+        options = second as Options
+      } else if (typeof rule === 'string') {
+        severity = rule
+        options = {}
       } else {
-        throw new Error('Rule must be ["severity", options] or "severity".')
+        throw new Error(
+          'zenlev/postgres/rls rule must be ["severity", options] with exactly two entries.',
+        )
       }
     }
   } else if (isObject(parsed)) {
     options = parsed as Options
   }
-  if (!options) throw new Error('No postgres/rls rule configuration found.')
+  if (!options) throw new Error('No zenlev/postgres/rls rule configuration found.')
 
   if (fullConfig && severity !== undefined) {
     if (severity === 'off') {
