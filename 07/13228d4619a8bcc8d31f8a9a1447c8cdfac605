@@ -1,0 +1,19 @@
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_4911614e777662 181-245,247,251-302,306,322,414-435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0713228d4619a8bcc8d31f8a9a1447c8cdfac605",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
