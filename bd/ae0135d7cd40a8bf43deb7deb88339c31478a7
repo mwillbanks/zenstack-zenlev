@@ -1,0 +1,21 @@
+website/content/docs/guides/_skills/zenlev-multi-tenancy/evals/evals.json
+  s_51eea6f390deee::t_5a4e276da0b7f5 1-36
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/better-auth-setup.md
+  s_51eea6f390deee::t_dc3a06d3eb86b8 1-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bdae0135d7cd40a8bf43deb7deb88339c31478a7",
+  "prompts": {},
+  "sessions": {
+    "s_51eea6f390deee": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "1d0ffd3e-0e58-4cb2-b393-0d6ef4171d07",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
