@@ -1,0 +1,19 @@
+test/integration/dynamic-models.test.ts
+  s_6afcccd6073775::t_61abc55231dfc4 181-204,374,377,428,469-473,510-513,530,535
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "393eef8b3b0db696d3e8575f26a26608109f1286",
+  "prompts": {},
+  "sessions": {
+    "s_6afcccd6073775": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a258b6-4e7e-7892-980f-11d65deec744",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
