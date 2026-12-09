@@ -40,7 +40,12 @@ twoFactor({
     user: {
       fields: {
         twoFactorEnabled: 'two_factor_enabled',
+      },
+    },
+    twoFactor: {
+      fields: {
         secret: 'two_factor_secret',
+        backupCodes: 'two_factor_backup_codes',
       },
     },
   },
@@ -75,17 +80,28 @@ Enable the Organization plugin, run the CLI to generate the additional models an
 fields, then map the session to a user context:
 
 ```ts
-const { session } = await auth.api.getSession({ headers: await headers() })
-const organizationId = session.activeOrganizationId
-const org = await auth.api.getFullOrganization({ headers: reqHeaders })
-const organizationRole = org?.members.find((m) => m.userId === session.userId)?.role
+export async function userContextFromRequest(headers: Headers) {
+  const { session } = await auth.api.getSession({ headers })
+  if (!session) return null
 
-const userContext = {
-  userId: session.userId,
-  organizationId,
-  organizationRole,
+  const organizationId = session.activeOrganizationId
+  const org = await auth.api.getFullOrganization({ headers })
+  const organizationRole = org?.members.find((m) => m.userId === session.userId)?.role
+
+  const userContext = {
+    userId: session.userId,
+    organizationId,
+    organizationRole,
+  }
+  return userContext
 }
-const userDb = authDb.$setAuth(userContext)
+
+// Per request: build the auth-scoped client from the session — never cache it.
+export async function authenticatedDb(headers: Headers) {
+  const userContext = await userContextFromRequest(headers)
+  if (!userContext) return null
+  return db.$setAuth(userContext)
+}
 ```
 
 Run the better-auth CLI (`auth@latest generate` or `migrate`) for the database schema,

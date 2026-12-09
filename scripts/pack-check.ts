@@ -22,43 +22,36 @@ const sqlParsers = {
 } as const
 const planScript = 'skills/zenlev-deployment-planning/scripts/check-plan.ts'
 
-// Expected published skill files: SKILL.md plus any staged scripts and references.
-async function publishedSkillEntries(): Promise<string[]> {
+// Expected published skill files, pinned explicitly so an unintended file in
+// scripts/ or references/ fails the check instead of being silently published.
+const expectedSkillFiles: Record<string, string[]> = {
+  'zenlev-deployment-planning': ['SKILL.md', 'scripts/check-plan.ts'],
+  'zenlev-linting': ['SKILL.md'],
+  'zenlev-migration-authoring': ['SKILL.md'],
+  'zenlev-multi-tenancy': [
+    'SKILL.md',
+    'scripts/check-rls.ts',
+    'references/better-auth-setup.md',
+    'references/lint-and-verify.md',
+    'references/policies.md',
+    'references/rls-and-fallback.md',
+  ],
+  'zenlev-plugin-authoring': ['SKILL.md'],
+  'zenlev-recovery': ['SKILL.md'],
+  'zenlev-schema-diff': ['SKILL.md'],
+  'zenlev-setup': ['SKILL.md'],
+}
+
+function publishedSkillEntries(): string[] {
   const entries: string[] = []
   for (const name of skillNames) {
-    const directory = resolve(root, 'website/content/docs/guides/_skills', name)
-    entries.push('skills/' + name + '/SKILL.md')
-    for (const subdirectory of ['scripts', 'references']) {
-      const absolute = resolve(directory, subdirectory)
-      const list = await walk(absolute, '')
-      for (const file of list) {
-        entries.push('skills/' + name + '/' + subdirectory + '/' + file)
-      }
-    }
+    const files = expectedSkillFiles[name]
+    assert(files, 'Missing pinned expectations for ' + name)
+    for (const file of files) entries.push('skills/' + name + '/' + file)
   }
   return entries
 }
 
-async function walk(directory: string, prefix: string): Promise<string[]> {
-  const { readdir } = await import('node:fs/promises')
-  const entries = await readdir(directory, { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    },
-  )
-  const files: string[] = []
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
-    const relative = prefix ? prefix + '/' + entry.name : entry.name
-    const absolute = resolve(directory, entry.name)
-    if (entry.isDirectory()) {
-      files.push(...(await walk(absolute, relative)))
-    } else if (entry.isFile()) {
-      files.push(relative)
-    }
-  }
-  return files.sort()
-}
 const intentCli = resolve(root, 'node_modules/@tanstack/intent/dist/cli.mjs')
 type SkillCatalog = {
   skills: { use: string; packageName: string; packageVersion: string; skillName: string }[]
@@ -107,7 +100,7 @@ try {
   const archive = packed[0]!
   assert.equal(archive.filename, basename(archive.filename), 'Pack output must be a filename')
   const published = new Set(archive.files.map((file) => file.path))
-  const expected = await publishedSkillEntries()
+  const expected = publishedSkillEntries()
   for (const required of [
     'dist/index.js',
     'dist/index.d.ts',

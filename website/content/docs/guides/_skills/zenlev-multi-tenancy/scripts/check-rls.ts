@@ -1,16 +1,17 @@
 #!/usr/bin/env bun
 /**
- * Validates a `postgres/rls` lint rule configuration for RLS-backed tenant isolation.
+ * Validates the `zenlev/postgres/rls` lint rule configuration for RLS-backed tenant isolation.
  *
  * Input (JSON file path or stdin):
- *   - the full zenlev lint config (`{ "lint": { "rules": { "postgres/rls": ["error", options] } } }`)
+ *   - the full zenlev lint config (`{ "lint": { "rules": { "zenlev/postgres/rls": ["error", options] } } }`),
+ *     or the same shape with the bare `postgres/rls` key
  *   - or just the rule options object (`{ "enabled": true, ... }`)
  *
  * Output (stdout, JSON):
  *   { "status": "ok" | "gaps", "missing": ["..."], "unchecked": ["..."], "verdict": "..." }
  *
  * Exit codes:
- *   0  configuration enables the required RLS options
+ *   0  configuration enables the required RLS options at error severity
  *   1  configuration is present but misses required options
  *   2  input could not be parsed or the rule is missing
  */
@@ -22,97 +23,170 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const required = {
-  tables: (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === 'string'),
-  enabled: (v: unknown) => v === true,
-  force: (v: unknown) => v === true,
-  explicitWriteCheck: (v: unknown) => v === true,
-  explicitUsing: (v: unknown) => v === true,
-  noBroad: (v: unknown) => v === true,
-  defaultDeny: (v: unknown) => v === true,
-  allowedRoles: (v: unknown) => Array.isArray(v) && v.length > 0,
-  roles: (v: unknown) => Array.isArray(v) && v.length > 0,
-  commands: (v: unknown) =>
-    Array.isArray(v) && ['select', 'insert', 'update', 'delete'].every((c) => v.includes(c)),
-} as const
-
-const [argument, extra] = Bun.argv.slice(2)
-if (argument === '--help') {
-  console.log('Usage: bun check-rls.ts [CONFIG_JSON|-]')
-  console.log(
-    'Validates the postgres/rls lint rule configuration. Exit 0 = ok, 1 = gaps, 2 = invalid input.',
+function uniqueStrings(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => typeof item === 'string' && item.length > 0) &&
+    new Set(value).size === value.length
   )
-  console.log(
-    'Input is a JSON file or stdin with the full lint config or just the rule options object.',
+}
+
+function optionalStringArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'string') &&
+    new Set(value).size === value.length
   )
-  console.log('Exit 2 means the input could not be parsed or the rule is missing.')
-  process.exit(0)
-} else {
-  try {
-    if (extra !== undefined || (argument?.startsWith('--') ?? false)) {
-      throw new Error('Expected a JSON file or stdin. Use --help for usage.')
-    }
-    const input =
-      argument && argument !== '-' ? await Bun.file(argument).text() : await Bun.stdin.text()
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(input)
-    } catch (error) {
-      throw new Error(
-        'Expected JSON input: ' + (error instanceof Error ? error.message : String(error)),
-      )
-    }
+}
 
-    let options: Options | undefined
-    if (isObject(parsed) && isObject(parsed.lint) && isObject(parsed.lint.rules)) {
-      const rule = (parsed.lint.rules as Record<string, unknown>)['postgres/rls']
-      if (Array.isArray(rule) && isObject(rule[1])) options = rule[1] as Options
-      else if (Array.isArray(rule) && isObject(rule[0])) options = rule[0] as Options
-    } else if (isObject(parsed)) {
-      options = parsed as Options
-    }
-    if (!options) throw new Error('No postgres/rls rule configuration found.')
+const commandValues = ['select', 'insert', 'update', 'delete']
 
-    const missing: string[] = []
-    const unchecked: string[] = []
-    for (const [key, check] of Object.entries(required)) {
-      const requiredOption = key !== 'tables'
-      if (!(key in options)) {
-        if (requiredOption) missing.push(key)
-        continue
-      }
-      if (!check(options[key])) missing.push(key + ' (invalid)')
-    }
-    for (const key of Object.keys(options)) {
-      if (!(key in required)) unchecked.push(key)
-    }
+function commandsValue(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'string' && commandValues.includes(item)) &&
+    new Set(value).size === value.length &&
+    commandValues.every((command) => value.includes(command))
+  )
+}
 
-    const status = missing.length === 0 && unchecked.length === 0 ? 'ok' : 'gaps'
-    const reasons: string[] = []
-    if (missing.length > 0)
-      reasons.push('Missing or invalid required options: ' + missing.join(', '))
-    if (unchecked.length > 0)
-      reasons.push('Unrecognized options (check for typos): ' + unchecked.join(', '))
+// Required for the documented setup: explicit predicates, forced RLS, and coverage.
+const required: Record<string, (v: unknown) => boolean> = {
+  enabled: (v) => v === true,
+  force: (v) => v === true,
+  explicitWriteCheck: (v) => v === true,
+  explicitUsing: (v) => v === true,
+  noBroad: (v) => v === true,
+  allowedRoles: (v) => uniqueStrings(v),
+  roles: (v) => uniqueStrings(v),
+  commands: (v) => commandsValue(v),
+}
+
+// Optional keys the rule schema accepts. `tables` is optional in the docs.
+const optional: Record<string, (v: unknown) => boolean> = {
+  tables: optionalStringArray,
+  include: optionalStringArray,
+  exclude: optionalStringArray,
+  kinds: optionalStringArray,
+  defaultDeny: (v) => v === false,
+}
+
+function report(status: 'ok' | 'gaps', missing: string[], unchecked: string[], verdict: string) {
+  console.log(JSON.stringify({ status, missing, unchecked, verdict }, null, 2))
+}
+
+async function main(): Promise<void> {
+  const [argument, extra] = Bun.argv.slice(2)
+  if (argument === '--help') {
+    console.log('Usage: bun check-rls.ts [CONFIG_JSON|-]')
     console.log(
-      JSON.stringify(
-        {
-          status,
-          missing,
-          unchecked,
-          verdict:
-            status === 'ok'
-              ? 'postgres/rls is configured with the required options.'
-              : reasons.join(' '),
-        },
-        null,
-        2,
-      ),
+      'Validates the zenlev/postgres/rls lint rule configuration. Exit 0 = ok, 1 = gaps, 2 = invalid input.',
     )
-    process.exitCode = status === 'ok' ? 0 : 1
-  } catch (error) {
-    console.error(
-      'Cannot check RLS config: ' + (error instanceof Error ? error.message : String(error)),
+    console.log(
+      'Input is a JSON file or stdin with the full lint config or just the rule options object.',
     )
-    process.exitCode = 2
+    console.log('Exit 2 means the input could not be parsed or the rule is missing.')
+    process.exit(0)
   }
+  if (extra !== undefined || (argument?.startsWith('--') ?? false)) {
+    throw new Error('Expected a JSON file or stdin. Use --help for usage.')
+  }
+  const input =
+    argument && argument !== '-' ? await Bun.file(argument).text() : await Bun.stdin.text()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(input)
+  } catch (error) {
+    throw new Error(
+      'Expected JSON input: ' + (error instanceof Error ? error.message : String(error)),
+    )
+  }
+
+  let options: Options | undefined
+  let severity: string | undefined
+  let fullConfig = false
+  if (isObject(parsed) && isObject(parsed.lint) && isObject(parsed.lint.rules)) {
+    const rules = parsed.lint.rules as Record<string, unknown>
+    const rule = rules['zenlev/postgres/rls'] ?? rules['postgres/rls']
+    if (rule !== undefined) {
+      fullConfig = true
+      const ruleValue = Array.isArray(rule) ? rule : [rule]
+      const first = ruleValue[0]
+      const second = ruleValue[1]
+      if (typeof first === 'string') {
+        severity = first
+        if (ruleValue.length === 1) options = {}
+        else if (isObject(second)) options = second as Options
+        else throw new Error('Rule options must be an object.')
+      } else {
+        throw new Error('Rule must be ["severity", options] or "severity".')
+      }
+    }
+  } else if (isObject(parsed)) {
+    options = parsed as Options
+  }
+  if (!options) throw new Error('No postgres/rls rule configuration found.')
+
+  if (fullConfig && severity !== undefined) {
+    if (severity === 'off') {
+      report('gaps', ['severity is "off"'], [], 'The rule is disabled.')
+      process.exitCode = 1
+      return
+    }
+    if (severity !== 'error' && severity !== 'warn') {
+      throw new Error('Invalid severity: ' + JSON.stringify(severity))
+    }
+    if (severity === 'warn') {
+      report(
+        'gaps',
+        ['severity must be "error", not "warn"'],
+        [],
+        'The rule must be enabled at error severity.',
+      )
+      process.exitCode = 1
+      return
+    }
+  }
+
+  const missing: string[] = []
+  const unchecked: string[] = []
+  for (const [key, check] of Object.entries(required)) {
+    if (!Object.hasOwn(options, key)) {
+      missing.push(key)
+      continue
+    }
+    if (!check(options[key])) missing.push(key + ' (invalid)')
+  }
+  for (const key of Object.keys(options)) {
+    if (Object.hasOwn(optional, key)) {
+      if (!optional[key]!(options[key])) missing.push(key + ' (invalid)')
+      continue
+    }
+    if (!Object.hasOwn(required, key)) unchecked.push(key)
+  }
+
+  const status = missing.length === 0 && unchecked.length === 0 ? 'ok' : 'gaps'
+  const reasons: string[] = []
+  if (missing.length > 0) reasons.push('Missing or invalid required options: ' + missing.join(', '))
+  if (unchecked.length > 0)
+    reasons.push('Unrecognized options (check for typos): ' + unchecked.join(', '))
+  report(
+    status,
+    missing,
+    unchecked,
+    status === 'ok'
+      ? 'zenlev/postgres/rls is configured with the required options.'
+      : reasons.join(' '),
+  )
+  process.exitCode = status === 'ok' ? 0 : 1
+}
+
+try {
+  await main()
+} catch (error) {
+  console.error(
+    'Cannot check RLS config: ' + (error instanceof Error ? error.message : String(error)),
+  )
+  process.exitCode = 2
 }

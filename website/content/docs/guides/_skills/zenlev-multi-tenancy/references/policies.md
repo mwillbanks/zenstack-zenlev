@@ -10,7 +10,7 @@ Declare the shape of `auth()` in ZModel so policy rules can reference it:
 ```
 type Auth {
   userId            String @id
-  organizationId    String?
+  organizationId    String
   organizationRole  String?
   @@auth
 }
@@ -18,18 +18,22 @@ type Auth {
 
 ## Model policies
 
-Tenant boundary with `@@deny`, then owner/admin access with `@@allow`:
+Make the tenant column non-nullable and deny rows that are outside the tenant —
+including rows with a NULL tenant column, which would otherwise slip through:
 
 ```
 model Todo {
   ...
-  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  organizationId  String?      @default(auth().organizationId)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId  String        @default(auth().organizationId) @map("organization_id")
 
-  @@deny ('all', auth().organizationId != organizationId)
+  @@deny ('all', organizationId == null || auth().organizationId != organizationId)
   @@allow ('all', auth().userId == ownerId || auth().organizationRole == 'owner' || auth().organizationRole == 'admin')
 }
 ```
+
+The null check is required: `auth().organizationId != organizationId` evaluates to
+NULL when the column is NULL, and the row would slip past the deny rule.
 
 ## Querying
 
@@ -39,14 +43,15 @@ the `sql` tag) bypasses access control entirely — never use it for tenant data
 
 ## Post-update rules
 
-Conditions that must hold after an update — use `before()` for the pre-update entity:
+Conditions that must hold after an update — use `before()` for the pre-update entity.
+A deny-only post-update rule is not enough: when any post-update rule exists, at
+least one `@@allow` must evaluate true for the update to succeed. `@@allow ('all', ...)`
+does **not** satisfy the post-update check — add an explicit post-update allow:
 
 ```
+@@allow ('post-update', auth().organizationId == organizationId && before().organizationId == organizationId)
 @@deny ('post-update', before().organizationId != organizationId)
 ```
-
-If any post-update rule exists, at least one `@@allow` must evaluate true for the
-update to succeed.
 
 ## Field-level policies
 
@@ -56,7 +61,7 @@ defined on relation or computed fields):
 ```
 model Todo {
   ...
-  organizationId  String?  @deny ('update', auth().organizationId != organizationId)
+  organizationId  String  @deny ('update', auth().organizationId != organizationId)
 }
 ```
 

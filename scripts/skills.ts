@@ -41,7 +41,10 @@ async function collectFiles(directory: string, prefix: string): Promise<string[]
     if (entry.isDirectory()) {
       files.push(...(await collectFiles(absolute, relative)))
     } else {
-      assert(details.isFile(), 'Expected a regular skill reference file: ' + relative)
+      assert(
+        details.isFile() && entry.name.endsWith('.md'),
+        'Expected a regular .md skill reference file: ' + relative,
+      )
       files.push(relative)
     }
   }
@@ -61,33 +64,33 @@ async function loadSkills(root: string): Promise<Skill[]> {
         entry.isDirectory() && entry.name.length <= 64 && skillName.test(entry.name),
         'Invalid skill directory: ' + entry.name,
       )
-      const file = `${skillDirectory}/${entry.name}/SKILL.md`
-      const source = await read(root, file)
+      const skillFile = `${skillDirectory}/${entry.name}/SKILL.md`
+      const source = await read(root, skillFile)
       const manifest = frontmatter.exec(source)?.[1]
-      assert(manifest, file + ' needs YAML frontmatter')
+      assert(manifest, skillFile + ' needs YAML frontmatter')
       const data = Bun.YAML.parse(manifest) as Record<string, unknown> | null
       assert(
         data && Object.keys(data).every((key) => skillFields.has(key)),
-        file + ' contains unsupported Agent Skills frontmatter',
+        skillFile + ' contains unsupported Agent Skills frontmatter',
       )
-      assert(data.name === entry.name, file + ' must match its directory name')
+      assert(data.name === entry.name, skillFile + ' must match its directory name')
       assert(
         typeof data.description === 'string' &&
           data.description.trim() &&
           data.description.length <= 1024,
-        file + ' needs a description of 1–1024 characters',
+        skillFile + ' needs a description of 1–1024 characters',
       )
       assert(
         data.compatibility === undefined ||
           (typeof data.compatibility === 'string' &&
             data.compatibility.trim() &&
             data.compatibility.length <= 500),
-        file + ' needs a compatibility statement of 1–500 characters when present',
+        skillFile + ' needs a compatibility statement of 1–500 characters when present',
       )
       for (const field of ['license', 'allowed-tools']) {
         assert(
           data[field] === undefined || typeof data[field] === 'string',
-          file + ' needs a string for ' + field,
+          skillFile + ' needs a string for ' + field,
         )
       }
       const metadata = data.metadata as Record<string, unknown> | undefined
@@ -96,11 +99,18 @@ async function loadSkills(root: string): Promise<Skill[]> {
           typeof metadata === 'object' &&
           !Array.isArray(metadata) &&
           Object.values(metadata).every((value) => typeof value === 'string'),
-        file + ' must use string-valued metadata',
+        skillFile + ' must use string-valued metadata',
       )
-      assert(metadata.library === '@mwillbanks/zenstack-zenlev', file + ' must name the package')
-      assert(metadata.library_version === undefined, file + ' must let staging set the version')
-      assert(/^metadata:\n/m.test(manifest), file + ' must use block metadata')
+      assert(
+        metadata.library === '@mwillbanks/zenstack-zenlev',
+        skillFile + ' must name the package',
+      )
+      assert(
+        metadata.library_version === undefined,
+        skillFile + ' must let staging set the version',
+      )
+      assert(/^metadata:\n/m.test(manifest), skillFile + ' must use block metadata')
+
       const scriptsDirectory = join(directory, entry.name, 'scripts')
       const details = await lstat(scriptsDirectory).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error
@@ -119,6 +129,7 @@ async function loadSkills(root: string): Promise<Skill[]> {
           scripts.push(script.name)
         }
       }
+
       const referencesDirectory = join(directory, entry.name, 'references')
       const referencesDetails = await lstat(referencesDirectory).catch(
         (error: NodeJS.ErrnoException) => {
@@ -142,17 +153,19 @@ async function loadSkills(root: string): Promise<Skill[]> {
       for (const reference of references) {
         const content = await read(root, `${skillDirectory}/${entry.name}/references/${reference}`)
         assert(
-          !/(?:^|[\s"'(])\/(?:Users|Volumes)\//.test(content),
+          !/(?:^|[\s"'(`])\/(?:Users|Volumes)\//.test(content),
           'Skill references must not contain absolute machine paths: ' + reference,
         )
       }
-      const referenced = [...source.matchAll(/\]\((references\/[^)]+)\)/g)].map(
+      const referenced = [...source.matchAll(/\]\((\.?\/?references\/[^)]+)\)/g)].map(
         (match) => match[1]!,
       )
       for (const path of referenced) {
+        const link = path.replace(/^\.\//, '').split('#')[0]!
+        const relative = link.replace(/^references\//, '')
         assert(
-          references.includes(path.replace(/^references\//, '')),
-          file + ' references missing reference file: ' + path,
+          relative.length > 0 && references.includes(relative),
+          skillFile + ' references missing reference file: ' + path,
         )
       }
       return {

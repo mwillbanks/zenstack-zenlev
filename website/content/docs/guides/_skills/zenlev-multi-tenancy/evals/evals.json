@@ -3,12 +3,12 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "I'm setting up multi-tenancy for my ZenStack v3 app with better-auth. Can you walk me through the architecture — the client structure, the RLS plugin with SET LOCAL, and what lint checks I should enable?",
-      "expected_output": "A concise architecture plan: a singleton core client with derived scoped clients, an RLS plugin that sets the organization/user scope with set_config/SET LOCAL inside a transaction, and the postgres/rls lint rules.",
+      "prompt": "I'm setting up multi-tenancy for my ZenStack v3 app with better-auth. Can you walk me through the architecture \u2014 the client structure, the RLS plugin with SET LOCAL, and what lint checks I should enable?",
+      "expected_output": "A concise architecture plan: a singleton core client with derived scoped clients, an RLS plugin that sets the organization/user scope with set_config/SET LOCAL inside a transaction, and the zenlev/postgres/rls lint rules.",
       "assertions": [
         "The output names the core client as a singleton and derives scoped clients from it",
         "The output mentions set_config/SET LOCAL inside a transaction, not per-tenant roles or connections",
-        "The output recommends the postgres/rls lint rule with explicit predicate checks",
+        "The output recommends the zenlev/postgres/rls lint rule with explicit predicate checks",
         "The output does not recommend creating per-tenant database roles or connections"
       ]
     },
@@ -19,7 +19,8 @@
       "assertions": [
         "The output explains that Access Policies are the primary enforcement and RLS is the safety net",
         "The output mentions $setAuth with the organization context and the auth() type in ZModel",
-        "The output warns that raw SQL bypasses access control"
+        "The output warns that raw SQL bypasses access control",
+        "The output recommends the zenlev/postgres/rls lint checks (explicitWriteCheck, explicitUsing, noBroad, roles/commands coverage)"
       ]
     },
     {

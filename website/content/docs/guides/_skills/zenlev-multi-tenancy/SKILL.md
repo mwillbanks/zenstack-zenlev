@@ -31,14 +31,19 @@ let policy
 
 export function withPolicy() {
   if (policy) return policy
-  policy = core.$use(new PolicyPlugin()).$use(withRLSPlugin()) // see references/rls-and-fallback.md
+  // `dangerouslyAllowRawSql` is required for the SET LOCAL setter in the RLS plugin
+  // (references/rls-and-fallback.md); keep raw SQL restricted to that trusted path.
+  policy = core.$use(new PolicyPlugin({ dangerouslyAllowRawSql: true })).$use(withRLSPlugin()) // see references/rls-and-fallback.md
   return policy
 }
 ```
 
 - The core client is created once, in a singleton, and is the only connection owner.
-- The auth-scoped client is created and kept in the singleton (reused every request);
-  other `with*` scoped clients are derived from the core client when needed.
+- The policy client is derived from the core client and kept in the singleton.
+- The auth-scoped client is built per request from the session
+  (`policy.$setAuth(userContext)`) and is never cached — caching one in the
+  singleton binds one user's or organization's context to every request.
+- Other `with*` scoped clients are derived from the core client when needed.
 - Every scoped client runs through the same pool and the same ZenStack client.
 
 ## The workflow
@@ -52,14 +57,14 @@ export function withPolicy() {
    write tenant/user-level RLS policies with admin/platform bypass, then wrap the ORM in the SET LOCAL plugin — `set_config(..., true)` inside a transaction, never per-tenant roles or connections.
 4. **Fallback for non-RLS databases** — the `with*` scoped-client HOF pattern in that same reference.
 5. **Lint the schema** — load [references/lint-and-verify.md](references/lint-and-verify.md):
-   enable the `postgres/rls` rule with the required options, and verify with the bundled script.
+   enable the `zenlev/postgres/rls` rule with the required options, and verify with the bundled script.
 6. **Verify** — same reference: preview, lint, and exercise the scoped client against a disposable database.
 
 ## Available scripts
 
-- `scripts/check-rls.ts` — validates the `postgres/rls` lint configuration.
+- `scripts/check-rls.ts` — validates the `zenlev/postgres/rls` lint configuration.
   Usage: `bun scripts/check-rls.ts [CONFIG_JSON|-]`. Exit 0 = ok, 1 = gaps, 2 = invalid input.
-  Input is JSON: either the full lint config (`{ "lint": { "rules": { "postgres/rls": ["error", { ... }] } } }`)
+  Input is JSON: either the full lint config (`{ "lint": { "rules": { "zenlev/postgres/rls": ["error", { ... }] } } }`)
   or just the rule options object (`{ "enabled": true, "force": true, ... }`).
   Use `-` or no argument to read from stdin: `cat config.json | bun scripts/check-rls.ts -`.
 
@@ -78,6 +83,7 @@ export function withPolicy() {
 - `bun run zenlev migrate apply --plan-only --json` — confirm the plan.
 - `bun run zenlev lint --max-warnings 0` — confirm the RLS rules pass.
 - Run `bun scripts/check-rls.ts <config.json>` (or `cat config.json | bun scripts/check-rls.ts -`) — confirm the lint config.
+- Build the auth-scoped client per request and confirm cross-organization reads are filtered and writes are denied.
 - Exercise the scoped client against a disposable database: cross-org reads filtered,
   writes denied, `SET LOCAL` scoped to the transaction, admin bypass works.
 
