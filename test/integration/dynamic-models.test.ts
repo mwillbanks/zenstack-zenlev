@@ -331,30 +331,17 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
   testDialect(
     `${dialect} publishes lint-aligned physical names and preserves them across configuration changes`,
     async () => {
-      const f = await fixture(dialect, false, {}, true, 'content_key')
+      const f = await fixture(dialect, false)
       const models = await namingWorker(f)
       await models.init()
       const key = shared('NewsArticle')
       await models
         .create({ kind: 'standalone', name: key.name })
         .addField('coverTitle', { type: 'String' })
-        .addIndex('byCover', { fields: ['coverTitle'] })
         .addRelation('category', { target: { kind: 'static', model: 'Category' } })
         .save()
-      const delegate = shared('GalleryEntry')
-      const exact = await models.createDynamicModel(delegate, {
-        kind: 'delegate',
-        base: 'Content',
-        fields: { heroImage: { type: 'String', nullable: true } },
-      })
-
       const restarted = await namingWorker(f, 'UPPER_SNAKE_CASE')
       const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
-      const applied = await restarted.apply(exact)
-      expectApplied(applied)
-      expect(applied.diagnostics).toEqual(
-        expect.arrayContaining([expect.objectContaining(warning)]),
-      )
       expect(await restarted.sync()).toMatchObject({
         status: 'ok',
         applied: [
@@ -376,9 +363,6 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
             type: 'String',
             nullable: true,
           })
-          .dropIndex('byCover')
-          .addIndex('renamedLookup', { fields: ['coverTitle'] })
-          .addIndex('byCategory', { fields: ['categoryId'] })
           .apply(),
       ).toMatchObject({ status: 'ok' })
       const table = (await f.db.introspection.getTables()).find(
@@ -390,26 +374,34 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         'fk_news_articles_ref',
         'DraftLabel',
       ])
-      const index = 'idx_news_articles_cover_title'
-      const indexes =
-        dialect === 'sqlite'
-          ? sql`SELECT name FROM pragma_index_list('news_articles') WHERE name = ${index}`
-          : dialect === 'postgresql'
-            ? sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${f.namespace} AND indexname = ${index}`
-            : sql`SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${f.namespace} AND INDEX_NAME = ${index}`
-      expect((await indexes.execute(f.db)).rows).toHaveLength(1)
-      if (dialect === 'postgresql') {
-        await sql`ALTER INDEX ${sql.id(index)} RENAME TO manually_renamed_index`.execute(f.db)
-        expect(await restarted.verify()).toMatchObject({
-          drift: [expect.objectContaining({ reason: 'shape-mismatch' })],
-        })
-        await sql`ALTER INDEX manually_renamed_index RENAME TO ${sql.id(index)}`.execute(f.db)
-      }
       expect(
         await restarted.withClient(undefined, (db) =>
           db.getDynamicModel(key).create({ data: { coverTitle: 'Cover', draftLabel: 'Draft' } }),
         ),
       ).toMatchObject({ coverTitle: 'Cover', draftLabel: 'Draft' })
+    },
+  )
+
+  testDialect(
+    `${dialect} applies the reviewed delegate names after configuration changes`,
+    async () => {
+      const f = await fixture(dialect, false, {}, true, 'content_key')
+      const models = await namingWorker(f)
+      await models.init()
+      const delegate = shared('GalleryEntry')
+      const exact = await models.createDynamicModel(delegate, {
+        kind: 'delegate',
+        base: 'Content',
+        fields: { heroImage: { type: 'String', nullable: true } },
+      })
+
+      const restarted = await namingWorker(f, 'UPPER_SNAKE_CASE')
+      const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
+      const applied = await restarted.apply(exact)
+      expectApplied(applied)
+      expect(applied.diagnostics).toEqual(
+        expect.arrayContaining([expect.objectContaining(warning)]),
+      )
       const delegateSql = exact.changes
         .flatMap(({ sql }) => sql ?? [])
         .join(' ')
@@ -422,6 +414,41 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
           db.getDynamicModel(delegate).create({ data: { workspace: 'a', heroImage: 'image' } }),
         ),
       ).toMatchObject({ heroImage: 'image' })
+    },
+  )
+
+  testDialect(
+    `${dialect} retains reused physical indexes across configuration changes`,
+    async () => {
+      const f = await fixture(dialect)
+      const models = await namingWorker(f)
+      await models.init()
+      const key = shared('NewsArticle')
+      expect(
+        await models
+          .create({ kind: 'standalone', name: key.name })
+          .addField('coverTitle', { type: 'String' })
+          .addIndex('byCover', { fields: ['coverTitle'] })
+          .addRelation('category', { target: { kind: 'static', model: 'Category' } })
+          .apply(),
+      ).toMatchObject({ status: 'ok' })
+      const restarted = await namingWorker(f, 'UPPER_SNAKE_CASE')
+      expect(
+        await restarted
+          .alter({ name: key.name })
+          .dropIndex('byCover')
+          .addIndex('renamedLookup', { fields: ['coverTitle'] })
+          .addIndex('byCategory', { fields: ['categoryId'] })
+          .apply(),
+      ).toMatchObject({ status: 'ok' })
+      const index = 'idx_news_articles_cover_title'
+      const indexes =
+        dialect === 'sqlite'
+          ? sql`SELECT name FROM pragma_index_list('news_articles') WHERE name = ${index}`
+          : dialect === 'postgresql'
+            ? sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${f.namespace} AND indexname = ${index}`
+            : sql`SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${f.namespace} AND INDEX_NAME = ${index}`
+      expect((await indexes.execute(f.db)).rows).toHaveLength(1)
       await expect(
         models
           .alter({ name: key.name })
@@ -430,21 +457,59 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
           .addField('cover_title', { type: 'String' })
           .apply(),
       ).rejects.toThrow('reuses an existing physical column')
-      expect(
-        await restarted
-          .alter({ name: key.name })
-          .alterIndex('renamedLookup', {
-            fields: ['draftLabel'],
-          })
-          .apply(),
-      ).toMatchObject({ status: 'ok' })
-      const revised = (await restarted.status()).definitions.find(
-        ({ key: entry }) => entry.name === key.name,
-      )
-      expect(revised?.storageNames?.indexes.renamedLookup).toBe('new_idx_news_articles_DraftLabel')
     },
   )
+
+  testDialect(`${dialect} renames the physical index when its definition changes`, async () => {
+    const f = await fixture(dialect)
+    const models = await namingWorker(f)
+    await models.init()
+    const key = shared('NewsArticle')
+    expect(
+      await models
+        .create({ kind: 'standalone', name: key.name })
+        .addField('coverTitle', { type: 'String' })
+        .addField('draftLabel', { type: 'String', nullable: true })
+        .addIndex('byCover', { fields: ['coverTitle'] })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+    const restarted = await namingWorker(f, 'UPPER_SNAKE_CASE')
+    expect(
+      await restarted
+        .alter({ name: key.name })
+        .alterIndex('byCover', {
+          fields: ['draftLabel'],
+        })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+    const revised = (await restarted.status()).definitions.find(
+      ({ key: entry }) => entry.name === key.name,
+    )
+    expect(revised?.storageNames?.indexes.byCover).toBe('new_idx_news_articles_DraftLabel')
+  })
 }
+
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'PostgreSQL reports a manually renamed dynamic index as drift',
+  async () => {
+    const f = await fixture('postgresql')
+    const models = await namingWorker(f)
+    await models.init()
+    expect(
+      await models
+        .create({ kind: 'standalone', name: 'NewsArticle' })
+        .addField('coverTitle', { type: 'String' })
+        .addIndex('byCover', { fields: ['coverTitle'] })
+        .apply(),
+    ).toMatchObject({ status: 'ok' })
+    await sql`ALTER INDEX idx_news_articles_cover_title RENAME TO manually_renamed_index`.execute(
+      f.db,
+    )
+    expect(await models.verify()).toMatchObject({
+      drift: [expect.objectContaining({ reason: 'shape-mismatch' })],
+    })
+  },
+)
 
 test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   'PostgreSQL distinguishes case when replacing a physical column',

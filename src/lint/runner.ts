@@ -102,6 +102,7 @@ function fingerprint(
   objectId: string,
   fileHash?: string,
   gapMessage?: string,
+  objectKind?: LintNode['kind'],
 ): string {
   return createHash('sha256')
     .update(
@@ -115,6 +116,7 @@ function fingerprint(
         ruleId,
         objectId,
         ...(gapMessage === undefined ? [] : ['coverage', gapMessage]),
+        ...(objectKind === undefined ? [] : ['kind', objectKind]),
       ]),
     )
     .digest('hex')
@@ -389,7 +391,8 @@ async function evaluate(
           const objectId = lintIdentity(node)
           const source = node.source && relativeSource(cwd, node.source)
           const sourceHash = source ? await fileHash(source) : undefined
-          const key = source && fingerprint(source, id, objectId, sourceHash)
+          const objectKind = batch.includeObjectKind ? node.kind : undefined
+          const key = source && fingerprint(source, id, objectId, sourceHash, undefined, objectKind)
           const matching = exceptions.filter(
             (entry) =>
               entry.ruleId === id &&
@@ -406,7 +409,7 @@ async function evaluate(
             message,
             identity: objectId,
             severity: effective.severity as 'warn' | 'error',
-            ...(batch.includeObjectKind ? { objectKind: node.kind } : {}),
+            ...(objectKind === undefined ? {} : { objectKind }),
             ...(source ? { source } : {}),
             ...(key ? { fingerprint: key } : {}),
           })
@@ -429,13 +432,21 @@ async function evaluate(
   )
   const coverage: LintCoverageGap[] = []
   for (const gap of unique(gaps, (item) => order(item) + '\u0000' + item.ruleId)) {
-    const { source, ruleId, message } = gap
+    const { source, ruleId, message, objectKind } = gap
     const objectId = gap.identity ?? ''
     const sourceHash = source ? await fileHash(source) : undefined
     const key = source
-      ? fingerprint(source, ruleId, objectId, sourceHash, message)
+      ? fingerprint(source, ruleId, objectId, sourceHash, message, objectKind)
       : createHash('sha256')
-          .update(JSON.stringify(['coverage-without-source', ruleId, objectId, message]))
+          .update(
+            JSON.stringify([
+              'coverage-without-source',
+              ruleId,
+              objectId,
+              message,
+              ...(objectKind === undefined ? [] : ['kind', objectKind]),
+            ]),
+          )
           .digest('hex')
     const matching = exceptions.filter(
       (entry) =>
