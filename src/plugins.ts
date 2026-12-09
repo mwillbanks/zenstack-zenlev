@@ -33,6 +33,7 @@ export interface WriteDiagnostic {
   readonly severity: 'warn' | 'error'
   readonly message: string
   readonly identity?: string | undefined
+  readonly objectKind?: string | undefined
   readonly source?:
     | {
         readonly path: string

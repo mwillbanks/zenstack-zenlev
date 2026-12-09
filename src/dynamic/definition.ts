@@ -31,6 +31,15 @@ export function dynamicColumnKey(dialect: Dialect, name: string): string {
   return dialect === 'mysql' ? name.toLowerCase() : tableNameKey(dialect, name)
 }
 
+export function validateDynamicStorageName(name: string, dialect: Dialect) {
+  if (
+    !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name) ||
+    (dialect !== 'sqlite' && name.length > (dialect === 'mysql' ? 64 : 63))
+  )
+    throw new Error('Unsupported dynamic database name: ' + name)
+  return name
+}
+
 export function identifier(value: unknown, label: string): asserts value is string {
   if (
     typeof value !== 'string' ||

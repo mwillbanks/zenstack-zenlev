@@ -37,6 +37,7 @@ interface RuleGroup {
 export interface LintBatch extends LintInput {
   readonly context?: readonly LintNode[]
   readonly includeRule?: (id: string) => boolean
+  readonly includeObjectKind?: true
 }
 
 const severity = new Set(['off', 'warn', 'error'])
@@ -369,7 +370,12 @@ async function evaluate(
               {
                 message: id + ': ' + message,
                 ...(target?.source ? { source: relativeSource(cwd, target.source) } : {}),
-                ...(node ? { identity: lintIdentity(node) } : {}),
+                ...(node
+                  ? {
+                      identity: lintIdentity(node),
+                      ...(batch.includeObjectKind ? { objectKind: node.kind } : {}),
+                    }
+                  : {}),
               },
               id,
             )
@@ -400,6 +406,7 @@ async function evaluate(
             message,
             identity: objectId,
             severity: effective.severity as 'warn' | 'error',
+            ...(batch.includeObjectKind ? { objectKind: node.kind } : {}),
             ...(source ? { source } : {}),
             ...(key ? { fingerprint: key } : {}),
           })
@@ -413,6 +420,7 @@ async function evaluate(
       item.source?.line.toString().padStart(12, '0') ?? '',
       item.source?.column.toString().padStart(12, '0') ?? '',
       item.identity ?? '',
+      item.objectKind ?? '',
       item.message,
     ].join('\u0000')
   const findings = unique(

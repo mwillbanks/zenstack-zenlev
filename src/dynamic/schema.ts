@@ -27,7 +27,12 @@ import {
 } from '../schema/model'
 import type { SchemaEnum, SchemaTable } from '../schema/model'
 import type { Dialect } from '../types'
-import { allowsStaticRelation, dynamicColumnKey, storageName } from './definition'
+import {
+  allowsStaticRelation,
+  dynamicColumnKey,
+  storageName,
+  validateDynamicStorageName,
+} from './definition'
 import type {
   DynamicDefinition,
   DynamicModelsConfig,
@@ -267,8 +272,8 @@ export async function compileDynamicSchema(input: {
         `${inverse} ${modelName}[] @relation(${JSON.stringify(relationId)})`,
       ])
     }
-    const physicalColumns = [...fieldLines.keys()].map(
-      (field) => storageName(storageNames?.columns, field) ?? field,
+    const physicalColumns = [...fieldLines.keys()].map((field) =>
+      validateDynamicStorageName(storageName(storageNames?.columns, field) ?? field, input.dialect),
     )
     if (base) {
       const baseFields = getAllFields(base, true)

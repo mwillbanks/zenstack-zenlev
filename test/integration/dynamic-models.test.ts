@@ -196,9 +196,12 @@ async function namingWorker(f: Fixture, format: 'snake_case' | 'UPPER_SNAKE_CASE
         },
         {
           kinds: ['column'],
-          identities: ['*.news_articles.*'],
+          identities: ['*.news_articles.*', '*.news_articles'],
           rules: {
-            'zenlev/naming/identifier': ['warn', { deny: ['cover_title', 'obsolete'] }],
+            'zenlev/naming/identifier': [
+              'warn',
+              { deny: ['cover_title', 'obsolete', 'news_articles'] },
+            ],
           },
         },
         {
@@ -269,6 +272,15 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       'Multiple dynamic fields map to physical column duplicate_children.content_key',
     )
     expect((await models.status()).saved).toEqual([])
+    if (dialect !== 'sqlite') {
+      await expect(
+        f.zenlev.dynamicModels
+          .create({ kind: 'standalone', name: 'UnmappedRelation' })
+          .addRelation('x'.repeat(63), { target: { kind: 'static', model: 'Category' } })
+          .save(),
+      ).rejects.toThrow('Unsupported dynamic database name: ' + 'x'.repeat(63) + 'Id')
+      expect((await models.status()).saved).toEqual([])
+    }
     expect(
       await models
         .create({ kind: 'standalone', name: 'LongRelation' })
@@ -288,15 +300,32 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       .create({ kind: 'standalone', name: 'NewsArticle' })
       .addField('coverTitle', { type: 'String' })
       .addField('obsolete', { type: 'String' })
+      .addField('news_articles', { type: 'String' })
       .save()
-    await models.alter({ name: 'NewsArticle' }).dropField('obsolete').save()
+    await models
+      .alter({ name: 'NewsArticle' })
+      .dropField('obsolete')
+      .dropField('news_articles')
+      .save()
     const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
-    expect(await models.sync()).toMatchObject({
-      status: 'ok',
-      applied: [
-        { diagnostics: [warning, { ...warning, message: expect.stringContaining('cover_title') }] },
-      ],
-    })
+    const result = await models.sync()
+    expect(result.status).toBe('ok')
+    const diagnostics = result.applied[0]?.diagnostics ?? []
+    expect(diagnostics.filter(({ ruleId }) => ruleId === warning.ruleId)).toMatchObject([
+      { ...warning, objectKind: 'table' },
+      { ...warning, objectKind: 'column', message: expect.stringContaining('cover_title') },
+    ])
+    if (dialect === 'mysql')
+      expect(diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ruleId: 'zenlev/naming/constraint',
+            severity: 'warn',
+            objectKind: 'primary-key',
+            message: expect.stringContaining('The final generated name is unavailable'),
+          }),
+        ]),
+      )
   })
 
   testDialect(
@@ -330,7 +359,13 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         status: 'ok',
         applied: [
           {
-            diagnostics: [warning, { ...warning, message: expect.stringContaining('cover_title') }],
+            diagnostics: expect.arrayContaining([
+              expect.objectContaining(warning),
+              expect.objectContaining({
+                ...warning,
+                message: expect.stringContaining('cover_title'),
+              }),
+            ]),
           },
         ],
       })
