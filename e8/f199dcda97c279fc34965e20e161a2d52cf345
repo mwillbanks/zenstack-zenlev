@@ -1,0 +1,24 @@
+test/skills.test.ts
+  h_0d88d2d82561a7 78-118
+website/content/docs/guides/_skills/zenlev-multi-tenancy/SKILL.md
+  h_0d88d2d82561a7 35-37,76-78
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/better-auth-setup.md
+  h_0d88d2d82561a7 10,84-88,91,93-112,120,124-125,129-134
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/policies.md
+  h_0d88d2d82561a7 13,19-22,26,34,39-48,68-71,80
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/rls-and-fallback.md
+  h_0d88d2d82561a7 17-19,25,35,50,118-122,127-158,161-201,208-209,216-226
+website/content/docs/guides/_skills/zenlev-multi-tenancy/scripts/check-rls.ts
+  h_0d88d2d82561a7 114-125,127-133,135-137,143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e8f199dcda97c279fc34965e20e161a2d52cf345",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
