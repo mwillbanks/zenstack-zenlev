@@ -1,0 +1,43 @@
+CHANGELOG.md
+  s_f4343e73c0ad20::t_42f925475503fd 20
+src/dynamic/definition.ts
+  s_f4343e73c0ad20::t_3cf92dde4d4eea 24-27
+src/dynamic/naming.ts
+  s_f4343e73c0ad20::t_1320522f56b676 1-381
+src/dynamic/schema.ts
+  s_f4343e73c0ad20::t_df574fd545ba22 30-37,63-84,93-103,118,133-134,149,165-174,179-183,218,249-250,254-255,257,270,273-274,356-379,382
+src/dynamic/service.ts
+  s_f4343e73c0ad20::t_6feea09ba1285a 47,194-206,516,940-945,965-991,1035-1056
+src/dynamic/types.ts
+  s_f4343e73c0ad20::t_bcaa719f388f8c 39-46
+src/lint/plugin.ts
+  s_f4343e73c0ad20::t_da417b239be40f 6,119-121
+src/lint/rules/naming.ts
+  s_f4343e73c0ad20::t_dbb2bc00bac9c2 1,20-33,36,49-69,148,159-169,205,209
+src/lint/runner.ts
+  s_f4343e73c0ad20::t_1689bc3ed12b36 39,266,271-284,332-334,337
+src/plugins.ts
+  s_f4343e73c0ad20::t_b13b58ea3d7fec 63-64
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_48e5466baf3f4e 14,65,132,144,150,152,181-347
+test/integration/lint/plugin.test.ts
+  s_f4343e73c0ad20::t_c5cb786a04239c 7-10,417
+website/content/docs/dynamic-models/index.mdx
+  s_f4343e73c0ad20::t_2ab479668befaa 72-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d398e5eac1bd7fa978a705fc707b6b0c0e30597a",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
