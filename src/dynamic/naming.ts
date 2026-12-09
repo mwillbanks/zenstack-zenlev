@@ -11,6 +11,7 @@ import {
 } from '../lint/rules/naming'
 import { record, selected, text } from '../lint/rules/shared'
 import type { LintConfig, LintNode } from '../lint/types'
+import type { WriteDiagnostic } from '../plugins'
 import { constraint as defaultConstraint } from '../schema/diff/sql'
 import type { SchemaTable } from '../schema/model'
 import { loadResolvedZModel, mapped } from '../schema/model'
@@ -22,6 +23,15 @@ import type { DynamicDefinition, DynamicModelsConfig, DynamicRelation } from './
 type Candidate = {
   readonly definition: DynamicDefinition
   readonly previous: readonly DynamicDefinition[]
+}
+
+type NamedDefinition = {
+  readonly definition: DynamicDefinition
+  readonly diagnostics?: readonly WriteDiagnostic[]
+}
+
+function sameColumns(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((column, index) => column === right[index])
 }
 
 function format(name: string, style: string): string {
@@ -60,16 +70,16 @@ export async function allocateDynamicNames(input: {
   readonly namespace: string | undefined
   readonly definitions: readonly DynamicDefinition[]
   readonly candidates: readonly Candidate[]
-}): Promise<readonly DynamicDefinition[]> {
+}): Promise<readonly NamedDefinition[]> {
   if (!input.candidates.length) return []
   // With no configured linter and no earlier mappings, preserve the legacy projection exactly.
   if (
     !input.lint &&
     !input.candidates.some(({ previous }) => previous.some((item) => item.storageNames))
   )
-    return input.candidates.map(({ definition, previous }) =>
-      previous[0] ? { ...definition, tableName: previous[0].tableName } : definition,
-    )
+    return input.candidates.map(({ definition, previous }) => ({
+      definition: previous[0] ? { ...definition, tableName: previous[0].tableName } : definition,
+    }))
 
   const source = await loadResolvedZModel({
     cwd: input.cwd,
@@ -81,7 +91,7 @@ export async function allocateDynamicNames(input: {
   )
   const run = input.lint && (await createLintRunner(input.lint, input.cwd, input.lintPluginBase))
   const rule = (id: string, node: LintNode) => {
-    const options = run ? run.optionsFor('zenlev/' + id, node) : undefined
+    const options = run ? run.requiredOptionsFor('zenlev/' + id, node) : undefined
     return options === undefined || !selected(node, record(options)) ? undefined : record(options)
   }
   const node = (kind: string, name: string, table?: string): LintNode => ({
@@ -102,6 +112,45 @@ export async function allocateDynamicNames(input: {
     if (!name.startsWith(prefix)) name = prefix + name
     if (!name.endsWith(suffix)) name += suffix
     return validName(name, input.dialect)
+  }
+  const describeConstraint = (
+    table: DynamicDefinition,
+    kind: string,
+    suffix: string,
+    columns: readonly string[],
+    extra?: Partial<LintNode>,
+  ) => {
+    const fixed = kind === 'primary-key' && input.dialect === 'mysql'
+    const seed = [table.tableName, ...columns, suffix].join('_')
+    const evidence = { ...node(kind, seed, table.tableName), columns, explicit: !fixed, ...extra }
+    const settings = rule('naming/constraint', evidence)
+    const generic = rule('naming/identifier', evidence)
+    const template = settings && constraintTemplate(evidence, settings)
+    const assigned = fixed
+      ? undefined
+      : template !== undefined
+        ? validName(template, input.dialect)
+        : generic
+          ? identifier(evidence, '', generic)
+          : undefined
+    const physical: SchemaTable = {
+      name: table.tableName,
+      ...(namespace && input.dialect !== 'sqlite' ? { namespace } : {}),
+      model: table.modelName,
+      isView: false,
+      columns: [],
+      primaryKey: [],
+      indexes: [],
+      foreignKeys: [],
+    }
+    return {
+      assigned,
+      evidence: {
+        ...evidence,
+        nameKnown: !fixed,
+        name: fixed ? 'PRIMARY' : (assigned ?? defaultConstraint(physical, suffix, columns)),
+      },
+    }
   }
   const candidates = input.candidates.map(({ definition, previous }) => {
     const table = node('table', definition.tableName)
@@ -166,17 +215,12 @@ export async function allocateDynamicNames(input: {
       }
       const column = node('column', field, definition.tableName)
       const casing = rule('naming/column-case', column)
-      const primary =
-        field === 'id' && definition.spec.kind === 'standalone'
-          ? rule('keys/primary-name', node('primary-key', 'id', definition.tableName))
-          : undefined
-      const name = primary
-        ? template(
-            text(primary.template, 'id'),
-            { ...node('primary-key', 'id', definition.tableName), columns: ['id'] },
-            primary,
-          )
-        : identifier(column, casing ? text(casing.format, 'snake_case') : '')
+      let name = identifier(column, casing ? text(casing.format, 'snake_case') : '')
+      if (field === 'id' && definition.spec.kind === 'standalone') {
+        const { evidence } = describeConstraint(definition, 'primary-key', 'pk', [name])
+        const primary = rule('keys/primary-name', evidence)
+        if (primary) name = template(text(primary.template, 'id'), evidence, primary)
+      }
       columns.set(field, validName(name, input.dialect))
     }
     const key = keyOf(definition.key)
@@ -211,12 +255,13 @@ export async function allocateDynamicNames(input: {
     const columns = allocations.get(key)!
     for (const relation of definition.spec.relations ?? []) {
       const { foreign, targetTable, targetColumns } = edge(relation)
-      const evidence = {
-        ...node('foreign-key', relation.name, definition.tableName),
-        columns: foreign,
-        targetTable,
-        targetColumns,
-      }
+      const { evidence } = describeConstraint(
+        definition,
+        'foreign-key',
+        'fk',
+        foreign.map((field) => columns.get(field) ?? field),
+        { targetTable, targetColumns },
+      )
       const settings = rule('naming/foreign-key', evidence)
       if (!settings || !targetTable) continue
       foreignColumnNames(evidence, settings)?.forEach((name, index) => {
@@ -225,157 +270,143 @@ export async function allocateDynamicNames(input: {
       })
     }
   }
-  const facts: LintNode[] = []
-  const inherited: LintNode[] = []
-  const staged = candidates.map(({ definition, previous }) => {
-    const { tableName, spec } = definition
-    const table: SchemaTable = {
-      name: tableName,
-      ...(namespace ? { namespace } : {}),
-      model: definition.modelName,
-      isView: false,
-      columns: [],
-      primaryKey: [],
-      indexes: [],
-      foreignKeys: [],
-    }
-    const names = allocations.get(keyOf(definition.key))!
-    const column = (field: string) => names.get(field) ?? field
-    const retained = pinned.get(keyOf(definition.key))!
-    const previousColumns = new Set(
-      previous.flatMap((item) =>
-        [...members(item)].map((field) =>
-          (storageName(item.storageNames?.columns, field) ?? field).toLowerCase(),
-        ),
-      ),
-    )
-    if (!previous.length) facts.push(node('table', tableName))
-    for (const [logical, name] of names) {
-      if (retained.has(logical)) continue
-      if (previousColumns.has(name.toLowerCase()))
-        throw new Error('New dynamic field reuses an existing physical column: ' + name)
-      facts.push(node('column', name, tableName))
-    }
-    const constraint = (
-      kind: string,
-      suffix: string,
-      columns: readonly string[],
-      extra?: Partial<LintNode>,
-      destination = facts,
-    ) => {
-      const fixed = kind === 'primary-key' && input.dialect === 'mysql'
-      const seed = [tableName, ...columns, suffix].join('_')
-      const evidence = { ...node(kind, seed, table.name), columns, explicit: !fixed, ...extra }
-      const settings = rule('naming/constraint', evidence)
-      const generic = rule('naming/identifier', evidence)
-      const template = settings && constraintTemplate(evidence, settings)
-      const assigned = fixed
-        ? undefined
-        : template !== undefined
-          ? validName(template, input.dialect)
-          : generic
-            ? identifier(evidence, '', generic)
-            : undefined
-      destination.push({
-        ...evidence,
-        nameKnown: !fixed,
-        name: fixed ? 'PRIMARY' : (assigned ?? defaultConstraint(table, suffix, columns)),
-      })
-      return assigned
-    }
-    const indexes = Object.fromEntries(
-      dynamicIndexes(spec).flatMap(({ key, fields }) => {
-        const old = previous.find((item) =>
-          dynamicIndexes(item.spec).some((index) => index.key === key),
-        )
-        const columns = fields.map(column)
-        const name = old
-          ? storageName(old.storageNames?.indexes, key)
-          : constraint('index', 'index', columns)
-        return name === undefined ? [] : [[key, name]]
-      }),
-    )
-    const foreignKeys = Object.fromEntries(
-      (spec.relations ?? []).flatMap((relation) => {
-        const old = previous.find((item) =>
-          item.spec.relations?.some(({ name }) => name === relation.name),
-        )
-        const relationEdge = edge(relation)
-        const columns = relationEdge.foreign.map(column)
-        const name = old
-          ? storageName(old.storageNames?.foreignKeys, relation.name)
-          : constraint('foreign-key', 'fk', columns, {
-              targetTable: relationEdge.targetTable,
-              targetColumns: relationEdge.targetColumns,
-            })
-        return name === undefined ? [] : [[relation.name, name]]
-      }),
-    )
-    const base = spec.kind === 'delegate' ? models.get(spec.base) : undefined
-    const baseFields = base && getAllFields(base, true)
-    const keyColumns = base
-      ? ids(base).map((field) =>
-          mapped(
-            baseFields!.find(({ name }) => name === field)!,
-            field,
+  return Promise.all(
+    candidates.map(async ({ definition, previous }) => {
+      const facts: LintNode[] = []
+      const inherited: LintNode[] = []
+      const { tableName, spec } = definition
+      const names = allocations.get(keyOf(definition.key))!
+      const column = (field: string) => names.get(field) ?? field
+      const retained = pinned.get(keyOf(definition.key))!
+      const previousColumns = new Set(
+        previous.flatMap((item) =>
+          [...members(item)].map((field) =>
+            (storageName(item.storageNames?.columns, field) ?? field).toLowerCase(),
           ),
-        )
-      : [column('id')]
-    const primaryKey = previous[0]
-      ? previous[0].storageNames?.primaryKey
-      : constraint('primary-key', 'pk', keyColumns, undefined, base ? inherited : facts)
-    const delegateForeignKey = previous[0]
-      ? previous[0].storageNames?.delegateForeignKey
-      : base &&
-        constraint(
-          'foreign-key',
-          'fk',
-          keyColumns,
-          {
-            targetTable: mapped(base, base.name, true),
-            targetColumns: keyColumns,
-          },
-          inherited,
-        )
-    const columns = Object.fromEntries([...names].filter(([logical, name]) => logical !== name))
-    if (
-      !Object.keys(columns).length &&
-      !Object.keys(indexes).length &&
-      !Object.keys(foreignKeys).length &&
-      !primaryKey &&
-      !delegateForeignKey
-    )
-      return definition
-    return {
-      ...definition,
-      storageNames: {
-        columns,
-        indexes,
-        foreignKeys,
-        ...(primaryKey ? { primaryKey } : {}),
-        ...(delegateForeignKey ? { delegateForeignKey } : {}),
-      },
-    }
-  })
-  if (run && (facts.length || inherited.length)) {
-    const result = await run([
-      { nodes: facts, gaps: [], includeRule: isAllocatedNamingRule },
-      {
-        nodes: inherited,
-        gaps: [],
-        includeRule: (id) =>
-          isAllocatedNamingRule(id) &&
-          id !== 'zenlev/keys/primary-name' &&
-          id !== 'zenlev/naming/foreign-key',
-      },
-    ])
-    const errors = result.diagnostics.filter(({ severity }) => severity === 'error')
-    if (errors.length) {
-      throw new Error(
-        'Dynamic database names violate configured lint rules: ' +
-          errors.map(({ message, ruleId }) => ruleId + ': ' + message).join(' '),
+        ),
       )
-    }
-  }
-  return staged
+      if (!previous.length) facts.push(node('table', tableName))
+      for (const [logical, name] of names) {
+        if (retained.has(logical)) continue
+        if (previousColumns.has(name.toLowerCase()))
+          throw new Error('New dynamic field reuses an existing physical column: ' + name)
+        facts.push(node('column', name, tableName))
+      }
+      const constraint = (
+        kind: string,
+        suffix: string,
+        columns: readonly string[],
+        extra?: Partial<LintNode>,
+        destination = facts,
+      ) => {
+        const { evidence, assigned } = describeConstraint(definition, kind, suffix, columns, extra)
+        destination.push(evidence)
+        return assigned
+      }
+      const indexes = Object.fromEntries(
+        dynamicIndexes(spec).flatMap(({ key, fields }) => {
+          const columns = fields.map(column)
+          const old = previous.flatMap((item) =>
+            dynamicIndexes(item.spec)
+              .filter((index) => sameColumns(index.fields, fields))
+              .map((index) => ({ key: index.key, names: item.storageNames?.indexes })),
+          )[0]
+          const name = old ? storageName(old.names, old.key) : constraint('index', 'index', columns)
+          return name === undefined ? [] : [[key, name]]
+        }),
+      )
+      const foreignKeys = Object.fromEntries(
+        (spec.relations ?? []).flatMap((relation) => {
+          const relationEdge = edge(relation)
+          const old = previous.flatMap((item) =>
+            (item.spec.relations ?? [])
+              .filter((relation) => {
+                const prior = edge(relation)
+                return (
+                  prior.targetTable === relationEdge.targetTable &&
+                  sameColumns(prior.foreign, relationEdge.foreign) &&
+                  sameColumns(prior.targetColumns, relationEdge.targetColumns)
+                )
+              })
+              .map((relation) => ({ name: relation.name, names: item.storageNames?.foreignKeys })),
+          )[0]
+          const columns = relationEdge.foreign.map(column)
+          const name = old
+            ? storageName(old.names, old.name)
+            : constraint('foreign-key', 'fk', columns, {
+                targetTable: relationEdge.targetTable,
+                targetColumns: relationEdge.targetColumns,
+              })
+          return name === undefined ? [] : [[relation.name, name]]
+        }),
+      )
+      const base = spec.kind === 'delegate' ? models.get(spec.base) : undefined
+      const baseFields = base && getAllFields(base, true)
+      const keyColumns = base
+        ? ids(base).map((field) =>
+            mapped(
+              baseFields!.find(({ name }) => name === field)!,
+              field,
+            ),
+          )
+        : [column('id')]
+      const primaryKey = previous[0]
+        ? previous[0].storageNames?.primaryKey
+        : constraint('primary-key', 'pk', keyColumns, undefined, base ? inherited : facts)
+      const delegateForeignKey = previous[0]
+        ? previous[0].storageNames?.delegateForeignKey
+        : base &&
+          constraint(
+            'foreign-key',
+            'fk',
+            keyColumns,
+            {
+              targetTable: mapped(base, base.name, true),
+              targetColumns: keyColumns,
+            },
+            inherited,
+          )
+      const columns = Object.fromEntries([...names].filter(([logical, name]) => logical !== name))
+      const named =
+        Object.keys(columns).length ||
+        Object.keys(indexes).length ||
+        Object.keys(foreignKeys).length ||
+        primaryKey ||
+        delegateForeignKey
+          ? {
+              ...definition,
+              storageNames: {
+                columns,
+                indexes,
+                foreignKeys,
+                ...(primaryKey ? { primaryKey } : {}),
+                ...(delegateForeignKey ? { delegateForeignKey } : {}),
+              },
+            }
+          : definition
+      if (!run || (!facts.length && !inherited.length)) return { definition: named }
+      const result = await run([
+        { nodes: facts, gaps: [], includeRule: isAllocatedNamingRule },
+        {
+          nodes: inherited,
+          gaps: [],
+          includeRule: (id) =>
+            isAllocatedNamingRule(id) &&
+            id !== 'zenlev/keys/primary-name' &&
+            id !== 'zenlev/naming/foreign-key',
+        },
+      ])
+      const errors = result.diagnostics.filter(({ severity }) => severity === 'error')
+      if (errors.length) {
+        throw new Error(
+          'Dynamic database names violate configured lint rules: ' +
+            errors.map(({ message, ruleId }) => ruleId + ': ' + message).join(' '),
+        )
+      }
+      return {
+        definition: named,
+        ...(result.diagnostics.length ? { diagnostics: result.diagnostics } : {}),
+      }
+    }),
+  )
 }

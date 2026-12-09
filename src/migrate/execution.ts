@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CommandContext } from '../engine'
 import { isDynamicNamespace } from '../dynamic/definition'
-import type { PlannedMigrationHandler, WritePlan } from '../plugins'
+import type { PlannedMigrationHandler, WriteDiagnostic, WritePlan } from '../plugins'
 import { baselineMode, buildGraph, planMigrations, type MigrationGraph } from './graph'
 import { discoverMigrations, verifyMigrationFile, type LoadedMigration } from './files'
 import { createStore, type MigrationStore, type RecoveryOptions } from './store'
@@ -35,6 +35,7 @@ interface ExecutionOptions {
 export interface RegistryMigration {
   readonly migration: LoadedMigration
   readonly writePlan?: WritePlan
+  readonly diagnostics?: readonly WriteDiagnostic[]
   verify(session: DatabaseSession): Promise<void>
   up(context: MigrationCtx, session: DatabaseSession): Promise<void>
   finalize?(session: DatabaseSession): Promise<void>
@@ -193,11 +194,14 @@ export async function apply(
 
   return store.withLock(async (owner) => {
     const { graph, local, plan, registry } = await readPlan(adapter.root)
-    if (plan.blockers.length > 0) return { plan, migrations: [], status: 'failed' }
+    const pinned = registry?.diagnostics ?? []
+    const pinnedFindings = pinned.length ? { diagnostics: pinned } : {}
+    if (plan.blockers.length > 0)
+      return { plan, migrations: [], status: 'failed', ...pinnedFindings }
     if (registry && plan.migrations.length === 0) {
       const previous = graph.nodes.get(registry.migration.id)?.record
       const applied = previous?.status === 'applied' && previous.hash === registry.migration.hash
-      return { plan, migrations: [], status: applied ? 'ok' : 'failed' }
+      return { plan, migrations: [], status: applied ? 'ok' : 'failed', ...pinnedFindings }
     }
     const handlers: PlannedMigrationHandler[] = []
     if (plugins.hasBeforeWrite) {
@@ -214,10 +218,13 @@ export async function apply(
         }
       }
     }
-    const diagnostics = await plugins.beforeWrite(
-      registry?.writePlan ?? { command: 'migrate apply', handlers },
-      { config: context.config, adapter },
-    )
+    const diagnostics = [
+      ...pinned,
+      ...(await plugins.beforeWrite(registry?.writePlan ?? { command: 'migrate apply', handlers }, {
+        config: context.config,
+        adapter,
+      })),
+    ]
     const findings = diagnostics.length ? { diagnostics } : {}
     if (diagnostics.some(({ severity }) => severity === 'error'))
       return { plan, migrations: [], status: 'failed', ...findings }

@@ -23,6 +23,7 @@ interface CatalogCheck {
   readonly kind: 'table' | 'column' | 'index' | 'foreign' | 'rows' | 'nullable'
   readonly value?: string
   readonly column?: string
+  readonly name?: string
   readonly exists: boolean
 }
 
@@ -165,6 +166,12 @@ function relevantValues(table: SchemaTable, kind: CatalogCheck['kind']): readonl
   return table.foreignKeys.map(foreignSignature)
 }
 
+function hasIndex(table: SchemaTable, shape: string, name?: string): boolean {
+  return table.indexes.some(
+    (index) => (name === undefined || index.name === name) && indexSignature(index) === shape,
+  )
+}
+
 function changeCheck(
   operation: SchemaOperation,
   old: SchemaTable | undefined,
@@ -240,6 +247,8 @@ async function inspectCheck(db: Kysely<any>, dialect: Dialect, check: CatalogChe
   const table = live.tables.find((item) => sameTable(dialect, item, check.table))
   if (check.kind === 'nullable')
     return table?.columns.find(({ name }) => name === check.value)?.nullable
+  if (check.kind === 'index' && check.name !== undefined)
+    return table && hasIndex(table, check.value, check.name) === check.exists
   return table && relevantValues(table, check.kind).includes(check.value) === check.exists
 }
 
@@ -274,7 +283,6 @@ export async function inspectDynamicStorage(
     if (!actual)
       return [{ table: tableKey(expected), model: expected.model, reason: 'missing' as const }]
     const expectedIndexes = new Set(expected.indexes.map(indexSignature))
-    const actualIndexes = new Set(actual.indexes.map(indexSignature))
     const columns = (entry: SchemaTable) =>
       entry.columns
         .map((column) =>
@@ -294,7 +302,7 @@ export async function inspectDynamicStorage(
         actual.foreignKeys.map(foreignSignature).sort(),
         expected.foreignKeys.map(foreignSignature).sort(),
       ) ||
-      !expectedIndexes.isSubsetOf(actualIndexes) ||
+      expected.indexes.some((index) => !hasIndex(actual, indexSignature(index), index.name)) ||
       actual.indexes.some((index) => index.unique && !expectedIndexes.has(indexSignature(index))) ||
       hasUnsupportedStorage(live, expected)
     )
@@ -654,6 +662,9 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       old.columns.map(({ name }) => name).sort(),
       projected.columns.map(({ name }) => name).sort(),
     ) ||
+      projected.indexes.some(
+        (index) => index.name !== undefined && !hasIndex(old, indexSignature(index), index.name),
+      ) ||
       hasUnsupportedStorage(live, old))
   ) {
     throw new Error(
@@ -817,8 +828,28 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       ddlTarget = { ...target, indexes: [...target.indexes, ...mysqlSupportIndexes] }
   }
 
+  // A registry index can claim its name even when an unmanaged index already covers its columns.
+  // Omit that shape from the comparison to create the pinned index without dropping the other one.
+  const preservedIndexShapes = new Map<string, string>()
+  if (old) {
+    for (const index of target.indexes) {
+      if (index.name === undefined) continue
+      const shape = indexSignature(index)
+      if (
+        !projected?.indexes.some((item) => indexSignature(item) === shape) &&
+        hasIndex(old, shape) &&
+        !hasIndex(old, shape, index.name)
+      ) {
+        preservedIndexShapes.set(shape, index.name)
+      }
+    }
+  }
+  const modeledOld = old && {
+    ...old,
+    indexes: old.indexes.filter((index) => !preservedIndexShapes.has(indexSignature(index))),
+  }
   // Static migrations own schemas and enum types. Supply their metadata only to render columns.
-  const from = withoutNamespaces(aligned, old ? [old] : [])
+  const from = withoutNamespaces(aligned, modeledOld ? [modeledOld] : [])
   const to = withoutNamespaces(aligned, [ddlTarget])
   const plan = buildChangeSet(from, to, { db })
   if (
@@ -931,7 +962,12 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
       if (supportingIndex) {
         continue
       }
-      const check = changeCheck(operation, old, ddlTarget)
+      const check = changeCheck(operation, modeledOld, ddlTarget)
+      const pinnedName =
+        check.kind === 'index' && check.exists && check.value
+          ? preservedIndexShapes.get(check.value)
+          : undefined
+      const catalogCheck = pinnedName === undefined ? check : { ...check, name: pinnedName }
       let statements = operation.up
       if (batchRetainedAlter && operation.kind === 'create-index') {
         const index = ddlTarget.indexes.find((item) =>
@@ -945,7 +981,7 @@ export async function planDynamicDdl(input: PlanInput): Promise<DynamicDdlPlan> 
         statements = [compiled(db, builder)]
       }
       const destination = batchRetainedAlter ? mutations : steps
-      for (const statement of statements) destination.push({ statement, check })
+      for (const statement of statements) destination.push({ statement, check: catalogCheck })
       if (batchRetainedAlter) {
         batchedKinds.push(operation.kind)
         continue

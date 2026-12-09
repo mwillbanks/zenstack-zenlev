@@ -1,4 +1,5 @@
 import { digest, identifier, keyOf, normalizeKey } from './definition'
+import type { WriteDiagnostic } from '../plugins'
 import { compare } from '../schema/diff/comparison'
 import type {
   DynamicDefinition,
@@ -21,6 +22,7 @@ export interface DesiredDynamicModel extends DynamicPublication {
   readonly baseHash: string
   readonly next?: DynamicDefinition
   readonly retention?: DynamicMutationOptions['retention']
+  readonly diagnostics?: readonly WriteDiagnostic[]
 }
 
 export interface PublicationEdit {

@@ -269,11 +269,11 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
     files = 0,
   ): Promise<LintResult> => evaluate(groups, batches, cwd, exceptions, options, files)
   return Object.assign(run, {
-    optionsFor(id: string, node: LintNode): unknown {
+    requiredOptionsFor(id: string, node: LintNode): unknown {
       const group = groups.find((group) => group.id === id)
       if (!group) return
       const setting = effectiveSetting(group, node)
-      if (setting.severity !== 'off') return setting.options[0] ?? {}
+      if (setting.severity === 'error') return setting.options[0] ?? {}
     },
   })
 }

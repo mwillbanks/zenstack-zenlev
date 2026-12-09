@@ -267,6 +267,29 @@ export async function compileDynamicSchema(input: {
         `${inverse} ${modelName}[] @relation(${JSON.stringify(relationId)})`,
       ])
     }
+    const physicalColumns = [...fieldLines.keys()].map(
+      (field) => storageName(storageNames?.columns, field) ?? field,
+    )
+    if (base) {
+      const baseFields = getAllFields(base, true)
+      for (const field of ids(base)) {
+        physicalColumns.push(
+          mapped(
+            baseFields.find(({ name }) => name === field)!,
+            field,
+          ),
+        )
+      }
+    }
+    const seenColumns = new Set<string>()
+    for (const column of physicalColumns) {
+      const key = input.dialect === 'postgresql' ? column : column.toLowerCase()
+      if (seenColumns.has(key))
+        throw new Error(
+          `Multiple dynamic fields map to physical column ${definition.tableName}.${column}`,
+        )
+      seenColumns.add(key)
+    }
     const indexes = dynamicIndexes(spec).map(({ key, fields }) => {
       if (!fields.length || fields.some((field) => !fieldLines.has(field) && !inherited.has(field)))
         throw new Error('Dynamic index references an unknown field')

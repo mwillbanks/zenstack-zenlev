@@ -196,14 +196,16 @@ async function stage(
       : publicationId
         ? entry?.next
         : spec && defineDynamicModel(key, spec, config)
-    const next =
+    const allocationResult =
       !proposed || repair || publicationId
-        ? proposed
+        ? undefined
         : (
             await nameDefinitions(context, db, state.definitions, [
               { definition: proposed, previous: previous ? [previous] : [] },
             ])
           )[0]!
+    const next = allocationResult?.definition ?? proposed
+    const diagnostics = publicationId ? entry?.diagnostics : allocationResult?.diagnostics
     if (previous && next && !repair) {
       assertEvolution(previous.spec, next.spec)
       if (sameDefinition(previous, next)) throw new Error('Dynamic model is unchanged')
@@ -266,6 +268,7 @@ async function stage(
             item.kind === 'create-table' ? { ...item, kind: 'recreate-empty-table' } : item,
           )
         : ddl.changes,
+      ...(diagnostics?.length ? { diagnostics } : {}),
     }
     const operation = {
       plan,
@@ -498,6 +501,7 @@ async function apply(
         throw new Error('Dynamic migration physical namespace changed after preview')
     }
     return {
+      ...(op.plan.diagnostics ? { diagnostics: op.plan.diagnostics } : {}),
       migration: {
         id: op.plan.migrationId,
         namespace: op.plan.namespace,
@@ -982,12 +986,12 @@ async function save(
         ],
         pending.flatMap(({ next, previous }) => (next ? [{ definition: next, previous }] : [])),
       )
-      const byKey = new Map(named.map((item) => [keyOf(item.key), item]))
+      const byKey = new Map(named.map((item) => [keyOf(item.definition.key), item]))
       for (const { key, retention } of pending) {
         const name = keyOf(key)
         const active = definitions.get(name)
         const queued = saved.get(name)
-        const next = byKey.get(name)
+        const { definition: next, diagnostics } = byKey.get(name) ?? {}
         const baseHash = digest(active ?? null)
         if (sameDefinition(active, next)) {
           saved.delete(name)
@@ -1006,6 +1010,7 @@ async function save(
                 baseHash,
                 ...(next ? { next } : {}),
                 ...(retention ? { retention } : {}),
+                ...(diagnostics?.length ? { diagnostics } : {}),
               }
         saved.set(name, entry)
         selected.push(entry)
@@ -1042,13 +1047,19 @@ async function nameDefinitions(
   const lint =
     context.config.lint ??
     (context.config.plugins?.some(({ name }) => name === 'zenlev-lint') ? {} : undefined)
+  const namespace =
+    lint && candidates.length
+      ? adapter.dialect === 'sqlite'
+        ? 'main'
+        : await registry.allocationNamespace(db)
+      : undefined
   return allocateDynamicNames({
     cwd: context.env.cwd,
     config,
     lint,
     ...(context.config.lintPluginBase ? { lintPluginBase: context.config.lintPluginBase } : {}),
     dialect: adapter.dialect,
-    namespace: lint && candidates.length ? await registry.allocationNamespace(db) : undefined,
+    namespace,
     definitions,
     candidates,
   })

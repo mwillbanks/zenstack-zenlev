@@ -199,7 +199,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
             overrides: [
               {
                 kinds: ['column'],
-                identities: ['*news_articles.*Label'],
+                identities: [`${dialect === 'sqlite' ? 'main' : f.namespace}.news_articles.*Label`],
                 rules: { 'zenlev/naming/column-case': ['error', { format: 'PascalCase' }] },
               },
             ],
@@ -207,14 +207,18 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
               'zenlev/naming/table-case': ['error', { format }],
               'zenlev/naming/table-number': ['error', { form: 'plural' }],
               'zenlev/naming/column-case': ['error', { format }],
-              'zenlev/naming/foreign-key': ['error', { template: 'category_ref' }],
-              'zenlev/keys/primary-name': ['error', { template: 'article_key' }],
+              'zenlev/naming/identifier': ['warn', { kinds: ['table'], prefix: 'cms-' }],
+              'zenlev/naming/foreign-key': ['error', { template: '{name}_ref' }],
+              'zenlev/keys/primary-name': [
+                'error',
+                { template: dialect === 'mysql' ? 'article_key' : '{name}' },
+              ],
               'zenlev/naming/constraint': [
                 'error',
                 {
                   templates: {
-                    index: 'idx_{table}_{columns}',
-                    'foreign-key': 'fk_{table}_{columns}',
+                    index: (format === 'snake_case' ? 'idx_' : 'new_idx_') + '{table}_{columns}',
+                    'foreign-key': 'fk_{table}',
                     'primary-key': 'pk_{table}',
                   },
                 },
@@ -228,6 +232,24 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       }
       const models = await connect('snake_case')
       await models.init()
+      await expect(
+        models
+          .create({ kind: 'standalone', name: 'DuplicatePage' })
+          .addField('coverTitle', { type: 'String' })
+          .addField('cover_title', { type: 'String' })
+          .save(),
+      ).rejects.toThrow(
+        'Multiple dynamic fields map to physical column duplicate_pages.cover_title',
+      )
+      await expect(
+        models
+          .create({ kind: 'delegate', base: 'Content', name: 'DuplicateChild' })
+          .addField('contentKey', { type: 'String' })
+          .save(),
+      ).rejects.toThrow(
+        'Multiple dynamic fields map to physical column duplicate_children.content_key',
+      )
+      expect((await models.status()).saved).toEqual([])
       const key = shared('NewsArticle')
       await models
         .create({ kind: 'standalone', name: key.name })
@@ -243,8 +265,16 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       })
 
       const restarted = await connect('UPPER_SNAKE_CASE')
-      expectApplied(await restarted.apply(exact))
-      expect(await restarted.sync()).toMatchObject({ status: 'ok' })
+      const warning = { severity: 'warn', ruleId: 'zenlev/naming/identifier' }
+      const applied = await restarted.apply(exact)
+      expectApplied(applied)
+      expect(applied.diagnostics).toEqual(
+        expect.arrayContaining([expect.objectContaining(warning)]),
+      )
+      expect(await restarted.sync()).toMatchObject({
+        status: 'ok',
+        applied: [{ diagnostics: [warning] }],
+      })
       expect(
         await restarted
           .alter({ name: key.name })
@@ -252,15 +282,18 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
             type: 'String',
             nullable: true,
           })
+          .dropIndex('byCover')
+          .addIndex('renamedLookup', { fields: ['coverTitle'] })
+          .addIndex('byCategory', { fields: ['categoryId'] })
           .apply(),
       ).toMatchObject({ status: 'ok' })
       const table = (await f.db.introspection.getTables()).find(
         ({ name }) => name === 'news_articles',
       )
       expect(table?.columns.map(({ name }) => name)).toEqual([
-        'article_key',
+        dialect === 'mysql' ? 'article_key' : 'pk_news_articles',
         'cover_title',
-        'category_ref',
+        'fk_news_articles_ref',
         'DraftLabel',
       ])
       const index = 'idx_news_articles_cover_title'
@@ -271,6 +304,13 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
             ? sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${f.namespace} AND indexname = ${index}`
             : sql`SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${f.namespace} AND INDEX_NAME = ${index}`
       expect((await indexes.execute(f.db)).rows).toHaveLength(1)
+      if (dialect === 'postgresql') {
+        await sql`ALTER INDEX ${sql.id(index)} RENAME TO manually_renamed_index`.execute(f.db)
+        expect(await restarted.verify()).toMatchObject({
+          drift: [expect.objectContaining({ reason: 'shape-mismatch' })],
+        })
+        await sql`ALTER INDEX manually_renamed_index RENAME TO ${sql.id(index)}`.execute(f.db)
+      }
       expect(
         await restarted.withClient(undefined, (db) =>
           db.getDynamicModel(key).create({ data: { coverTitle: 'Cover', draftLabel: 'Draft' } }),
@@ -281,7 +321,8 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         .join(' ')
         .replace(/["`]/g, '')
       if (dialect !== 'mysql') expect(delegateSql).toContain('constraint pk_gallery_entries')
-      expect(delegateSql).toContain('constraint fk_gallery_entries_content_key')
+      expect(delegateSql).toContain('constraint fk_gallery_entries')
+      expect(delegateSql).toContain('foreign key (content_key)')
       expect(
         await restarted.withClient(undefined, (db) =>
           db.getDynamicModel(delegate).create({ data: { workspace: 'a', heroImage: 'image' } }),
@@ -290,11 +331,23 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       await expect(
         restarted
           .alter({ name: key.name })
-          .dropIndex('byCover')
+          .dropIndex('renamedLookup')
           .dropField('coverTitle')
           .addField('cover_title', { type: 'String' })
           .apply(),
       ).rejects.toThrow('reuses an existing physical column')
+      expect(
+        await restarted
+          .alter({ name: key.name })
+          .alterIndex('renamedLookup', {
+            fields: ['draftLabel'],
+          })
+          .apply(),
+      ).toMatchObject({ status: 'ok' })
+      const revised = (await restarted.status()).definitions.find(
+        ({ key: entry }) => entry.name === key.name,
+      )
+      expect(revised?.storageNames?.indexes.renamedLookup).toBe('new_idx_news_articles_DraftLabel')
     },
   )
 }

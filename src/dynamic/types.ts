@@ -1,6 +1,7 @@
 import type { ClientOptions } from '@zenstackhq/orm'
 import type { SchemaDef } from '@zenstackhq/orm/schema'
 import type { Kysely } from 'kysely'
+import type { WriteDiagnostic } from '../plugins'
 import type { ApplyResult, Environment } from '../types'
 
 export type DynamicScope = { kind: 'shared' } | { kind: 'tenant'; owner: string }
@@ -133,6 +134,7 @@ export interface DynamicModelPlan {
   readonly namespace: string
   readonly environment: string
   readonly changes: readonly DynamicChange[]
+  readonly diagnostics?: readonly WriteDiagnostic[]
 }
 
 export interface DynamicRevision {
