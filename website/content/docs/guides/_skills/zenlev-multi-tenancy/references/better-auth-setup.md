@@ -80,6 +80,13 @@ Enable the Organization plugin, run the CLI to generate the additional models an
 fields, then map the session to a user context:
 
 ```ts
+// The only error this catch may swallow: the caller's membership is gone.
+// Everything else (outages, config errors) must propagate.
+function isMembershipError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /not a member|not a member of the organization|membership/i.test(message)
+}
+
 export async function userContextFromRequest(headers: Headers) {
   // Store the response first — getSession can return null, and reading
   // response.session before the null check throws.
@@ -105,7 +112,7 @@ export async function userContextFromRequest(headers: Headers) {
   // active-organization switch. getActiveMemberRole returns the caller's role
   // directly, without the membershipLimit slice getFullOrganization can truncate.
   // If the caller's membership was removed, getActiveMemberRole throws — treat
-  // that as the org-less case rather than failing every later request.
+  // that one error as the org-less case; rethrow everything else.
   let organizationRole = null
   try {
     const roleData = await auth.api.getActiveMemberRole({
@@ -113,12 +120,15 @@ export async function userContextFromRequest(headers: Headers) {
       headers,
     })
     organizationRole = roleData?.role ?? null
-  } catch {
-    return {
-      userId: session.userId,
-      organizationId: null,
-      organizationRole: null,
+  } catch (error) {
+    if (isMembershipError(error)) {
+      return {
+        userId: session.userId,
+        organizationId: null,
+        organizationRole: null,
+      }
     }
+    throw error
   }
 
   return {

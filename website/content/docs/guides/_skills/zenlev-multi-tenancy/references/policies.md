@@ -56,7 +56,9 @@ tenants. Include the post-update allow/deny pair with the model example.
 
 A `@default(auth().organizationId)` is a `DEFAULT_EXPRESSION` — Zenlev's diff
 migration workflow reports it and blocks on every later push, even after the SQL has
-been applied. Use a supported default or assign the tenant in application code.
+been applied. Assign the tenant in application code — a supported database default
+cannot derive the caller's active organization, so an omitted `organizationId` could
+be assigned to a fixed or unrelated tenant.
 
 ## Querying
 
