@@ -1,0 +1,93 @@
+test/integration/testing/sqlite.test.ts
+  s_92577ae741f711::t_5cb54e54648fe5 1-125,127-146,148-183
+  s_92577ae741f711::t_c2debaef392179 126,147
+website/content/docs/guides/testing.mdx
+  s_92577ae741f711::t_8aa356dd1fbb53 267
+  s_92577ae741f711::t_4cdb9c88f79038 1-266
+src/testing/backends/sqlite.ts
+  s_92577ae741f711::t_c2debaef392179 1-47
+src/testing/backends/native.ts
+  s_92577ae741f711::t_c2debaef392179 1-118
+website/content/docs/reference/api.mdx
+  s_92577ae741f711::t_8aa356dd1fbb53 38-71
+CHANGELOG.md
+  s_92577ae741f711::t_9e3bb2f7166543 11
+README.md
+  s_92577ae741f711::t_0395104cf01304 127
+bun.lock
+  s_92577ae741f711::t_b81257b2589c78 16,42,57,87-88
+package.json
+  s_92577ae741f711::t_d813fa34e52d15 31-34,69,84-86,107
+scripts/build.ts
+  s_92577ae741f711::t_d8c419892cfd89 9-13
+scripts/pack-check.ts
+  s_92577ae741f711::t_36a265857d9a3a 17,44,118-119,320,422,601-741,748
+src/config.ts
+  s_92577ae741f711::t_c55a41ebcac6c7 193,195-231
+src/engine.ts
+  s_92577ae741f711::t_578ceb332e5bd5 88-92
+src/schema/catalog.ts
+  s_92577ae741f711::t_0c4ef41d42ebf8 54,70
+src/schema/commands.ts
+  s_92577ae741f711::t_25dbbded15d507 143,154,174,189-225,231,333
+src/testing.ts
+  s_92577ae741f711::t_e7cf5ca23c2e4f 1-8
+src/testing/backends/mysql.ts
+  s_92577ae741f711::t_f53da00f479fe2 1-34
+src/testing/backends/pglite.ts
+  s_92577ae741f711::t_a262ed0f531cd4 1-105
+src/testing/backends/postgresql.ts
+  s_92577ae741f711::t_b2506c39abd233 1-126
+src/testing/bootstrap.ts
+  s_92577ae741f711::t_2484b246e71385 1-142
+src/testing/isolation.ts
+  s_92577ae741f711::t_bb66f7de537a77 1-164
+src/testing/mock.ts
+  s_92577ae741f711::t_eedeaed5a39052 1-209
+src/testing/suite.ts
+  s_92577ae741f711::t_cb39f4f89be94d 1-294
+src/testing/types.ts
+  s_92577ae741f711::t_96f3e76dd9986a 1-15
+test/config.test.ts
+  s_92577ae741f711::t_31415cf21b271b 4,172-207
+test/fixtures/sqlite.ts
+  s_92577ae741f711::t_892c363fdd2300 1
+test/integration/testing/bootstrap.test.ts
+  s_92577ae741f711::t_4ce82a24a8c565 1-303
+test/integration/testing/isolation.test.ts
+  s_92577ae741f711::t_acb6029c019cb8 1-436
+test/integration/testing/native-backends.test.ts
+  s_92577ae741f711::t_2f7ecb45218a51 1-542
+test/integration/testing/native-suite.test.ts
+  s_92577ae741f711::t_f0c71156dedce5 1-225
+test/integration/testing/pglite-backend.test.ts
+  s_92577ae741f711::t_8c8b9138efc5ff 1-171
+test/integration/testing/pglite.test.ts
+  s_92577ae741f711::t_57cf02e2fb1d74 1-103
+test/testing/mock.test.ts
+  s_92577ae741f711::t_e434882193d42d 1-203
+test/testing/suite.test.ts
+  s_92577ae741f711::t_bc64d3b869fed4 1-248
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  s_92577ae741f711::t_813dd1a04589c5 1-64
+website/content/docs/guides/agent-skills.mdx
+  s_92577ae741f711::t_b6eddf4015daa0 6,45-46,62
+website/content/docs/guides/meta.json
+  s_92577ae741f711::t_1822fb00cec42b 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4fe7e09fd71c5d342de4ee42577cf8661d97cf40",
+  "prompts": {},
+  "sessions": {
+    "s_92577ae741f711": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26187-6c75-7ba1-a6a5-287385f78269",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
