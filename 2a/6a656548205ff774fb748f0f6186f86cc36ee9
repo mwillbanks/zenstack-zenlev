@@ -1,0 +1,109 @@
+src/dynamic/ddl.ts
+  s_f4343e73c0ad20::t_a3c092bff498b6 529-530
+  s_08a56f017f0ee6::t_71e369249cd0f7 532-534
+test/fixtures/mysql.ts
+  s_f4343e73c0ad20::t_ce8602fe251a9a 1-10
+test/integration/dynamic-delegate-locks.test.ts
+  s_f4343e73c0ad20::t_c9745dc424039d 10,180,186-188,211-212,219,226
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_868b7e8c7b9026 24,1827,1829-1831
+  s_f4343e73c0ad20::t_084a9c11fc0da4 2835-2842,2854-2916,2923-2925
+  s_f4343e73c0ad20::t_48e5466baf3f4e 14,65,132,144,150,152,273,275-277,356-357,360-364,365-366,383,384-396,398,400-401,402-406,430-433,437-441,463-464,478-483,515-516,562-607
+  s_f4343e73c0ad20::t_cba1262910b6d3 434-436
+  s_f4343e73c0ad20::t_6c441fd96b5607 371-372,381-382,475
+  s_f4343e73c0ad20::t_4911614e777662 205-222,224,229-272,274,278-298,308-326,333,334,353-355,359,367,540-561
+  s_f4343e73c0ad20::t_15d3fdf91f27dc 223,225-228,299-307,327-332,335-352,373,375-376,378-380
+  s_f4343e73c0ad20::t_92de3963a077bb 358,407-427,429,442-468,484-509,514,517-529,531-534,536-539
+  s_6afcccd6073775::t_61abc55231dfc4 181-204,374,377,428,469-473,510-513,530,535
+  s_92577ae741f711::t_2b46625ee84e0a 1674-1677,1679-1681
+  s_92577ae741f711::t_9107841dc9b8ef 1674-1677,1679-1681
+src/dynamic/service.ts
+  s_f4343e73c0ad20::t_dd2a4ab79f1bfb 441-448,631-646,791,793,806,808-815
+  s_f4343e73c0ad20::t_6feea09ba1285a 48,195-199,201,203-207,526,950-953,955-956,976-982,984-994,998,1000-1003,1005,1050-1059,1066-1071,1073-1077
+  s_f4343e73c0ad20::t_548c8688b581b3 6,954,983,995-997,1061
+  s_92577ae741f711::t_de40a2ec1edcdb 50,219-227
+  s_92577ae741f711::t_9107841dc9b8ef 50,219-227
+website/content/docs/dynamic-models/operations.mdx
+  s_f4343e73c0ad20::t_0d62ccbe4097b9 153
+src/dynamic/definition.ts
+  s_f4343e73c0ad20::t_3cf92dde4d4eea 26-29
+  s_f4343e73c0ad20::t_73a51173fa885c 2,4,30-33
+  s_f4343e73c0ad20::t_5c3b5a44535c1c 34-42
+src/dynamic/naming.ts
+  s_f4343e73c0ad20::t_1320522f56b676 1-2,4-13,15-16,18,26-31,42-61,62-70,72-75,79,84-94,96-114,116,158-177,183-223,238-261,266-273,283-286,288-290,309,453,461,469,481
+  s_f4343e73c0ad20::t_3a0cfa23e68665 3,17,32,76-79,115,117-127,134,136,144,151-153,157,178-180,182,226-233,237,262-265,274,280-281,287,292,305-308,312,314,316-317,319-320,322,324-336,338,359-361,374,383,386,403,405-424,443,448-451,453-455,457-464,477
+  s_f4343e73c0ad20::t_0151c581b3bdfa 19-25,145,181,299-301,313,318,321,337,444-447,452,456,471-474
+src/dynamic/schema.ts
+  s_f4343e73c0ad20::t_df574fd545ba22 36-42,68-89,98-108,134,149-150,165,181-190,195-199,234,265-266,270-271,273,309,312-313,395-418,421
+  s_f4343e73c0ad20::t_65ab038b7de71f 288-301,303-308
+  s_f4343e73c0ad20::t_c5f9f0073aab42 302
+  s_f4343e73c0ad20::t_969fcd0a3e4c35 30-35,286-287
+  s_92577ae741f711::t_de40a2ec1edcdb 109,112-113,117-130
+  s_92577ae741f711::t_944fab790d5022 109,112-113,117-130
+src/dynamic/types.ts
+  s_f4343e73c0ad20::t_bcaa719f388f8c 40-47
+src/lint/plugin.ts
+  s_f4343e73c0ad20::t_da417b239be40f 6,119-121
+src/lint/rules/naming.ts
+  s_f4343e73c0ad20::t_dbb2bc00bac9c2 1,20-33,36,49-69,148,159-169,205,209
+src/lint/runner.ts
+  s_f4343e73c0ad20::t_1689bc3ed12b36 39,269,274,276-278,280-287,335-337,340
+  s_f4343e73c0ad20::t_5f8348f67c0dbb 78,88,391
+  s_f4343e73c0ad20::t_d075f33c6fa020 40,375-380,426
+  s_f4343e73c0ad20::t_d69debc7a3f349 105,119,394-395,412,435,439,441-449
+src/plugins.ts
+  s_f4343e73c0ad20::t_b13b58ea3d7fec 64-65
+  s_f4343e73c0ad20::t_f8f0f1c1dc1c4c 36
+test/integration/lint/plugin.test.ts
+  s_f4343e73c0ad20::t_c5cb786a04239c 7-10,417
+website/content/docs/dynamic-models/index.mdx
+  s_f4343e73c0ad20::t_2ab479668befaa 72-73,75-77,79
+src/lint/types.ts
+  s_f4343e73c0ad20::t_4371b0cdf1069c 17
+test/lint/project.test.ts
+  s_f4343e73c0ad20::t_aa5d221cb74e33 736-773
+website/content/docs/reference/plugins-telemetry.mdx
+  s_f4343e73c0ad20::t_ec2d7def40115b 46-47
+src/config.ts
+  s_92577ae741f711::t_d9315fe90aa73f 193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2a6a656548205ff774fb748f0f6186f86cc36ee9",
+  "prompts": {},
+  "sessions": {
+    "s_08a56f017f0ee6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25396-9778-7851-8713-0d64d8d6425e",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_6afcccd6073775": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a258b6-4e7e-7892-980f-11d65deec744",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_92577ae741f711": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26187-6c75-7ba1-a6a5-287385f78269",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
