@@ -34,6 +34,25 @@ const schema = {
   },
 } as const satisfies SchemaDef
 
+test('exposes a model named Then without making the client thenable', async () => {
+  const mock = createZenStackMock({
+    schema: {
+      ...schema,
+      models: {
+        Then: {
+          name: 'Then',
+          fields: { id: schema.models.User.fields.id },
+          idFields: ['id'],
+          uniqueFields: { id: { type: 'Int' } },
+        },
+      },
+    },
+  })
+  mock.when('then', 'count').returns(1)
+  expect(await mock.client.then.count()).toBe(1)
+  expect(await Promise.resolve(mock.client)).toBe(mock.client)
+})
+
 test('returns scripted responses and preserves recorded arguments', async () => {
   const mock = createZenStackMock({ schema })
   const args = { where: { id: 1 } }

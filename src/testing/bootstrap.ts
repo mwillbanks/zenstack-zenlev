@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { sql } from 'kysely'
 import { normalizeProjectConfig } from '../config'
 import type { ZenStackClientLike } from '../database'
 import { createResolvedCommandService } from '../engine'
@@ -74,10 +75,11 @@ function explicitConfig(client: ZenStackClientLike, bootstrap: TestBootstrap) {
 export async function bootstrapTestDatabase(
   client: ZenStackClientLike,
   bootstrap: TestBootstrap,
-): Promise<void> {
-  const service = await createResolvedCommandService(explicitConfig(client, bootstrap))
+): Promise<string | void> {
+  const config = explicitConfig(client, bootstrap)
+  const service = await createResolvedCommandService(config)
   try {
-    await service.run(
+    return await service.run(
       async (context) => {
         if (bootstrap.mode === 'schema') {
           const result = await push(context, { dropMissingTables: 'skip', excludeViews: false })
@@ -97,6 +99,14 @@ export async function bootstrapTestDatabase(
             )
           }
           return
+        }
+        let ledgerSchema: string | undefined
+        if (client.$schema.provider.type === 'postgresql' && config.store?.location === 'table') {
+          const { rows } = await sql<{ name: string | null }>`
+            SELECT pg_catalog.current_schema() AS name
+          `.execute(client.$qbRaw)
+          ledgerSchema = rows[0]?.name ?? undefined
+          if (!ledgerSchema) throw new Error('Test migration ledger requires a PostgreSQL schema')
         }
         const result = await apply(context, {})
         if (result.status !== 'ok' || result.plan.blockers.length) {
@@ -132,6 +142,7 @@ export async function bootstrapTestDatabase(
             )
           }
         }
+        return ledgerSchema
       },
       { name: 'test bootstrap', args: [], options: { mode: bootstrap.mode } },
     )

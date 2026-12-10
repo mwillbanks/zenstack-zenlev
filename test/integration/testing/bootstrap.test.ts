@@ -122,6 +122,74 @@ test('replays migrations in order and ignores migration-owned tables during read
   ])
 })
 
+test('parity compares SQLite physical aliases and enum text without rewriting the catalog', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    'datasource db { provider = "sqlite" }\nenum Role { USER ADMIN }\n' +
+      'model Account { id Int @id\n role Role @default(USER)\n entries Entry[]\n @@map("account") }\n' +
+      'model Entry { id Int @id\n accountId Int\n account Account @relation(fields: [accountId], references: [id])\n @@index([accountId])\n @@map("entry") }',
+  )
+  await migration(
+    'aa',
+    "CREATE TABLE ACCOUNT (ID INTEGER PRIMARY KEY NOT NULL, ROLE TEXT NOT NULL DEFAULT 'USER'); " +
+      'CREATE TABLE ENTRY (ID INTEGER PRIMARY KEY NOT NULL, ACCOUNTID INTEGER NOT NULL, FOREIGN KEY (ACCOUNTID) REFERENCES ACCOUNT(ID) ON DELETE RESTRICT ON UPDATE CASCADE); ' +
+      'CREATE INDEX entry_account_idx ON ENTRY(ACCOUNTID)',
+  )
+  await bootstrapTestDatabase(client, {
+    mode: 'migrations',
+    config: { cwd },
+    parityZmodel: 'schema.zmodel',
+  })
+  expect(
+    raw.query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ACCOUNT'").all(),
+  ).toEqual([{ name: 'ACCOUNT' }])
+  expect(raw.query('PRAGMA table_info(account)').all()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'ROLE', type: 'TEXT', notnull: 1, dflt_value: "'USER'" }),
+    ]),
+  )
+})
+
+test('parity rejects two desired SQLite table aliases for one physical table', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    'datasource db { provider = "sqlite" }\n' +
+      'model Account { id Int @id\n @@map("account") }\n' +
+      'model Alias { id Int @id\n @@map("ACCOUNT") }',
+  )
+  await migration('aa', 'CREATE TABLE account (id INTEGER PRIMARY KEY NOT NULL)')
+  await expect(
+    bootstrapTestDatabase(client, {
+      mode: 'migrations',
+      config: { cwd },
+      parityZmodel: 'schema.zmodel',
+    }),
+  ).rejects.toThrow('Multiple desired tables resolve to the same physical identity')
+})
+
+test.each([
+  ['type', 'INTEGER NOT NULL'],
+  ['nullability', 'TEXT'],
+  ['default', "TEXT NOT NULL DEFAULT 'ADMIN'"],
+])('SQLite enum parity still rejects physical %s drift', async (_kind, definition) => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    'datasource db { provider = "sqlite" }\nenum Role { USER ADMIN }\n' +
+      'model Account { id Int @id\n role Role @default(USER)\n @@map("account") }',
+  )
+  await migration(
+    'aa',
+    'CREATE TABLE account (id INTEGER PRIMARY KEY NOT NULL, role ' + definition + ')',
+  )
+  await expect(
+    bootstrapTestDatabase(client, {
+      mode: 'migrations',
+      config: { cwd },
+      parityZmodel: 'schema.zmodel',
+    }),
+  ).rejects.toThrow('Test schema parity drift')
+})
+
 test('parity drift fails setup without repairing the replayed database', async () => {
   await migration('aa', 'CREATE TABLE account (id INTEGER PRIMARY KEY NOT NULL)')
   await Bun.write(resolve(cwd, 'schema.zmodel'), model.replace('email String', 'email String?'))

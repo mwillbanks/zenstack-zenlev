@@ -202,7 +202,7 @@ export async function up(ctx) {
           return { client, dispose: () => client.$disconnect() }
         },
       })
-      await expect(suite.open()).rejects.toThrow('mysql test database setup failed')
+      await expect(suite.open()).rejects.toThrow('partial migration failure')
       expect(physical.targets).toHaveLength(1)
       expect(physical.targets[0]).toMatchObject({ released: true, dropped: true })
       const databases =

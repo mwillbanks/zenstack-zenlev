@@ -105,12 +105,19 @@ import { createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
 import { schema } from '../generated/schema'
 import { createOwnedApplicationClient } from '../src/database'
 
+const pendingDisposals = new Set<() => Promise<void>>()
+
 const suite = await createZenStackTestSuite({
   backend: 'postgresql',
   provision: async () => {
     const container = await new PostgreSqlContainer('postgres:16-alpine')
       .withDatabase('zenlev_test')
       .start()
+    const disposeTarget = async () => {
+      await container.stop()
+      pendingDisposals.delete(disposeTarget)
+    }
+    pendingDisposals.add(disposeTarget)
     const pool = new Pool({
       connectionString: container.getConnectionUri(),
       options: '-c search_path=public',
@@ -118,7 +125,7 @@ const suite = await createZenStackTestSuite({
     return {
       dialect: new PostgresDialect({ pool }),
       release: () => pool.end(),
-      disposeTarget: () => container.stop(),
+      disposeTarget,
     }
   },
   schema,
@@ -136,8 +143,11 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await database?.close()
-  await suite.close()
+  try {
+    await suite.close()
+  } finally {
+    await Promise.all([...pendingDisposals].map((dispose) => dispose()))
+  }
 })
 
 test('enforces native RLS as the application role', async () => {
@@ -160,7 +170,7 @@ The native PostgreSQL target must set an explicit application `search_path`. The
 
 MySQL is not an in-memory SQLite mode. Use a real MySQL server through [`mysql-memory-server`](https://www.npmjs.com/package/mysql-memory-server), an existing disposable server, or a [Testcontainers MySQL container](https://node.testcontainers.org/modules/mysql/). The package starts actual MySQL and may download a server binary on first use. Install and invoke it from the consumer test project; Zenlev does not download or start it automatically.
 
-The suite calls `provision` for each opened database. Return the Kysely dialect, selected database name, a pool-release function, and a target-disposal function. This example starts a local MySQL process and stops its owned server during cleanup:
+The suite calls `provision` for each opened database. Return the Kysely dialect, selected database name, a pool-release function, and a target-disposal function. This example starts a local MySQL process. Use the same pending-disposal set and `afterAll` teardown as in the PostgreSQL example:
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -171,6 +181,11 @@ import { MysqlDialect } from 'kysely'
 async function provisionMemoryMysql() {
   const databaseName = 'zenlev_test_' + randomUUID().replaceAll('-', '')
   const server = await createDB({ dbName: databaseName, xEnabled: 'OFF' })
+  const disposeTarget = async () => {
+    await server.stop()
+    pendingDisposals.delete(disposeTarget)
+  }
+  pendingDisposals.add(disposeTarget)
   const pool = createPool({
     socketPath: server.socket,
     user: server.username,
@@ -180,7 +195,7 @@ async function provisionMemoryMysql() {
     databaseName,
     dialect: new MysqlDialect({ pool }),
     release: () => pool.promise().end(),
-    disposeTarget: () => server.stop(),
+    disposeTarget,
   }
 }
 
@@ -194,14 +209,15 @@ const suite = await createZenStackTestSuite({
 })
 ```
 
-For an existing test server, create a unique database with a test-only administrator, then use a separate pool that selects that database. The provisioner below pairs its connection release with database deletion; never set its admin credentials to production.
+For an existing test server, create a unique database with a test-only administrator, then use a separate pool that selects that database. Use the pending-disposal pattern above for the database this provisioner creates. Never set its credentials to production.
 
-A native MySQL provisioner returns a fresh selected database, its `databaseName`, the Kysely dialect, a connection release function, and a target disposer. The harness verifies that the connection selects that database and that it is empty before bootstrap. Its migration ledger stays inside the target database. Never point it at an application database. MySQL DDL may commit implicitly, so a failed setup discards the owned target rather than assuming rollback removed schema changes.
+A native MySQL provisioner returns a fresh selected database, its `databaseName`, the Kysely dialect, a connection release function, and a target disposer. The harness verifies that the connection selects that database and checks its visible catalog before bootstrap. Its migration ledger stays inside the target database. Never point it at an application database. MySQL DDL may commit implicitly, so a failed setup discards the owned target rather than assuming rollback removed schema changes.
 
 ```ts
 import { randomUUID } from 'node:crypto'
 import { createPool } from 'mysql2'
 import { MysqlDialect } from 'kysely'
+import { createConnection } from 'mysql2/promise'
 
 async function provisionExistingMysql() {
   const credentials = {
@@ -210,28 +226,36 @@ async function provisionExistingMysql() {
     user: process.env.ZENLEV_TEST_MYSQL_USER!,
     password: process.env.ZENLEV_TEST_MYSQL_PASSWORD!,
   }
-  const admin = createPool({ ...credentials, database: 'mysql' })
   const databaseName = 'zenlev_test_' + randomUUID().replaceAll('-', '')
-  await admin.promise().query(`CREATE DATABASE \`${databaseName}\``)
+  const disposeTarget = async () => {
+    const admin = await createConnection(credentials)
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``)
+    } finally {
+      await admin.end()
+    }
+    pendingDisposals.delete(disposeTarget)
+  }
+  const admin = await createConnection(credentials)
+  try {
+    await admin.query(`CREATE DATABASE \`${databaseName}\``)
+    pendingDisposals.add(disposeTarget)
+  } finally {
+    await admin.end()
+  }
   const pool = createPool({ ...credentials, database: databaseName })
   return {
     databaseName,
     dialect: new MysqlDialect({ pool }),
     release: () => pool.promise().end(),
-    async disposeTarget() {
-      try {
-        await admin.promise().query(`DROP DATABASE \`${databaseName}\``)
-      } finally {
-        await admin.promise().end()
-      }
-    },
+    disposeTarget,
   }
 }
 ```
 
 The account in `ZENLEV_TEST_MYSQL_*` needs permission to create and drop databases on a dedicated test server. The harness receives the named database and checks its visible catalog.
 
-For PostgreSQL and MySQL, let the provisioner own server or container lifecycle. Give the suite only a disposable database and test-scoped credentials. Native backend setup checks the target's catalog before writing to it. MySQL hides objects from accounts without the necessary privileges. Use a provisioning account that can see all tables, views, routines, triggers, and events in the disposable database. Never pass an existing application database, even if the catalog appears empty.
+For PostgreSQL and MySQL, let the provisioner own server or container lifecycle. Give the suite only a disposable database and test-scoped credentials. Native backend setup checks the target's catalog before writing to it. If preflight rejects, the harness calls `release()` but not `disposeTarget()`. Track resources you created so the test fixture can dispose them even when `open()` rejects. Never register destructive cleanup for a target you did not create. MySQL hides objects from accounts without the necessary privileges. Use a provisioning account that can see all tables, views, routines, triggers, and events in the disposable database. Never pass an existing application database, even if the catalog appears empty.
 
 ## Use typed mocks for application decisions
 

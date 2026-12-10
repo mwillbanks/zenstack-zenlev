@@ -3,6 +3,7 @@ import type { Dialect as KyselyDialect, Kysely } from 'kysely'
 import type { ZenStackClientLike, ZenStackTransactionClient } from '../database'
 import { bootstrapTestDatabase, testStoreConfig } from './bootstrap'
 import type { ProvisionedDatabase } from './backends/native'
+import { TestBackendSetupError } from './backends/errors'
 import type { ProvisionedMysql } from './backends/mysql'
 import type { TestBootstrap } from './types'
 import { createTestIsolation, type TestIsolation } from './isolation'
@@ -59,7 +60,7 @@ export interface OwnedTestBackend {
 /** Dependency seam for deterministic lifecycle tests, not part of the published testing exports. */
 export interface TestSuiteRuntime {
   openBackend(snapshot?: Blob): OwnedTestBackend | Promise<OwnedTestBackend>
-  bootstrap(client: ZenStackClientLike, bootstrap: TestBootstrap): Promise<void>
+  bootstrap(client: ZenStackClientLike, bootstrap: TestBootstrap): Promise<string | void>
 }
 
 function once(dispose: () => void | Promise<void>): () => Promise<void> {
@@ -135,8 +136,18 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
   const opening = new Set<Promise<TestDatabase<Client>>>()
   let closing = false
   let closed: Promise<void> | undefined
-  let template: Promise<Blob> | undefined
+  let template: Promise<{ snapshot: Blob; ledgerSchema: string | void }> | undefined
   const openingCleanupFailures: unknown[] = []
+
+  async function openBackend(snapshot?: Blob): Promise<OwnedTestBackend> {
+    try {
+      return await runtime.openBackend(snapshot)
+    } catch (error) {
+      if (closing && error instanceof TestBackendSetupError)
+        openingCleanupFailures.push(...error.cleanupErrors)
+      throw error
+    }
+  }
 
   async function disposeDuringOpen(disposers: readonly (() => Promise<void>)[]) {
     const failures = await disposeAll(disposers)
@@ -177,11 +188,12 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     }
   }
 
-  async function prepare(backend: OwnedTestBackend): Promise<void> {
+  async function prepare(backend: OwnedTestBackend): Promise<string | void> {
     const owned = await createClient(backend, 'bootstrap')
+    let ledgerSchema: string | void
     try {
       await options.beforeBootstrap?.(owned.client.$qbRaw as Kysely<unknown>)
-      await runtime.bootstrap(owned.client, options.bootstrap)
+      ledgerSchema = await runtime.bootstrap(owned.client, options.bootstrap)
     } catch (error) {
       const failures = await disposeDuringOpen([owned.dispose])
       if (failures.length)
@@ -189,17 +201,18 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
       throw error
     }
     throwCleanup(await disposeDuringOpen([owned.dispose]), 'Test bootstrap cleanup failed')
+    return ledgerSchema
   }
 
-  async function createTemplate(): Promise<Blob> {
-    const backend = await runtime.openBackend()
+  async function createTemplate(): Promise<{ snapshot: Blob; ledgerSchema: string | void }> {
+    const backend = await openBackend()
     const close = once(() => backend.close())
     try {
-      await prepare(backend)
+      const ledgerSchema = await prepare(backend)
       if (!backend.snapshot) throw new TypeError('Selected test backend does not support snapshots')
       const snapshot = await backend.snapshot()
       await close()
-      return snapshot
+      return { snapshot, ledgerSchema }
     } catch (error) {
       const failures = await disposeDuringOpen([close])
       if (failures.length && failures[0] !== error)
@@ -209,22 +222,23 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
   }
 
   async function acquire(): Promise<TestDatabase<Client>> {
-    const snapshot =
+    const prepared =
       options.backend === 'pglite' && options.snapshot
         ? await (template ??= createTemplate())
         : undefined
-    const backend = await runtime.openBackend(snapshot)
+    const backend = await openBackend(prepared?.snapshot)
     const closeBackend = once(() => backend.close())
     let owned: (OwnedTestClient<Client> & { dispose(): Promise<void> }) | undefined
     let closingHandle = false
     try {
-      if (snapshot === undefined) await prepare(backend)
+      const ledgerSchema = prepared ? prepared.ledgerSchema : await prepare(backend)
       owned = await createClient(backend, 'test')
       await options.seed?.(owned.client as ZenStackTransactionClient<Client>)
       const dispose = owned.dispose
       const isolation = createTestIsolation({
         client: owned.client,
         bootstrap: options.bootstrap,
+        ...(ledgerSchema === undefined ? {} : { ledgerSchema }),
         ...(options.seed === undefined ? {} : { seed: options.seed }),
       })
       let handle: TestDatabase<Client>
@@ -284,9 +298,11 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     close() {
       closing = true
       return (closed ??= (async () => {
+        const closingHandles = new Set(handles)
         await Promise.allSettled(opening)
         template = undefined
-        const failures = await disposeAll([...handles].map((handle) => () => handle.close()))
+        for (const handle of handles) closingHandles.add(handle)
+        const failures = await disposeAll([...closingHandles].map((handle) => () => handle.close()))
         throwCleanup([...openingCleanupFailures, ...failures], 'Test suite cleanup failed')
       })())
     },

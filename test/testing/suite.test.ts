@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import type { SchemaDef } from '@zenstackhq/schema'
 import type { Dialect, Kysely } from 'kysely'
 import type { ZenStackClientLike } from '../../src/database'
+import { TestBackendSetupError } from '../../src/testing/backends/errors'
 import {
   createTestSuite,
   type OwnedTestBackend,
@@ -237,6 +238,110 @@ test('close racing an open retains a failing handle cleanup', async () => {
   await expect(closing).rejects.toBe(cleanup)
   expect(events.filter((event) => event === 'dispose test')).toHaveLength(1)
   expect(events.filter((event) => event === 'close backend')).toHaveLength(1)
+})
+
+test.each([false, true])(
+  'close retains backend initialization cleanup failures with snapshot %j',
+  async (snapshot) => {
+    const { options, runtime } = fixture()
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    const primary = new Error('backend initialization')
+    const cleanup = new Error('backend initialization cleanup')
+    const suite = createTestSuite(
+      {
+        ...options,
+        schema: { ...schema, provider: { type: 'postgresql' } },
+        backend: 'pglite',
+        snapshot,
+        createClient() {
+          throw new Error('The rejected backend cannot create a client')
+        },
+      },
+      {
+        ...runtime,
+        async openBackend() {
+          entered.resolve()
+          await release.promise
+          throw new TestBackendSetupError(primary, cleanup, 'backend setup and cleanup')
+        },
+      },
+    )
+    const opening = suite.open().catch((error: unknown) => error)
+    await entered.promise
+    const closing = suite.close().catch((error: unknown) => error)
+    release.resolve()
+    expect(await opening).toMatchObject({ errors: [primary, cleanup] })
+    expect(await closing).toBe(cleanup)
+  },
+)
+
+test('close ignores a clean backend initialization rejection', async () => {
+  const { options, runtime } = fixture()
+  const entered = deferred<void>()
+  const release = deferred<void>()
+  const primary = new AggregateError([new Error('setup only')], 'backend initialization')
+  const suite = createTestSuite(options, {
+    ...runtime,
+    async openBackend() {
+      entered.resolve()
+      await release.promise
+      throw primary
+    },
+  })
+  const opening = suite.open().catch((error: unknown) => error)
+  await entered.promise
+  const closing = suite.close()
+  release.resolve()
+  expect(await opening).toMatchObject({ cause: primary })
+  await closing
+})
+
+test('close retains a handle cleanup failure that settles while another open is pending', async () => {
+  const { options, runtime, events } = fixture()
+  const secondSeed = deferred<void>()
+  const finishSeed = deferred<void>()
+  const backendClosing = deferred<void>()
+  const finishClose = deferred<void>()
+  const cleanup = new Error('first handle cleanup')
+  let backends = 0
+  let seeds = 0
+  options.seed = async () => {
+    seeds += 1
+    if (seeds === 2) {
+      secondSeed.resolve()
+      await finishSeed.promise
+    }
+  }
+  runtime.openBackend = () => {
+    backends += 1
+    const number = backends
+    return {
+      dialect: {} as Dialect,
+      async close() {
+        events.push('close backend ' + number)
+        if (number === 1) {
+          backendClosing.resolve()
+          await finishClose.promise
+          throw cleanup
+        }
+      },
+    }
+  }
+  const suite = createTestSuite(options, runtime)
+  const first = await suite.open()
+  const opening = suite.open().catch((error: unknown) => error)
+  await secondSeed.promise
+  const firstClosing = first.close().catch((error: unknown) => error)
+  await backendClosing.promise
+  const closing = suite.close().catch((error: unknown) => error)
+  finishClose.resolve()
+  expect(await firstClosing).toBe(cleanup)
+  finishSeed.resolve()
+  expect(await opening).toMatchObject({ message: expect.stringContaining('closing') })
+  expect(await closing).toBe(cleanup)
+  expect(events.filter((event) => event === 'close backend 1')).toHaveLength(1)
+  expect(events.filter((event) => event === 'close backend 2')).toHaveLength(1)
 })
 
 test('rejects unsupported JavaScript backend names before acquiring resources', () => {

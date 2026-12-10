@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
+import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
-import { Kysely, sql } from 'kysely'
+import { Kysely, sql, type Dialect, type Driver } from 'kysely'
 import { openPGlite } from '../../../src/testing/backends/pglite'
 
 function deferred() {
@@ -32,6 +33,32 @@ test('PGlite backend executes migration batches and preserves bound data and aff
         db,
       )
     expect(inserted.numAffectedRows).toBe(1n)
+    const objects = [{ title: 'comma, quote" and back\\slash', nested: { enabled: true } }, null]
+    const values = await sql<{
+      objects: unknown[]
+      matrix: number[][]
+      json: number[]
+      dates: Date[]
+    }>`
+      SELECT ${objects}::jsonb[] AS objects,
+        ${[
+          [1, 2],
+          [3, 4],
+        ]}::integer[] AS matrix,
+        ${[1, 2]}::jsonb AS json,
+        ${[new Date('2026-12-10T00:00:00.000Z')]}::timestamptz[] AS dates
+    `.execute(db)
+    expect(values.rows).toEqual([
+      {
+        objects,
+        matrix: [
+          [1, 2],
+          [3, 4],
+        ],
+        json: [1, 2],
+        dates: [new Date('2026-12-10T00:00:00.000Z')],
+      },
+    ])
     const result = await sql<{ payload: unknown; tags: string[]; count: number }>`
       SELECT payload,tags,record_count()::integer AS count FROM record
     `.execute(db)
@@ -81,26 +108,64 @@ test('PGlite backend retains transaction role and rolls back on failure', async 
 
 test('PGlite backend leases serialize independent logical clients', async () => {
   const backend = await openPGlite()
-  const first = new Kysely({ dialect: backend.dialect })
-  const second = new Kysely({ dialect: backend.dialect })
+  const requested = deferred()
   const entered = deferred()
   const finish = deferred()
+  const events: string[] = []
+  let acquisitions = 0
+  const dialect = new Proxy(backend.dialect, {
+    get(target, member) {
+      if (member !== 'createDriver') return Reflect.get(target, member, target)
+      return () => {
+        const driver = target.createDriver()
+        return new Proxy(driver, {
+          get(target, member) {
+            if (member === 'acquireConnection')
+              return async () => {
+                const acquisition = target.acquireConnection()
+                const isReader = ++acquisitions === 3
+                if (isReader) requested.resolve()
+                const connection = await acquisition
+                if (isReader) events.push('reader acquired')
+                return connection
+              }
+            if (member === 'commitTransaction')
+              return async (...args: Parameters<Driver['commitTransaction']>) => {
+                await target.commitTransaction(...args)
+                events.push('writer committed')
+              }
+            const value: unknown = Reflect.get(target, member, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+    },
+  }) satisfies Dialect
+  const first = new Kysely({ dialect })
+  const second = new Kysely({ dialect })
+  let writer: Promise<void> | undefined
+  let reader: Promise<unknown> | undefined
   try {
     await sql.raw('CREATE TABLE record(id integer)').execute(first)
-    const writer = first.transaction().execute(async (tx) => {
+    writer = first.transaction().execute(async (tx) => {
       await sql.raw('INSERT INTO record VALUES (1)').execute(tx)
       entered.resolve()
       await finish.promise
     })
-    await entered.promise
-    const reader = sql<{ id: number }>`SELECT * FROM record`.execute(second)
+    await Promise.race([entered.promise, writer])
+    const result = sql<{ id: number }>`SELECT * FROM record`.execute(second)
+    reader = result
+    await Promise.race([requested.promise, result])
+    expect(events).toEqual([])
     finish.resolve()
     await writer
-    expect((await reader).rows).toEqual([{ id: 1 }])
+    expect((await result).rows).toEqual([{ id: 1 }])
+    expect(events).toEqual(['writer committed', 'reader acquired'])
     await first.destroy()
     expect((await sql`SELECT * FROM record`.execute(second)).rows).toHaveLength(1)
   } finally {
     finish.resolve()
+    await Promise.allSettled([writer, reader])
     await first.destroy()
     await second.destroy()
     await backend.close()
@@ -123,22 +188,25 @@ test('PGlite snapshots clone schema and data without sharing later writes', asyn
     await template.close()
   }
   const left = await openPGlite({ extensions: { citext }, snapshot: dump })
-  const right = await openPGlite({ extensions: { citext }, snapshot: dump })
   const first = new Kysely({ dialect: left.dialect })
-  const second = new Kysely({ dialect: right.dialect })
   try {
-    await sql.raw("UPDATE record SET label='Changed'").execute(first)
-    expect((await sql<{ label: string }>`SELECT label FROM record`.execute(second)).rows).toEqual([
-      { label: 'Original' },
-    ])
-    expect(
-      (await sql`SELECT label FROM record WHERE label='original'`.execute(second)).rows,
-    ).toHaveLength(1)
+    const right = await openPGlite({ extensions: { citext }, snapshot: dump })
+    const second = new Kysely({ dialect: right.dialect })
+    try {
+      await sql.raw("UPDATE record SET label='Changed'").execute(first)
+      expect((await sql<{ label: string }>`SELECT label FROM record`.execute(second)).rows).toEqual(
+        [{ label: 'Original' }],
+      )
+      expect(
+        (await sql`SELECT label FROM record WHERE label='original'`.execute(second)).rows,
+      ).toHaveLength(1)
+    } finally {
+      await second.destroy()
+      await right.close()
+    }
   } finally {
     await first.destroy()
-    await second.destroy()
     await left.close()
-    await right.close()
   }
 })
 
@@ -153,6 +221,29 @@ test('PGlite rejects new leases and snapshots after idempotent close', async () 
     await expect(sql`SELECT 1`.execute(db)).rejects.toThrow('PGlite backend is closing')
   } finally {
     await db.destroy()
+  }
+})
+
+test('PGlite preserves failed initialization and physical cleanup errors', async () => {
+  const setup = new Error('extension failed')
+  const cleanup = new Error('physical close failed')
+  const close = spyOn(PGlite.prototype, 'close').mockRejectedValueOnce(cleanup)
+  let database: PGlite | undefined
+  try {
+    const failure = await openPGlite({
+      extensions: {
+        broken: {
+          setup: (instance: PGlite) => {
+            database = instance
+            throw setup
+          },
+        },
+      },
+    }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ errors: [setup, cleanup], cleanupErrors: [cleanup] })
+  } finally {
+    close.mockRestore()
+    if (database) await Promise.allSettled([database.close()])
   }
 })
 

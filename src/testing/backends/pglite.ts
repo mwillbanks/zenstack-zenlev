@@ -1,4 +1,5 @@
 import { PostgresDialect } from 'kysely'
+import { TestBackendSetupError } from './errors'
 
 export interface PGliteBackendOptions {
   readonly extensions?: Readonly<Record<string, object | URL>>
@@ -15,7 +16,7 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
   close(): Promise<void>
   snapshot(): Promise<Blob>
 }> {
-  const { PGlite, types } = await import('@electric-sql/pglite')
+  const { PGlite } = await import('@electric-sql/pglite')
   const database = new PGlite({
     ...(options.extensions === undefined ? {} : { extensions: options.extensions as never }),
     ...(options.snapshot === undefined ? {} : { loadDataDir: options.snapshot }),
@@ -26,7 +27,11 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
     try {
       await database.close()
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'PGlite initialization and cleanup failed')
+      throw new TestBackendSetupError(
+        error,
+        cleanupError,
+        'PGlite initialization and cleanup failed',
+      )
     }
     throw new Error('PGlite backend initialization failed', { cause: error })
   }
@@ -51,7 +56,6 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
   }
 
   function parameter(value: unknown): unknown {
-    if (Array.isArray(value)) return types.arraySerializer(value, undefined, 0)
     if (value === null || typeof value !== 'object') return value
     const prototype: unknown = Object.getPrototypeOf(value)
     return prototype === Object.prototype || prototype === null ? JSON.stringify(value) : value

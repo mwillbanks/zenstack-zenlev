@@ -181,6 +181,7 @@ test('native preflight preserves its error and never disposes an unaccepted targ
     ),
   ).rejects.toMatchObject({
     errors: [preflightError, releaseError],
+    cleanupErrors: [releaseError],
   })
   expect(disposed).toBe(false)
 })

@@ -36,12 +36,16 @@ async function physicalQuery<Result>(
 export function createTestIsolation<Client extends ZenStackClientLike>(options: {
   readonly client: Client
   readonly bootstrap: TestBootstrap
+  readonly ledgerSchema?: string
   readonly seed?: (client: ZenStackTransactionClient<Client>) => void | Promise<void>
 }): OwnedTestIsolation<Client> {
   const adapter = createZenStackAdapter(options.client)
   const storeConfig =
     options.bootstrap.mode === 'migrations' ? options.bootstrap.config.store : undefined
-  const protectedTables = createStore(adapter, testStoreConfig(adapter.dialect, storeConfig)).tables
+  const protectedTables = createStore(
+    adapter,
+    testStoreConfig(adapter.dialect, storeConfig),
+  ).tables.map(({ name, namespace }) => ({ schema: namespace ?? options.ledgerSchema, name }))
   let active: Promise<unknown> | undefined
   let closing = false
 
@@ -82,24 +86,27 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
       return exclusive(async () => {
         if (adapter.dialect !== 'postgresql')
           throw new TypeError('Test table reset requires a PostgreSQL backend')
-        const tables = resetOptions?.tables
-        if (!Array.isArray(tables) || tables.length === 0)
+        const requested = resetOptions?.tables
+        if (!Array.isArray(requested) || requested.length === 0)
           throw new TypeError('Test reset requires an explicit nonempty table list')
+        const tables: { schema: string; name: string }[] = []
         const identities = new Set<string>()
-        for (const table of tables) {
+        for (const table of requested) {
+          const schema: unknown = table?.schema
+          const name: unknown = table?.name
           if (
-            !table ||
-            typeof table.schema !== 'string' ||
-            !table.schema.trim() ||
-            table.schema.includes('\0') ||
-            typeof table.name !== 'string' ||
-            !table.name.trim() ||
-            table.name.includes('\0')
+            typeof schema !== 'string' ||
+            !schema.trim() ||
+            schema.includes('\0') ||
+            typeof name !== 'string' ||
+            !name.trim() ||
+            name.includes('\0')
           )
             throw new TypeError('Test reset requires explicit nonempty schema and table names')
-          const identity = JSON.stringify([table.schema, table.name])
+          const identity = JSON.stringify([schema, name])
           if (identities.has(identity)) throw new TypeError('Test reset table list has duplicates')
           identities.add(identity)
+          tables.push({ schema, name })
         }
         await adapter.transaction(async ({ client }) => {
           const { rows: settings } = await physicalQuery<{ max: number }>(
@@ -116,18 +123,14 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
             if (table.schema.startsWith('pg_') || table.schema === 'information_schema')
               throw new TypeError('Test reset cannot truncate a PostgreSQL system schema')
           }
-          const relations = [
-            ...protectedTables.map((table) => ({ schema: table.namespace, name: table.name })),
-            ...tables,
-          ]
+          if (protectedTables.some((table) => table.schema === undefined))
+            throw new TypeError('Test reset cannot resolve protected Zenlev ledger tables')
+          const relations = [...protectedTables, ...tables]
           const { rows: resolved } = await physicalQuery<{ index: number; oid: number | null }>(
             client,
             sql.join(
               relations.map((table, index) => {
-                const name =
-                  table.schema === undefined
-                    ? sql`pg_catalog.quote_ident(${table.name})`
-                    : sql`pg_catalog.quote_ident(${table.schema}) || '.' || pg_catalog.quote_ident(${table.name})`
+                const name = sql`pg_catalog.quote_ident(${table.schema}) || '.' || pg_catalog.quote_ident(${table.name})`
                 return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid`
               }),
               sql` UNION ALL `,

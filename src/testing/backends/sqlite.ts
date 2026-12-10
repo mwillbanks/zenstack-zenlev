@@ -1,6 +1,7 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import { SqliteDialect } from 'kysely'
 import { borrowTestDialect } from './native'
+import { TestBackendSetupError } from './errors'
 
 /** Bridge Bun statements to the structural interface accepted by Kysely's SQLite driver. */
 export function createBunSqliteDialect(database: Database, closeDatabase = true): SqliteDialect {
@@ -33,7 +34,15 @@ export function openSqlite(): {
   try {
     database.exec('PRAGMA foreign_keys = ON')
   } catch (error) {
-    database.close()
+    try {
+      database.close()
+    } catch (cleanupError) {
+      throw new TestBackendSetupError(
+        error,
+        cleanupError,
+        'SQLite initialization and cleanup failed',
+      )
+    }
     throw error
   }
 

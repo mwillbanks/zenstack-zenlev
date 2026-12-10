@@ -161,9 +161,10 @@ export function createZenStackMock<const S extends SchemaDef>(options: {
   function clientProxy(transaction: boolean): ClientContract<S> {
     return new Proxy(Object.create(null) as object, {
       get(_target, member) {
-        if (typeof member !== 'string' || member === 'then') return undefined
+        if (typeof member !== 'string') return undefined
         if (member === '$schema') return options.schema
         if (delegates.has(member)) return delegateProxy(member)
+        if (member === 'then') return undefined
         if (member === '$transaction') {
           return async (run: unknown) => {
             if (!transactions || transaction) {

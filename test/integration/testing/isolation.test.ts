@@ -105,7 +105,9 @@ export async function up(ctx) {
       schema,
       ...(backend === 'postgresql' || backend === 'mysql'
         ? { backend, provision: native!.provision }
-        : { backend }),
+        : backend === 'pglite'
+          ? { backend, snapshot: tableLedger }
+          : { backend }),
       bootstrap:
         provider === 'postgresql'
           ? {
@@ -227,22 +229,25 @@ test('isolation scopes reject overlap and close drains the active transaction', 
       await finished
       return 'finished'
     })
-    await entered
-    await expect(database.withRollback(async () => undefined)).rejects.toThrow('overlap')
-    await expect(database.reset({ tables: [] })).rejects.toThrow('overlap')
-    const closing = database.close()
-    let closed = false
-    void closing.then(() => {
-      closed = true
-    })
-    const deniedAfterClose = database.withRollback(async () => undefined)
-    await expect(deniedAfterClose).rejects.toThrow('closing')
-    expect(closed).toBe(false)
-    finish()
-    expect(await running).toBe('finished')
-    await closing
-    expect(closed).toBe(true)
-    await expect(database.reset({ tables: [] })).rejects.toThrow('closing')
+    try {
+      await Promise.race([entered, running])
+      await expect(database.withRollback(async () => undefined)).rejects.toThrow('overlap')
+      await expect(database.reset({ tables: [] })).rejects.toThrow('overlap')
+      let closed = false
+      const closing = database.close().then(() => {
+        closed = true
+      })
+      await expect(database.withRollback(async () => undefined)).rejects.toThrow('closing')
+      expect(closed).toBe(false)
+      finish()
+      expect(await running).toBe('finished')
+      await closing
+      expect(closed).toBe(true)
+      await expect(database.reset({ tables: [] })).rejects.toThrow('closing')
+    } finally {
+      finish()
+      await Promise.allSettled([running])
+    }
   } finally {
     await context.close()
   }
@@ -341,9 +346,11 @@ test('reset preserves application seed policies and validates explicit table nam
     ]) {
       await expect(database.reset(options)).rejects.toThrow('Test reset')
     }
-    await sql`CREATE SCHEMA first_path; SET search_path TO first_path, public`.execute(
-      database.client.$qbRaw,
-    )
+    await sql
+      .raw(
+        'CREATE SCHEMA first_path; CREATE TABLE first_path.ledger(id integer); SET search_path TO first_path, public',
+      )
+      .execute(database.client.$qbRaw)
     expect(
       (await sql<{ name: string }>`SELECT current_schema() AS name`.execute(database.client.$qbRaw))
         .rows[0]?.name,
@@ -360,9 +367,9 @@ test('reset preserves application seed policies and validates explicit table nam
       await expect(database.reset({ tables: [table] })).rejects.toThrow('Test reset')
     }
     await sql`SET search_path TO first_path`.execute(database.client.$qbRaw)
-    await expect(database.reset({ tables: [{ schema: 'public', name: 'items' }] })).rejects.toThrow(
-      'cannot resolve protected Zenlev ledger',
-    )
+    await expect(
+      database.reset({ tables: [{ schema: 'public', name: 'ledger' }] }),
+    ).rejects.toThrow('cannot truncate a Zenlev ledger table')
     await sql`SET search_path TO public`.execute(database.client.$qbRaw)
 
     await expect(
@@ -378,6 +385,59 @@ test('reset preserves application seed policies and validates explicit table nam
       }),
     ).rejects.toThrow()
     expect(await database.client.item!.findMany()).toEqual([{ id: 1, value: 'seed' }])
+    await sql`DROP TABLE public.ledger`.execute(database.client.$qbRaw)
+    await expect(
+      database.reset({ tables: [{ schema: 'public', name: 'children' }] }),
+    ).rejects.toThrow('cannot resolve protected Zenlev ledger')
+  } finally {
+    await context.close()
+  }
+})
+
+test('reset only truncates table identities validated before entering the transaction', async () => {
+  const context = await fixture('pglite')
+  try {
+    const database = await context.suite.open()
+    const physical = database.client
+    const entered = Promise.withResolvers<void>()
+    const proceed = Promise.withResolvers<void>()
+    const isolation = createTestIsolation({
+      client: {
+        $schema: physical.$schema,
+        $qb: physical.$qb,
+        $qbRaw: physical.$qbRaw,
+        $transaction: (run) =>
+          physical.$transaction(async (client) => {
+            entered.resolve()
+            await proceed.promise
+            return run(client)
+          }),
+      },
+      bootstrap: {
+        mode: 'migrations',
+        config: { store: { schemaName: 'history', tableName: 'ledger', lockTableName: 'guard' } },
+      },
+    })
+    await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(physical.$qbRaw)
+    const before = await sql`SELECT * FROM history.ledger`.execute(physical.$qbRaw)
+    expect(before.rows).toHaveLength(1)
+    const target = { schema: 'public', name: 'children' }
+    const resetting = isolation.reset({ tables: [target] })
+    try {
+      await Promise.race([entered.promise, resetting])
+      target.schema = 'history'
+      target.name = 'ledger'
+      proceed.resolve()
+      await resetting
+      expect((await sql`SELECT * FROM children`.execute(physical.$qbRaw)).rows).toEqual([])
+      expect((await sql`SELECT * FROM history.ledger`.execute(physical.$qbRaw)).rows).toEqual(
+        before.rows,
+      )
+    } finally {
+      proceed.resolve()
+      await Promise.allSettled([resetting])
+      await isolation.close()
+    }
   } finally {
     await context.close()
   }

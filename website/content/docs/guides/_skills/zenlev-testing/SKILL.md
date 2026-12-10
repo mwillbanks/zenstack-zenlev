@@ -41,7 +41,7 @@ Mocks script generated operations. They do not emulate filters, relational queri
 
 Use real MySQL. Supply a fresh selected test database with `databaseName`; the harness checks the selected database and its visible catalog before bootstrap. The provisioning account must be able to see all objects in that database. The migration ledger stays in that database. MySQL DDL may commit implicitly, so discard an owned target after failed setup. See the [`mysql-memory-server` package](https://www.npmjs.com/package/mysql-memory-server) for a server that downloads and runs a real MySQL binary.
 
-`mysql-memory-server` is an optional consumer-side fixture for real MySQL. It may download a MySQL binary on first use. The provisioner must release the pool before stopping its owned server. A caller-managed server or container is also valid; provision and dispose a dedicated database and use test-scoped credentials. Zenlev does not provision production infrastructure.
+`mysql-memory-server` is an optional consumer-side fixture for real MySQL. It may download a MySQL binary on first use. The provisioner must release the pool before stopping its owned server. On preflight rejection the harness releases the pool but does not call `disposeTarget()`. Track and dispose only resources the provisioner created. A caller-managed server or container is also valid; provision and dispose a dedicated database and use test-scoped credentials. Zenlev does not provision production infrastructure.
 
 ## Mock workflow
 

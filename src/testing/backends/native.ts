@@ -1,4 +1,5 @@
 import { Kysely, type DatabaseConnection, type Dialect, type Driver } from 'kysely'
+import { TestBackendSetupError } from './errors'
 
 export interface ProvisionedDatabase {
   readonly dialect: Dialect
@@ -88,7 +89,11 @@ export async function openNative<T extends ProvisionedDatabase>(
       await borrowed?.drain()
       await target.release()
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Native test preflight and cleanup failed')
+      throw new TestBackendSetupError(
+        error,
+        cleanupError,
+        'Native test preflight and cleanup failed',
+      )
     }
     throw error
   }

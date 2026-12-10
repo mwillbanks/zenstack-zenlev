@@ -140,7 +140,7 @@ test('SQLite lets active transactions finish before closing its physical connect
     return (await sql<{ value: number }>`SELECT 1 AS value`.execute(tx)).rows
   })
   try {
-    await transactionStarted
+    await Promise.race([transactionStarted, transaction])
     const closing = backend.close()
     release()
     expect(await transaction).toEqual([{ value: 1 }])
@@ -162,6 +162,31 @@ test('closes the freshly opened SQLite connection if foreign-key initialization 
   const close = spyOn(Database.prototype, 'close')
   try {
     expect(() => openSqlite()).toThrow(failure)
+    expect(close).toHaveBeenCalledTimes(1)
+  } finally {
+    exec.mockRestore()
+    close.mockRestore()
+  }
+})
+
+test('retains both errors when SQLite initialization and cleanup fail', async () => {
+  const setup = new Error('fixture failed to enable foreign keys')
+  const cleanup = new Error('fixture failed while closing SQLite')
+  const originalClose = Database.prototype.close
+  const exec = spyOn(Database.prototype, 'exec').mockImplementationOnce(() => {
+    throw setup
+  })
+  const close = spyOn(Database.prototype, 'close').mockImplementationOnce(function (
+    this: Database,
+  ) {
+    originalClose.call(this)
+    throw cleanup
+  })
+  try {
+    await expect(Promise.resolve().then(openSqlite)).rejects.toMatchObject({
+      errors: [setup, cleanup],
+      cleanupErrors: [cleanup],
+    })
     expect(close).toHaveBeenCalledTimes(1)
   } finally {
     exec.mockRestore()
