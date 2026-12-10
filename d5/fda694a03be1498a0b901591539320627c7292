@@ -1,0 +1,42 @@
+.github/scripts/check-scope.sh
+  h_0d88d2d82561a7 44-46
+bun.lock
+  h_0d88d2d82561a7 22,34,77-78,97-100,103-104,107-108,113-114,279-298,307-308,313-316,333-334,393-394,409-412,419-424,429-430,433-448,453-456,461-466,469-470,491-492,501-502,511-520,551-556,571-574,577-578,595-600,603-604,613-618,629-630,633-634,637-638,661-662,665-666,679-680,685-688,701-702,713-714,721-722,725-726,833-838,843-844,847-848,855-856,859-860,879-880,889-890,893-894,923-934,943-946,957-958,965-970,985-986,993-996,999-1002,1005-1006,1017-1026,1029-1030,1037-1038,1049-1050,1063-1066,1069-1070,1087-1088,1093-1094,1113-1114,1121-1126,1129-1130,1135-1138,1145-1154,1175-1176,1179-1182,1189-1190,1193-1198,1205-1208,1211-1216,1221-1232,1253-1258,1263-1268
+package.json
+  h_0d88d2d82561a7 113,125
+test/docs-examples.test.ts
+  h_0d88d2d82561a7 1-57
+test/docs-examples/mysql-existing/generated/schema.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/mysql-existing/src/database.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/mysql-existing/src/mysql-existing.example.ts
+  h_0d88d2d82561a7 1-63
+test/docs-examples/mysql-memory/generated/schema.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/mysql-memory/src/database.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/mysql-memory/src/mysql-memory.example.ts
+  h_0d88d2d82561a7 1-51
+test/docs-examples/postgresql/generated/schema.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/postgresql/src/database.ts
+  h_0d88d2d82561a7 1-15
+test/docs-examples/postgresql/src/rls.example.ts
+  h_0d88d2d82561a7 1-65
+test/integration/testing/isolation.test.ts
+  h_0d88d2d82561a7 6,37,99-101,112-114,123,510-604
+tsconfig.json
+  h_0d88d2d82561a7 16-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d5fda694a03be1498a0b901591539320627c7292",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
