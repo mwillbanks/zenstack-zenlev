@@ -47,7 +47,7 @@ import {
 } from './registry'
 import { allocateDynamicNames } from './naming'
 import { createDynamicRuntime } from './runtime'
-import { compileDynamicSchema } from './schema'
+import { compileDynamicSchema, loadDynamicSchemaSource } from './schema'
 import type {
   DynamicActor,
   DynamicClient,
@@ -216,10 +216,15 @@ async function stage(
     definitions.sort((left, right) => compare(left.modelName, right.modelName))
     const id = randomUUID()
     const base = { cwd: context.env.cwd, config, dialect: adapter.dialect }
-    const [actual, desired] = await Promise.all([
-      compileDynamicSchema({ ...base, definitions: state.definitions }),
-      compileDynamicSchema({ ...base, definitions }),
-    ])
+    // Compare both projections against the same source snapshot. Repairs normally keep the
+    // exact definition list, so compiling the same ZModel twice adds no validation.
+    const source = await loadDynamicSchemaSource(base)
+    const desiredSchema = compileDynamicSchema({ ...base, definitions }, source)
+    const actualSchema =
+      repair && digest(state.definitions) === digest(definitions)
+        ? desiredSchema
+        : compileDynamicSchema({ ...base, definitions: state.definitions }, source)
+    const [actual, desired] = await Promise.all([actualSchema, desiredSchema])
     const recorded = await readNamespaces(
       registry,
       db,

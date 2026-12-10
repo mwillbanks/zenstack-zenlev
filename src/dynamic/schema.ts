@@ -106,17 +106,28 @@ export function defaultDynamicSchema(model: Parameters<typeof getDataSourceProvi
   )
 }
 
-/** Compile the logical ORM schema and the matching physical dynamic tables together. */
-export async function compileDynamicSchema(input: {
+export function loadDynamicSchemaSource(input: {
   readonly cwd: string
   readonly config: DynamicModelsConfig
-  readonly definitions: readonly DynamicDefinition[]
-  readonly dialect: Dialect
-}): Promise<{ schema: SchemaDef; tables: readonly SchemaTable[]; enums: readonly SchemaEnum[] }> {
-  const source = await loadResolvedZModel({
+}) {
+  return loadResolvedZModel({
     cwd: input.cwd,
     ...(input.config.schema === undefined ? {} : { schema: input.config.schema }),
   })
+}
+
+/** Compile the logical ORM schema and the matching physical dynamic tables together. */
+export async function compileDynamicSchema(
+  input: {
+    readonly cwd: string
+    readonly config: DynamicModelsConfig
+    readonly definitions: readonly DynamicDefinition[]
+    readonly dialect: Dialect
+  },
+  resolvedSource?: Awaited<ReturnType<typeof loadResolvedZModel>>,
+): Promise<{ schema: SchemaDef; tables: readonly SchemaTable[]; enums: readonly SchemaEnum[] }> {
+  const source = resolvedSource ?? (await loadDynamicSchemaSource(input))
+
   if (getDataSourceProvider(source.model) !== input.dialect) {
     throw new Error('Dynamic schema provider does not match the configured database')
   }

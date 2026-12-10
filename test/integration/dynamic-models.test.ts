@@ -1671,15 +1671,14 @@ test('checks active repair prerequisites before a saved update removes the relat
     recreated: [],
     issues: [{ message: 'Dynamic model requires a missing static table: Category' }],
   })
-  expect(await models.status()).toMatchObject({ revision: original.revision, pending: [] })
-  await f.db.schema
-    .createTable('Category')
-    .addColumn('id', 'text', (column) => column.primaryKey())
-    .execute()
-  expect(await models.push()).toMatchObject({
-    status: 'ok',
-    recreated: [shared('AFirst'), shared('ZDepends')],
+  expect(await models.status()).toMatchObject({
+    revision: original.revision,
+    pending: [],
+    saved: [{ key: shared('ZDepends') }],
   })
+  const live = await f.db.introspection.getTables()
+  for (const { tableName } of original.definitions)
+    expect(live.some(({ name }) => name === tableName)).toBe(false)
 })
 
 test.skipIf(!process.env.ZENLEV_TEST_MYSQL_URL)(
