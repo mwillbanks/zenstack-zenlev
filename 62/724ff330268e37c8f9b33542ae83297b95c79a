@@ -1,0 +1,19 @@
+src/dynamic/schema.ts
+  s_f4343e73c0ad20::t_65ab038b7de71f 270-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "62724ff330268e37c8f9b33542ae83297b95c79a",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

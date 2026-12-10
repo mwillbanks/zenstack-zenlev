@@ -1,0 +1,33 @@
+src/dynamic/ddl.ts
+  s_08a56f017f0ee6::t_71e369249cd0f7 524-526
+src/dynamic/service.ts
+  s_f4343e73c0ad20::t_dd2a4ab79f1bfb 419-426,607-622,767,769,782,784-791
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_084a9c11fc0da4 2407-2414,2426-2488,2495-2497
+website/content/docs/dynamic-models/operations.mdx
+  s_f4343e73c0ad20::t_0d62ccbe4097b9 153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "78931baabe51777f6ea8b3faabdf62cac73e77ba",
+  "prompts": {},
+  "sessions": {
+    "s_08a56f017f0ee6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25396-9778-7851-8713-0d64d8d6425e",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

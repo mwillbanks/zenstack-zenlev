@@ -1,0 +1,31 @@
+src/dynamic/definition.ts
+  s_f4343e73c0ad20::t_5c3b5a44535c1c 34-42
+src/dynamic/naming.ts
+  s_f4343e73c0ad20::t_0151c581b3bdfa 19-25,145,181,299-301,313,318,321,337,444-447,452,456,471-474
+src/dynamic/schema.ts
+  s_f4343e73c0ad20::t_969fcd0a3e4c35 30-35,275-276
+src/lint/runner.ts
+  s_f4343e73c0ad20::t_d075f33c6fa020 40,373-378,409,423
+src/lint/types.ts
+  s_f4343e73c0ad20::t_4371b0cdf1069c 17
+src/plugins.ts
+  s_f4343e73c0ad20::t_f8f0f1c1dc1c4c 36
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_15d3fdf91f27dc 199,201-204,275-283,303-308,311-328,362-368
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a5c86ee9958ed4b68f8ba1f5d10f2b384bda2360",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

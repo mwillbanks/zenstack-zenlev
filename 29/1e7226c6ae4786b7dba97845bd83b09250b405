@@ -1,0 +1,29 @@
+src/dynamic/definition.ts
+  s_f4343e73c0ad20::t_73a51173fa885c 2,4,30-33
+src/dynamic/naming.ts
+  s_f4343e73c0ad20::t_3a0cfa23e68665 3,17,19,26,79-82,118,120-130,137,139,147-148,154-156,160,181-185,229-236,240,265-268,277,283-284,290,295,302,306-309,313-315,317-323,325-339,360-362,375,384,387,404,406-425,444-461,468,471
+src/dynamic/schema.ts
+  s_f4343e73c0ad20::t_c5f9f0073aab42 30,286
+src/dynamic/service.ts
+  s_f4343e73c0ad20::t_548c8688b581b3 6,949,978,990-992,1056
+src/lint/runner.ts
+  s_f4343e73c0ad20::t_5f8348f67c0dbb 77,87,372,383
+test/integration/dynamic-models.test.ts
+  s_f4343e73c0ad20::t_6c441fd96b5607 205-224,277,281,298-302,304-327,382
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "291e7226c6ae4786b7dba97845bd83b09250b405",
+  "prompts": {},
+  "sessions": {
+    "s_f4343e73c0ad20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2579f-0039-70d1-ab47-9b419a202df2",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
