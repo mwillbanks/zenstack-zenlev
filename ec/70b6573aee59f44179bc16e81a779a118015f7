@@ -1,0 +1,29 @@
+test/integration/testing/isolation.test.ts
+  s_ed0ca70d532dd1::t_fb36fa9471b3db 6,11,19-21,24-25,157,237-239,264,349,358,418-450
+test/integration/testing/native-backends.test.ts
+  s_21e02b9f20ec01::t_47fbcabdac272b 15,22-52,372-380,414-417,419,421-422,429-431,434-544,547-548
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec70b6573aee59f44179bc16e81a779a118015f7",
+  "prompts": {},
+  "sessions": {
+    "s_21e02b9f20ec01": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "83addf80-ce83-441a-af5b-2844a995d891",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_ed0ca70d532dd1": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "aeab372c-ce47-45f2-9ddc-84b163eecf8a",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
