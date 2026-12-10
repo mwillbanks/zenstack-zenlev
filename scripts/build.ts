@@ -6,11 +6,7 @@ const outdir = resolve(root, 'dist')
 await rm(outdir, { recursive: true, force: true })
 
 const result = await Bun.build({
-  entrypoints: [
-    resolve(root, 'src/index.ts'),
-    resolve(root, 'src/cli.ts'),
-    resolve(root, 'src/testing.ts'),
-  ],
+  entrypoints: [resolve(root, 'src/index.ts'), resolve(root, 'src/cli.ts')],
   outdir,
   root: resolve(root, 'src'),
   target: 'bun',

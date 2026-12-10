@@ -3,7 +3,7 @@ title: Agent skills
 description: Load task-focused Zenlev guidance from your installed package with TanStack Intent, explicit permissions, and version review.
 ---
 
-Zenlev ships nine Agent Skills with its npm package. Each skill explains a migration, database lint, or testing task and its decision points. TanStack Intent discovers that guidance from your installed dependency, so the instructions travel with the library version you use.
+Zenlev ships eight Agent Skills with its npm package. Each skill explains a migration or database lint task and its decision points. TanStack Intent discovers that guidance from your installed dependency, so the instructions travel with the library version you use.
 
 Skills help an agent reason about the graph and database state. They do not grant permission to run migrations or replace your deployment controls.
 
@@ -42,8 +42,7 @@ Merge this policy into your project's `package.json` before discovery. Exact ide
       "@mwillbanks/zenstack-zenlev#zenlev-deployment-planning",
       "@mwillbanks/zenstack-zenlev#zenlev-schema-diff",
       "@mwillbanks/zenstack-zenlev#zenlev-plugin-authoring",
-      "@mwillbanks/zenstack-zenlev#zenlev-recovery",
-      "@mwillbanks/zenstack-zenlev#zenlev-testing"
+      "@mwillbanks/zenstack-zenlev#zenlev-recovery"
     ]
   }
 }
@@ -59,7 +58,6 @@ Merge this policy into your project's `package.json` before discovery. Exact ide
 | `zenlev-schema-diff`         | Comparison direction, SQL review, and missing-table decisions.                                 |
 | `zenlev-plugin-authoring`    | Typed context, lifecycle hooks, execution policy, and audit observers.                         |
 | `zenlev-recovery`            | Cascade, compensation, abandoned locks, interrupted attempts, and baselines.                   |
-| `zenlev-testing`             | Choose mock or database-backed tests, derive fixtures from ZModel, and isolate test state.     |
 
 An exclusion overrides an allowlist entry. For example, this project permits deployment planning but withholds recovery guidance:
 

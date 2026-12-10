@@ -85,11 +85,7 @@ export interface Zenlev<Context extends object = any> {
 }
 
 export async function createCommandService(overrides: ZenlevConfig, configPath?: string) {
-  return createResolvedCommandService(await loadProjectConfig(overrides, configPath))
-}
-
-/** Construct a command service from an already normalized, explicit configuration. */
-export async function createResolvedCommandService(config: ResolvedProjectConfig) {
+  const config = await loadProjectConfig(overrides, configPath)
   const env = Object.freeze({ name: config.env, cwd: config.cwd })
   const database = await acquireDatabase(config, env)
   const telemetry = await createTelemetry(config.telemetry?.opentelemetry).catch(

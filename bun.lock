@@ -13,7 +13,6 @@
         "typebox": "^1.4.8",
       },
       "devDependencies": {
-        "@electric-sql/pglite": "^0.6.3",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
         "@opentelemetry/resources": "^3.1.2",
@@ -39,7 +38,6 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@electric-sql/pglite": "^0.6.3",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
         "@opentelemetry/resources": "^3.1.0",
@@ -54,7 +52,6 @@
         "sqlite3-parser": "^0.7.0",
       },
       "optionalPeers": [
-        "@electric-sql/pglite",
         "@zenstackhq/orm",
         "@zenstackhq/schema",
         "@zenstackhq/sdk",
@@ -83,8 +80,6 @@
     "@chevrotain/utils": ["@chevrotain/utils@12.0.0", "", {}, "sha512-lB59uJoaGIfOOL9knQqQRfhl9g7x8/wqFkp13zTdkRu1huG9kg6IJs1O8hqj9rs6h7orGxHJUKb+mX3rPbWGhA=="],
 
     "@conventional-commits/parser": ["@conventional-commits/parser@0.4.1", "", { "dependencies": { "unist-util-visit": "^2.0.3", "unist-util-visit-parents": "^3.1.1" } }, "sha512-H2ZmUVt6q+KBccXfMBhbBF14NlANeqHTXL4qCL6QGbMzrc4HDXyzWuxPxPNbz71f/5UkR5DrycP5VO9u7crahg=="],
-
-    "@electric-sql/pglite": ["@electric-sql/pglite@0.6.3", "", {}, "sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ=="],
 
     "@fastify/deepmerge": ["@fastify/deepmerge@3.2.4", "", {}, "sha512-kc8GQq5gX9RRhw0rov3DMrN8wS8yRlxJRdDzsYwwdBV/wazuVgc/1K7CKL90tlvu3RlHan6Y0R0aE3nJtBz2eQ=="],
 

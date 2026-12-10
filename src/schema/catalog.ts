@@ -51,7 +51,7 @@ export async function readCatalog(
   excluded: readonly TableName[],
   excludeViews = true,
   additionalTables: readonly TableName[] = [],
-  onlyTables?: readonly TableName[],
+  onlyTables: readonly TableName[] = [],
 ): Promise<SchemaModel> {
   const { dialect } = schema
   const namespaces = [
@@ -67,7 +67,7 @@ export async function readCatalog(
         (entry.namespace === undefined || entry.namespace === table.namespace),
     )
   const matches = (table: TableName) =>
-    (onlyTables === undefined || includes(onlyTables, table)) &&
+    (onlyTables.length === 0 || includes(onlyTables, table)) &&
     !includes(excluded, table) &&
     (table.namespace === undefined ||
       schema.namespaces.includes(table.namespace) ||

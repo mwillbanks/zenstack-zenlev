@@ -140,7 +140,7 @@ async function schemaCatalog(
   context: CommandContext,
   target: SchemaModel,
   excludeViews: boolean,
-  selection: 'all' | 'managed' | 'model' = 'all',
+  managedOnly = false,
 ) {
   const store = createStore(database(context), context.config.store)
   const managed = await dynamicCatalogExclusions(context)
@@ -151,7 +151,7 @@ async function schemaCatalog(
     ...managed.filter((table) => !('preserve' in table)),
   ]
   const preserved = managed.filter((table) => 'preserve' in table)
-  if (selection === 'managed' && preserved.length === 0) {
+  if (managedOnly && preserved.length === 0) {
     return {
       live: {
         ...target,
@@ -171,7 +171,7 @@ async function schemaCatalog(
     exclusions,
     excludeViews,
     preserved,
-    selection === 'managed' ? preserved : selection === 'model' ? target.tables : undefined,
+    managedOnly ? preserved : [],
   )
   const managedTable = (table: SchemaModel['tables'][number]) =>
     preserved.some(
@@ -186,49 +186,19 @@ async function schemaCatalog(
   }
 }
 
-async function schemaSnapshot(
-  context: CommandContext,
-  excludeViews: boolean,
-  schema: string | undefined = context.config.schema,
-  selection: 'all' | 'model' = 'all',
-) {
-  const adapter = database(context)
-  const source = await loadResolvedZModel(sourceOptions(context, excludeViews, schema))
-  const desired = projectResolvedZModel(source, excludeViews)
-  if (adapter.dialect !== desired.dialect)
-    throw new Error('ZModel provider does not match the configured client')
-  const target = await alignCatalogSchema(adapter.root.physical, desired)
-  return { ...(await schemaCatalog(context, target, excludeViews, selection)), target, source }
-}
-
-/** Compare only ZModel-owned identities without executing schema or ledger writes. */
-export async function inspectModelParity(context: CommandContext, schema: string) {
-  const { live, target, ownedTables, preservedTables } = await schemaSnapshot(
-    context,
-    false,
-    schema,
-    'model',
-  )
-  const ownsEnum = (item: { readonly name: string; readonly namespace?: string }) =>
-    target.enums.some(
-      (candidate) => candidate.name === item.name && candidate.namespace === item.namespace,
-    )
-  const changes = buildChangeSet({ ...live, enums: live.enums.filter(ownsEnum) }, target, {
-    db: database(context).root.physical,
-    excludeViews: true,
-    dropMissingTables: 'skip',
-    preservedTables,
-    ownedTables,
-  })
-  return { changes, unsupported: [...target.unsupported, ...live.unsupported] }
-}
-
 export async function push(context: CommandContext, options: PushOptions): Promise<PushResult> {
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
   const physical = adapter.root.physical
   const excludeViews = options.excludeViews ?? context.config.diff?.excludeViews ?? true
-  const snapshot = () => schemaSnapshot(context, excludeViews)
+  const snapshot = async () => {
+    const source = await loadResolvedZModel(sourceOptions(context, excludeViews))
+    const desired = projectResolvedZModel(source, excludeViews)
+    if (adapter.dialect !== desired.dialect)
+      throw new Error('ZModel provider does not match the configured client')
+    const target = await alignCatalogSchema(physical, desired)
+    return { ...(await schemaCatalog(context, target, excludeViews)), target, source }
+  }
   const compare = (
     { live, target, preservedTables, ownedTables }: Awaited<ReturnType<typeof snapshot>>,
     drops?: readonly string[],
@@ -330,7 +300,7 @@ export async function createDiffMigration(
     const from = await alignCatalogSchema(physical, baseline)
     const catalog =
       options.toDb || context.config.dynamicModels
-        ? await schemaCatalog(context, from, excludeViews, options.toDb ? 'all' : 'managed')
+        ? await schemaCatalog(context, from, excludeViews, !options.toDb)
         : undefined
     const current = options.toDb
       ? catalog!.live
