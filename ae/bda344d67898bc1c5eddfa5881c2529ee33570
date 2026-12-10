@@ -1,0 +1,22 @@
+.gitignore
+  h_0d88d2d82561a7 16-18
+test/zenstack/organization-scope.test.ts
+  h_0d88d2d82561a7 1-166
+website/content/docs/guides/_skills/zenlev-multi-tenancy/evals/evals.json
+  h_0d88d2d82561a7 29,31
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/policies.md
+  h_0d88d2d82561a7 25-27,32-33,81
+website/content/docs/guides/_skills/zenlev-multi-tenancy/scripts/check-rls.ts
+  h_0d88d2d82561a7 6,9-11,113-124,180,187,191,197-198,200-201,206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aebda344d67898bc1c5eddfa5881c2529ee33570",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
