@@ -14,6 +14,7 @@ const skillNames = [
   'zenlev-recovery',
   'zenlev-schema-diff',
   'zenlev-setup',
+  'zenlev-testing',
 ]
 const sqlParsers = {
   sqlite: 'sqlite3-parser',
@@ -40,6 +41,7 @@ const expectedSkillFiles: Record<string, string[]> = {
   'zenlev-recovery': ['SKILL.md'],
   'zenlev-schema-diff': ['SKILL.md'],
   'zenlev-setup': ['SKILL.md'],
+  'zenlev-testing': ['SKILL.md'],
 }
 
 function publishedSkillEntries(): string[] {
@@ -113,6 +115,8 @@ try {
     'dist/index.js',
     'dist/index.d.ts',
     'dist/cli.js',
+    'dist/testing.js',
+    'dist/testing.d.ts',
     'README.md',
     'LICENSE',
     ...expected,
@@ -313,7 +317,7 @@ try {
   for (const [path, content] of Object.entries(fixtureSources)) {
     await Bun.write(resolve(consumer, path), content)
   }
-  await run([process.execPath, 'install', '--ignore-scripts'], consumer)
+  await run([process.execPath, 'install', '--ignore-scripts', '--linker=hoisted'], consumer)
   const intent = (...args: string[]) => [process.execPath, intentCli, ...args]
   const catalog = JSON.parse(await run(intent('list', '--json'), consumer)) as SkillCatalog
   assert.deepEqual(catalog.skills.map((skill) => skill.skillName).sort(), skillNames)
@@ -415,7 +419,7 @@ try {
     ] as const) {
       const preview = await Bun.spawn([...command, ...args], { cwd: consumer, stdout: 'pipe' })
       const json = await new Response(preview.stdout).text()
-      assert.equal(await preview.exited, expectedExit)
+      assert.equal(await preview.exited, expectedExit, json)
       await Bun.write(planInput, json)
       const inspection = await Bun.spawn(helper, { cwd: consumer, stdout: 'pipe' })
       const report = (await new Response(inspection.stdout).json()) as {
@@ -594,13 +598,154 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
   )
   await run([process.execPath, 'dynamic-consumer.ts'], consumer)
 
+  assert.throws(() => Bun.resolveSync('@electric-sql/pglite', consumer))
+  const harnessSchema = `{
+    provider: { type: 'sqlite' }, plugins: {},
+    models: { Item: {
+      name: 'Item',
+      fields: { id: { name: 'id', type: 'Int', id: true }, value: { name: 'value', type: 'String' } },
+      idFields: ['id'], uniqueFields: { id: { type: 'Int' } },
+    } },
+  } as const`
+  await Bun.write(
+    resolve(consumer, 'harness.zmodel'),
+    'datasource db { provider = "sqlite" }\nmodel Item { id Int @id value String }\n',
+  )
+  await Bun.write(
+    resolve(consumer, 'harness-consumer.ts'),
+    `
+import assert from 'node:assert/strict'
+import { ZenStackClient } from '@zenstackhq/orm'
+import { createZenStackMock, createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+const schema = ${harnessSchema}
+const mock = createZenStackMock({ schema })
+mock.when('item', 'findUnique').forArgs({ where: { id: 1 }, select: { value: true } }).returns({ value: 'mocked' })
+const projected = await mock.client.item.findUnique({ where: { id: 1 }, select: { value: true } })
+assert.equal(projected?.value, 'mocked')
+if (projected) {
+  // @ts-expect-error Unselected fields must not exist.
+  projected.id
+}
+if (false) {
+  // @ts-expect-error Delegates must come from the supplied schema.
+  mock.when('missing', 'findMany')
+}
+const suite = await createZenStackTestSuite({
+  backend: 'sqlite', schema,
+  bootstrap: { mode: 'schema', zmodel: new URL('./harness.zmodel', import.meta.url).pathname },
+  createClient: ({ schema, dialect }) => {
+    const client = new ZenStackClient(schema, { dialect })
+    return { client, dispose: () => client.$disconnect() }
+  },
+})
+try {
+  const database = await suite.open()
+  await database.client.item.create({ data: { id: 1, value: 'sqlite bootstrap' } })
+  assert.equal(await database.client.item.count(), 1)
+  await database.close()
+} finally { await suite.close() }
+`,
+  )
+  await Bun.write(
+    resolve(consumer, 'harness-tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ESNext',
+        module: 'Preserve',
+        moduleResolution: 'Bundler',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: false,
+        lib: ['ES2023'],
+        types: ['bun'],
+      },
+      files: ['harness-consumer.ts'],
+    }),
+  )
+  const harnessCheck = Bun.spawn(
+    [process.execPath, 'check', '--no-script', '--no-pretty', '-p', 'harness-tsconfig.json'],
+    { cwd: consumer, stdout: 'pipe', stderr: 'pipe' },
+  )
+  const [checkExit, checkOutput, checkError] = await Promise.all([
+    harnessCheck.exited,
+    new Response(harnessCheck.stdout).text(),
+    new Response(harnessCheck.stderr).text(),
+  ])
+  if (checkExit !== 0) {
+    // Langium pins a LinkedMap declaration that predates disposable Map iterators.
+    // Check all declarations and tolerate only this upstream diagnostic.
+    const diagnostics = (checkOutput + checkError)
+      .split('\n')
+      .filter((line) => /error TS\d+:/u.test(line))
+    const knownLinkedMapError =
+      /^node_modules\/vscode-jsonrpc\/lib\/common\/linkedMap\.d\.ts\(\d+,\d+\): error TS2416: Property '(?:forEach|keys|values|entries|\[Symbol\.iterator\])' in type 'LinkedMap<K, V>'/u
+    assert(
+      diagnostics.length > 0 && diagnostics.every((line) => knownLinkedMapError.test(line)),
+      checkOutput + checkError,
+    )
+  }
+  await run([process.execPath, 'harness-consumer.ts'], consumer)
+
+  const pgliteConsumer = resolve(temporary, 'pglite-consumer')
+  await mkdir(pgliteConsumer)
+  await Bun.write(
+    resolve(pgliteConsumer, 'package.json'),
+    JSON.stringify({
+      name: 'zenlev-packed-pglite-consumer',
+      private: true,
+      type: 'module',
+      dependencies: {
+        [manifest.name]: 'file:' + archivePath,
+        ...zenStackVersions,
+        kysely: manifest.devDependencies.kysely,
+        '@electric-sql/pglite': manifest.devDependencies['@electric-sql/pglite'],
+      },
+    }),
+  )
+  await Bun.write(
+    resolve(pgliteConsumer, 'consumer.ts'),
+    `
+import assert from 'node:assert/strict'
+import { ZenStackClient } from '@zenstackhq/orm'
+import { createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+const schema = ${harnessSchema.replace("type: 'sqlite'", "type: 'postgresql'")}
+const suite = await createZenStackTestSuite({
+  backend: 'pglite', snapshot: true, schema,
+  bootstrap: { mode: 'migrations', config: { cwd: import.meta.dir, migrationsDir: './migrations' } },
+  createClient: ({ schema, dialect }) => {
+    const client = new ZenStackClient(schema, { dialect })
+    return { client, dispose: () => client.$disconnect() }
+  },
+})
+try {
+  const first = await suite.open()
+  const second = await suite.open()
+  await first.client.item.create({ data: { id: 1, value: 'first clone' } })
+  assert.equal(await first.client.item.count(), 1)
+  assert.equal(await second.client.item.count(), 0)
+  await second.client.item.create({ data: { id: 1, value: 'second clone' } })
+  assert.equal((await first.client.item.findUnique({ where: { id: 1 } }))?.value, 'first clone')
+  assert.equal((await second.client.item.findUnique({ where: { id: 1 } }))?.value, 'second clone')
+  await first.close()
+  await second.close()
+} finally { await suite.close() }
+`,
+  )
+  await mkdir(resolve(pgliteConsumer, 'migrations'))
+  await Bun.write(
+    resolve(pgliteConsumer, 'migrations/a12345678901234567890123_create_items.ts'),
+    fixtureSources['migrations/a12345678901234567890123_create_items.ts'],
+  )
+  await run([process.execPath, 'install', '--ignore-scripts'], pgliteConsumer)
+  await run([process.execPath, 'consumer.ts'], pgliteConsumer)
+
   if (options.values.output !== undefined) {
     const output = resolve(options.values.output)
     await mkdir(output, { recursive: true })
     await copyFile(archivePath, resolve(output, archive.filename))
   }
   console.log(
-    'Packed package passed versioned skills, static trust controls, typed API, SQLite dynamic models, and both aliases',
+    'Packed package passed skills, static trust controls, typed API, SQLite and PGlite harnesses, dynamic models, and both aliases',
   )
 } finally {
   await rm(temporary, { recursive: true, force: true })

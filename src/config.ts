@@ -190,19 +190,45 @@ export async function loadProjectConfig(
     : dedicatedPath && hasLintPlugins(dedicated)
       ? dirname(dedicatedPath)
       : initialCwd
-  return {
-    ...combined,
+  return normalizeConfigPaths(combined as ZenlevConfig, {
     cwd: resolvedCwd,
-    ...(combined.lint === undefined ? {} : { lintPluginBase }),
-    env: (combined.env as string | undefined) ?? process.env.NODE_ENV ?? 'development',
-    migrationsDir: resolve(
-      resolvedCwd,
-      (combined.migrationsDir as string | undefined) ?? 'migrations',
-    ),
-    ...(typeof combined.schema === 'string'
-      ? { schema: resolve(resolvedCwd, combined.schema) }
-      : {}),
-  } as ResolvedProjectConfig
+    lintPluginBase,
+    defaultEnv: process.env.NODE_ENV ?? 'development',
+  })
+}
+
+function normalizeConfigPaths(
+  config: ZenlevConfig,
+  options: {
+    readonly cwd?: string
+    readonly lintPluginBase?: string
+    readonly defaultEnv?: string
+  } = {},
+): ResolvedProjectConfig {
+  const cwd = resolve(options.cwd ?? config.cwd ?? process.cwd())
+  return {
+    ...config,
+    cwd,
+    ...(config.lint === undefined ? {} : { lintPluginBase: options.lintPluginBase ?? cwd }),
+    env: config.env ?? options.defaultEnv ?? 'development',
+    migrationsDir: resolve(cwd, config.migrationsDir ?? 'migrations'),
+    ...(config.schema === undefined ? {} : { schema: resolve(cwd, config.schema) }),
+  }
+}
+
+/** Normalize an explicit object without reading project files or loading client modules. */
+export function normalizeProjectConfig(
+  config: ZenlevConfig,
+  options: {
+    readonly cwd?: string
+    readonly lintPluginBase?: string
+    readonly defaultEnv?: string
+  } = {},
+): ResolvedProjectConfig {
+  const normalized = merge({}, object(config, 'Zenlev config')) as ZenlevConfig
+  validate(normalized as Layer)
+  validateDynamicConfig(normalized.dynamicModels)
+  return normalizeConfigPaths(normalized, options)
 }
 
 export function defineConfig<const Config extends ZenlevConfig>(config: Config): Config {

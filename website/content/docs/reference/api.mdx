@@ -35,6 +35,40 @@ The real apply rebuilds its plan under the ledger lock. The preview is a review 
 
 `close()` waits for in-flight command work and disposes factory-owned resources once. A supplied client stays under the caller's ownership.
 
+## Testing APIs
+
+Import the optional test helpers from `@mwillbanks/zenstack-zenlev/testing`. The generated ZenStack schema supplies model and operation types. Use the mock to script operations or the suite to run them against a real database engine.
+
+```ts
+import { createZenStackMock, createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+
+const mock = createZenStackMock({ schema })
+mock.when('user', 'findMany').calls((_args) => [fixture])
+
+const suite = await createZenStackTestSuite({
+  schema,
+  backend: 'pglite',
+  snapshot: true,
+  bootstrap: { mode: 'migrations', config: { cwd: process.cwd() }, parityZmodel: 'schema.zmodel' },
+  createClient: ({ schema, dialect, purpose }) => createOwnedClient({ schema, dialect, purpose }),
+})
+const database = await suite.open()
+try {
+  await database.client.user.create({ data: fixture })
+} finally {
+  await database.close()
+  await suite.close()
+}
+```
+
+`createZenStackMock` records typed operation calls and returns or scripts explicit responses. It does not interpret filters, policies, constraints, or SQL. Use it to test application control flow, not query behavior.
+
+`createZenStackTestSuite` derives a database from the generated schema using schema push or the real migration engine. Its `createClient` factory must return an owned client and `dispose()`; the helper keeps bootstrap and test clients on the same physical database. Each `open()` returns an isolated test client. Close every handle and the suite.
+
+SQLite and PGlite run in-process. PGlite can prepare a snapshot template and clone it for each open; register WASM-supported extensions explicitly. Do not share one PGlite instance across concurrent tests. Each database handle offers `withRollback(callback)` for a scoped transaction rollback. With PGlite or in-memory SQLite, do not await a query through the root client inside this callback. Use the scoped client and its `$qb` so the query can use the transaction's connection. PostgreSQL handles also expose `reset({ tables: [{ schema, name }] })`, which truncates only explicit application tables, protects the Zenlev ledger, uses `RESTRICT` so unlisted foreign-key dependents reject, and atomically reruns the application seed callback. For PostgreSQL RLS tests, create a non-bypass role and set it in each test; ORM policy tests do not require native RLS setup.
+
+Native PostgreSQL and MySQL backends require an explicit disposable target and never discover a production URL. A PostgreSQL provisioner returns its Kysely `dialect`, `release()`, and `disposeTarget()`. Set an explicit application `search_path` when connecting with the ledger role: Zenlev's default ledger schema is `zenlev`, so the default `$user, public` search path can resolve differently after ledger creation and the harness rejects it. For application objects in `public`, configure the connection with `options: '-c search_path=public'`. MySQL also requires `databaseName`; its target must be empty and select that exact database. Use a provisioning account that can see the complete target catalog. A provisioner can use optional `mysql-memory-server`, which starts real MySQL and may download a binary, or a user-managed server/container. Release connections and dispose the target explicitly. MySQL DDL can commit implicitly, so rollback wrappers cannot isolate every schema operation. See the [testing guide](./guides/testing).
+
 ## Command methods
 
 | Method               | Main input                                               | Result                                           |

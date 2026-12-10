@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { loadProjectConfig } from '../src/config'
+import { loadProjectConfig, normalizeProjectConfig } from '../src/config'
 import type { ZenlevConfig } from '../src'
 
 let cwd: string
@@ -167,6 +167,42 @@ test('uses configured cwd when the caller omits it', async () => {
 test('validates package configuration objects', async () => {
   await write('package.json', { zenlev: true })
   await expect(loadProjectConfig({ cwd })).rejects.toThrow('package.json zenlev must be an object')
+})
+
+test.each([
+  [{ store: 'ledger' }, 'store'],
+  [{ namespaces: 1 }, 'namespaces'],
+  [{ diff: ['views'] }, 'diff'],
+  [{ hashing: 'sha256' }, 'hashing'],
+  [{ telemetry: true }, 'telemetry'],
+  [{ lint: 'recommended' }, 'lint'],
+  [{ dynamicModels: [] }, 'dynamicModels'],
+  [{ lint: { rules: 'recommended' } }, 'lint.rules'],
+  [{ telemetry: { opentelemetry: 1 } }, 'opentelemetry'],
+  [{ dynamicModels: { postgresRls: 'enabled' } }, 'dynamicModels.postgresRls'],
+  [{ dynamicModels: { retention: 'retain' } }, 'dynamicModels.retention'],
+] as const)('validates explicit nested configuration %j', (config, group) => {
+  expect(() => normalizeProjectConfig({ cwd, ...config } as unknown as ZenlevConfig)).toThrow(
+    group + ' must be an object',
+  )
+})
+
+test('normalizes explicit settings without discovering project configuration', async () => {
+  await write('zenlev.config.json', { env: 'production', store: { tableName: 'production' } })
+  const normalized = normalizeProjectConfig({
+    cwd,
+    env: 'test',
+    schema: 'schema.zmodel',
+    migrationsDir: 'test-migrations',
+    store: { location: 'table', tableName: 'test_ledger' },
+  })
+  expect(normalized).toMatchObject({
+    cwd,
+    env: 'test',
+    schema: join(cwd, 'schema.zmodel'),
+    migrationsDir: join(cwd, 'test-migrations'),
+    store: { location: 'table', tableName: 'test_ledger' },
+  })
 })
 
 test('validates explicitly supplied runtime overrides', async () => {
