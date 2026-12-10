@@ -9,6 +9,7 @@ const skillNames = [
   'zenlev-deployment-planning',
   'zenlev-linting',
   'zenlev-migration-authoring',
+  'zenlev-multi-tenancy',
   'zenlev-plugin-authoring',
   'zenlev-recovery',
   'zenlev-schema-diff',
@@ -20,6 +21,37 @@ const sqlParsers = {
   mysql: 'dt-sql-parser',
 } as const
 const planScript = 'skills/zenlev-deployment-planning/scripts/check-plan.ts'
+
+// Expected published skill files, pinned explicitly so an unintended file in
+// scripts/ or references/ fails the check instead of being silently published.
+const expectedSkillFiles: Record<string, string[]> = {
+  'zenlev-deployment-planning': ['SKILL.md', 'scripts/check-plan.ts'],
+  'zenlev-linting': ['SKILL.md'],
+  'zenlev-migration-authoring': ['SKILL.md'],
+  'zenlev-multi-tenancy': [
+    'SKILL.md',
+    'scripts/check-rls.ts',
+    'references/better-auth-setup.md',
+    'references/lint-and-verify.md',
+    'references/policies.md',
+    'references/rls-and-fallback.md',
+  ],
+  'zenlev-plugin-authoring': ['SKILL.md'],
+  'zenlev-recovery': ['SKILL.md'],
+  'zenlev-schema-diff': ['SKILL.md'],
+  'zenlev-setup': ['SKILL.md'],
+}
+
+function publishedSkillEntries(): string[] {
+  const entries: string[] = []
+  for (const name of skillNames) {
+    const files = expectedSkillFiles[name]
+    assert(files, 'Missing pinned expectations for ' + name)
+    for (const file of files) entries.push('skills/' + name + '/' + file)
+  }
+  return entries
+}
+
 const intentCli = resolve(root, 'node_modules/@tanstack/intent/dist/cli.mjs')
 type SkillCatalog = {
   skills: { use: string; packageName: string; packageVersion: string; skillName: string }[]
@@ -68,14 +100,14 @@ try {
   const archive = packed[0]!
   assert.equal(archive.filename, basename(archive.filename), 'Pack output must be a filename')
   const published = new Set(archive.files.map((file) => file.path))
+  const expected = publishedSkillEntries()
   for (const required of [
     'dist/index.js',
     'dist/index.d.ts',
     'dist/cli.js',
     'README.md',
     'LICENSE',
-    ...skillNames.map((name) => 'skills/' + name + '/SKILL.md'),
-    planScript,
+    ...expected,
   ]) {
     assert(published.has(required), 'Missing package entry ' + required)
   }
@@ -85,7 +117,7 @@ try {
 
   assert.deepEqual(
     [...published].filter((path) => path.startsWith('skills/')).sort(),
-    [...skillNames.map((name) => 'skills/' + name + '/SKILL.md'), planScript].sort(),
+    expected.sort(),
   )
   const untrustedName = 'zenlev-untrusted-fixture'
   const untrusted = resolve(temporary, untrustedName)
