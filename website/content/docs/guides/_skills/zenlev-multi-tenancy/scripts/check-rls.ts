@@ -3,9 +3,11 @@
  * Validates the `zenlev/postgres/rls` lint rule configuration for RLS-backed tenant isolation.
  *
  * Input (JSON file path or stdin):
- *   - the full zenlev lint config (`{ "lint": { "rules": { "zenlev/postgres/rls": ["error", options] } } }`),
- *     or the same shape with the bare `postgres/rls` key
+ *   - the full zenlev lint config (`{ "lint": { "rules": { "zenlev/postgres/rls": ["error", options] } } }`)
  *   - or just the rule options object (`{ "enabled": true, ... }`)
+ *
+ * A full config keyed by the bare `postgres/rls` id is rejected — the registered
+ * identity is `zenlev/postgres/rls` and the bare key fails with "Unknown lint rule".
  *
  * Output (stdout, JSON):
  *   { "status": "ok" | "gaps", "missing": ["..."], "unchecked": ["..."], "verdict": "..." }
@@ -108,7 +110,18 @@ async function main(): Promise<void> {
   let fullConfig = false
   if (isObject(parsed) && isObject(parsed.lint) && isObject(parsed.lint.rules)) {
     const rules = parsed.lint.rules as Record<string, unknown>
-    const rule = rules['zenlev/postgres/rls'] ?? rules['postgres/rls']
+    const rule = rules['zenlev/postgres/rls']
+    const bareKey = rules['postgres/rls']
+    if (bareKey !== undefined && rule === undefined) {
+      report(
+        'gaps',
+        ['use "zenlev/postgres/rls" instead of the bare "postgres/rls" key'],
+        [],
+        'The registered rule identity is zenlev/postgres/rls — the bare key fails with "Unknown lint rule".',
+      )
+      process.exitCode = 1
+      return
+    }
     if (rule !== undefined) {
       fullConfig = true
       if (Array.isArray(rule)) {
@@ -164,30 +177,33 @@ async function main(): Promise<void> {
   }
 
   const missing: string[] = []
+  const invalid: string[] = []
   const unchecked: string[] = []
   for (const [key, check] of Object.entries(required)) {
     if (!Object.hasOwn(options, key)) {
       missing.push(key)
       continue
     }
-    if (!check(options[key])) missing.push(key + ' (invalid)')
+    if (!check(options[key])) invalid.push(key + ' (invalid)')
   }
   for (const key of Object.keys(options)) {
     if (Object.hasOwn(optional, key)) {
-      if (!optional[key]!(options[key])) missing.push(key + ' (invalid)')
+      if (!optional[key]!(options[key])) invalid.push(key + ' (invalid)')
       continue
     }
     if (!Object.hasOwn(required, key)) unchecked.push(key)
   }
 
-  const status = missing.length === 0 && unchecked.length === 0 ? 'ok' : 'gaps'
+  const status =
+    missing.length === 0 && invalid.length === 0 && unchecked.length === 0 ? 'ok' : 'gaps'
   const reasons: string[] = []
-  if (missing.length > 0) reasons.push('Missing or invalid required options: ' + missing.join(', '))
+  if (missing.length > 0) reasons.push('Missing required options: ' + missing.join(', '))
+  if (invalid.length > 0) reasons.push('Invalid options: ' + invalid.join(', '))
   if (unchecked.length > 0)
     reasons.push('Unrecognized options (check for typos): ' + unchecked.join(', '))
   report(
     status,
-    missing,
+    [...missing, ...invalid],
     unchecked,
     status === 'ok'
       ? 'zenlev/postgres/rls is configured with the required options.'

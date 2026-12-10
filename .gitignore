@@ -13,3 +13,6 @@ test/.zenlev-*
 !.env.example
 *.tsbuildinfo
 .website/
+
+# Test-generated scoped-HOF fixture
+test/.tmp-hof-fixture/

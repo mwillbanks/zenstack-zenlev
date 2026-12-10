@@ -22,14 +22,15 @@ legitimate state. Do not declare it non-nullable.
 
 ## Model policies
 
-Make the tenant column non-nullable and deny rows that are outside the tenant —
-including rows with a NULL tenant column, and a request with no active organization:
+Keep the tenant column nullable — `@default(auth().organizationId)` yields NULL for an
+org-less request, so the column must accept it — and deny rows that are outside the
+tenant, including rows with a NULL tenant column:
 
 ```
 model Todo {
   ...
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  organizationId  String        @default(auth().organizationId) @map("organization_id")
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId  String?       @default(auth().organizationId) @map("organization_id")
 
   @@deny ('all', auth().organizationId == null || organizationId == null || auth().organizationId != organizationId)
   @@allow ('all', auth().userId == ownerId || auth().organizationRole == 'owner' || auth().organizationRole == 'admin')
@@ -77,7 +78,7 @@ defined on relation or computed fields):
 ```
 model Todo {
   ...
-  organizationId  String?  @deny ('update', auth().organizationId == null || auth().organizationId != organizationId)
+  organizationId  String?  @deny ('update', auth().organizationId == null || organizationId == null || auth().organizationId != organizationId)
 }
 ```
 

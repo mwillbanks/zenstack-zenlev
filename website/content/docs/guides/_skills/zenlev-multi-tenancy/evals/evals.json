@@ -26,9 +26,9 @@
     {
       "id": 3,
       "prompt": "We're on SQLite, not Postgres, and I need tenant isolation for background jobs. What should I use?",
-      "expected_output": "A recommendation that RLS is unavailable on SQLite and the with* scoped-client HOF pattern should be used instead, built on the core client singleton.",
+      "expected_output": "A recommendation that RLS is not available through this plugin on SQLite and the with* scoped-client HOF pattern should be used instead, built on the core client singleton.",
       "assertions": [
-        "The output says RLS is unavailable on SQLite and recommends the with* scoped-client HOF pattern",
+        "The output says RLS is not available through this plugin on SQLite and recommends the with* scoped-client HOF pattern",
         "The output mentions the core client singleton and derived scoped clients",
         "The output does not recommend database roles or per-tenant connections"
       ]
