@@ -22,15 +22,15 @@ legitimate state. Do not declare it non-nullable.
 
 ## Model policies
 
-Keep the tenant column nullable — `@default(auth().organizationId)` yields NULL for an
-org-less request, so the column must accept it — and deny rows that are outside the
-tenant, including rows with a NULL tenant column:
+Keep the tenant column nullable and assign it in application code — `@default(auth().organizationId)`
+is a `DEFAULT_EXPRESSION`, which Zenlev's diff migration workflow reports and blocks on every
+later push, so it is not a supported default here:
 
 ```
 model Todo {
   ...
   organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  organizationId  String?       @default(auth().organizationId) @map("organization_id")
+  organizationId  String?       @map("organization_id")
 
   @@deny ('all', auth().organizationId == null || organizationId == null || auth().organizationId != organizationId)
   @@allow ('all', auth().userId == ownerId || auth().organizationRole == 'owner' || auth().organizationRole == 'admin')
@@ -38,6 +38,9 @@ model Todo {
   @@deny ('post-update', before().organizationId != organizationId)
 }
 ```
+
+The application sets `organizationId` in the create path (e.g. from the auth context) —
+the tenant column is never left to a database default.
 
 The null checks are required:
 
@@ -51,9 +54,9 @@ The post-update rules are not optional: without a post-update check, an authoriz
 user can update an A row's `organizationId` to B and the row silently transfers
 tenants. Include the post-update allow/deny pair with the model example.
 
-The `@default(auth().organizationId)` is a `DEFAULT_EXPRESSION` — Zenlev's diff
-migration workflow reports it and requires an explicit migration for it. Document
-that step in the migration plan rather than expecting the generated diff to cover it.
+A `@default(auth().organizationId)` is a `DEFAULT_EXPRESSION` — Zenlev's diff
+migration workflow reports it and blocks on every later push, even after the SQL has
+been applied. Use a supported default or assign the tenant in application code.
 
 ## Querying
 

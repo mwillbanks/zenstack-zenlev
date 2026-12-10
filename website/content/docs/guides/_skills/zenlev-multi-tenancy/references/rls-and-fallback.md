@@ -115,9 +115,9 @@ core client in a `with*` HOF that isolates the context without `$setAuth`.
 
 The scoped HOF is only meaningful for tenant-bearing models: pass the list of tenant
 model names (the models with an `organizationId` column). Models without the column
-are rejected — a scope-A query such as `organization.findMany({ include: { todos: true } })`
-would otherwise return organization B and its todos, because ZenStack does not invoke
-this hook for the included tenant rows.
+are not scoped — plain writes pass through, but relation includes or selects on them
+are rejected, so a scope-A query such as `organization.findMany({ include: { todos: true } })`
+cannot return organization B and its todos.
 
 ```ts
 import { definePlugin } from '@zenstackhq/orm'
@@ -168,19 +168,32 @@ export function withOrganizationScope(organizationId, tenantModels) {
   return definePlugin({
     id: 'organization-scope',
     onQuery: async ({ model, operation, args, proceed }) => {
-      // Tenant-bearing relations are never scoped — reject them rather than leak.
-      if (!tenants.has(model)) {
-        const a = args as Record<string, any>
-        if (a.include !== undefined) {
-          throw new Error(
-            `${model} is not a tenant-bearing model; relation includes are not scoped by the HOF — ` +
-              'use the RLS path for nested queries',
-          )
-        }
-        return proceed(args)
+      const a = { ...args } as Record<string, any>
+
+      // Nested tenant-bearing writes are rejected on every model, before any
+      // passthrough — the ORM creates child rows without another onQuery call.
+      if (a.data !== undefined) assertNoNestedTenantWrite(a.data, operation)
+
+      // Relation includes or selects on any model are rejected — the included rows
+      // never invoke this hook, so they could cross tenants.
+      if (a.include !== undefined || a.select !== undefined) {
+        throw new Error(
+          `${model}: relation includes/selects are not scoped by the HOF — ` +
+            'use scalar reads, or route nested queries through the RLS path',
+        )
       }
 
-      const a = { ...args } as Record<string, any>
+      // Non-tenant models are not scoped — plain writes pass through.
+      if (!tenants.has(model)) {
+        if (
+          operation === 'create' ||
+          operation === 'createMany' ||
+          operation === 'createManyAndReturn'
+        ) {
+          assertTenantData(a.data, organizationId, operation)
+        }
+        return proceed(a)
+      }
 
       switch (operation) {
         case 'create':
@@ -189,7 +202,6 @@ export function withOrganizationScope(organizationId, tenantModels) {
           // createMany has no where clause — force the tenant onto each row's data.
           const rows = operation === 'create' ? [a.data] : Array.isArray(a.data) ? a.data : [a.data]
           const scoped = rows.map((row) => {
-            assertNoNestedTenantWrite(row, operation)
             assertTenantData(row, organizationId, operation)
             return { ...row, organizationId }
           })
@@ -208,6 +220,7 @@ export function withOrganizationScope(organizationId, tenantModels) {
               'use findFirst/findMany/updateMany/deleteMany with an explicit where, or route through the RLS path',
           )
         case 'updateMany':
+        case 'updateManyAndReturn':
         case 'deleteMany':
           assertTenantData(a.data, organizationId, operation)
           a.where = { ...(a.where ?? {}), organizationId }
@@ -236,8 +249,8 @@ Limits of the minimal implementation: the HOF forces the tenant filter only on
 tenant-bearing models and only where the operation supports it. Unique-keyed
 operations (`findUnique`/`findUniqueOrThrow`/`update`/`upsert`/`delete`) are rejected —
 a unique where clause cannot take a tenant filter. Nested tenant-bearing child writes
-are rejected — the plugin never rewrites a child's `organizationId` to the scope.
-`createMany`/`createManyAndReturn` force `organizationId` onto each row's `data` since
-they have no `where`. Relation includes on unscoped models are rejected rather than
-silently leaking. It still does not constrain raw SQL or `$qb`-level queries — those
-still need explicit filters or the RLS path.
+are rejected on every model — the plugin never rewrites a child's `organizationId` to
+the scope. Relation includes or selects are rejected — the included rows never invoke
+this hook. `createMany`/`createManyAndReturn` force `organizationId` onto each row's
+`data` since they have no `where`. It still does not constrain raw SQL or `$qb`-level
+queries — those still need explicit filters or the RLS path.

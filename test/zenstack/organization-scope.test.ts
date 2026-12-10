@@ -169,13 +169,30 @@ describe('withOrganizationScope scoped HOF', () => {
     expect(() => Hof.withOrganizationScope('', ['Todo'])).toThrow('organizationId')
   })
 
-  test('rejects relation includes on unscoped models', async () => {
+  test('rejects updateManyAndReturn tenant changes', async () => {
     const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
-    // The test schema has no relation, so the include is cast — the HOF must still
-    // reject the query before the ORM sees it.
+    await scoped.todo.create({ data: { id: 1, title: 'one' } })
+
+    await expectThrow(
+      scoped.todo.updateManyAndReturn({
+        where: { title: 'one' },
+        data: { organizationId: 'org-b' },
+      }),
+      'refusing to change organizationId',
+    )
+  })
+
+  test('rejects relation includes and selects on unscoped models', async () => {
+    // The test schema has no relation, so the include/select is cast — the HOF must
+    // still reject the query before the ORM sees it.
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
     await expectThrow(
       scoped.account.findMany({ include: { todos: true } } as never),
-      'not a tenant-bearing model',
+      'relation includes',
+    )
+    await expectThrow(
+      scoped.account.findMany({ select: { todos: true } } as never),
+      'relation includes',
     )
   })
 

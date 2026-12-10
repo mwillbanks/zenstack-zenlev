@@ -111,15 +111,14 @@ async function main(): Promise<void> {
   if (isObject(parsed) && isObject(parsed.lint) && isObject(parsed.lint.rules)) {
     const rules = parsed.lint.rules as Record<string, unknown>
     const rule = rules['zenlev/postgres/rls']
-    const bareKey = rules['postgres/rls']
-    if (bareKey !== undefined && rule === undefined) {
+    if (Object.hasOwn(rules, 'postgres/rls')) {
       report(
         'gaps',
         ['use "zenlev/postgres/rls" instead of the bare "postgres/rls" key'],
         [],
         'The registered rule identity is zenlev/postgres/rls — the bare key fails with "Unknown lint rule".',
       )
-      process.exitCode = 1
+      process.exitCode = 2
       return
     }
     if (rule !== undefined) {

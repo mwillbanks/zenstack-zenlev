@@ -104,11 +104,22 @@ export async function userContextFromRequest(headers: Headers) {
   // organization — reading the active organization again would race a concurrent
   // active-organization switch. getActiveMemberRole returns the caller's role
   // directly, without the membershipLimit slice getFullOrganization can truncate.
-  const roleData = await auth.api.getActiveMemberRole({
-    query: { organizationId },
-    headers,
-  })
-  const organizationRole = roleData?.role ?? null
+  // If the caller's membership was removed, getActiveMemberRole throws — treat
+  // that as the org-less case rather than failing every later request.
+  let organizationRole = null
+  try {
+    const roleData = await auth.api.getActiveMemberRole({
+      query: { organizationId },
+      headers,
+    })
+    organizationRole = roleData?.role ?? null
+  } catch {
+    return {
+      userId: session.userId,
+      organizationId: null,
+      organizationRole: null,
+    }
+  }
 
   return {
     userId: session.userId,
