@@ -29,6 +29,38 @@ export type {
 } from './lint/types'
 export { createKyselyAdapter, createZenStackAdapter } from './database'
 export { createZenlev, type Zenlev, type ZenlevMigrationContext } from './engine'
+export type {
+  DynamicActor,
+  DynamicChange,
+  DynamicClient,
+  DynamicDefinition,
+  DynamicDelegate,
+  DynamicField,
+  DynamicIndex,
+  DynamicModelAdmin,
+  DynamicModelBuilder,
+  DynamicModelCreate,
+  DynamicModelJSON,
+  DynamicModelPublisher,
+  DynamicModelRef,
+  DynamicModelWrite,
+  DynamicModelKey,
+  DynamicModelPlan,
+  DynamicModelSpec,
+  DynamicModels,
+  DynamicModelsConfig,
+  DynamicMutationOptions,
+  DynamicPublication,
+  DynamicRecovery,
+  DynamicRelation,
+  DynamicRetention,
+  DynamicRevision,
+  DynamicScope,
+  DynamicStatus,
+  DynamicSyncResult,
+  DynamicVerification,
+  Retention,
+} from './dynamic/types'
 export { defineMigration, definePlugin } from './plugins'
 export type {
   CommandInfo,

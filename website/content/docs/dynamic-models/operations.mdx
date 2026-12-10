@@ -1,0 +1,159 @@
+---
+title: 'Verify and operate dynamic models'
+description: 'Inspect database-backed registrations, verify live storage, and recover interrupted revisions.'
+---
+
+## Publish and reconcile
+
+The registry in the selected database stores both **saved definitions** and the **active revision**. Saving does not change a data table. Only the active revision is visible to `withClient`. The migration ledger records each applied change in the configured dynamic namespace.
+
+Initialize the registry with `dynamicModels.init()` before the first deployment. Use the root API only in trusted server code. For customer-owned definitions, derive the owner from the authenticated session and use `forActor`.
+
+```ts
+import { createZenlev } from '@mwillbanks/zenstack-zenlev'
+
+const zenlev = await createZenlev({ env: 'staging' })
+try {
+  const models = zenlev.dynamicModels
+  await models.init()
+
+  await models
+    .create({ kind: 'standalone', name: 'Article' })
+    .addField('title', { type: 'String' })
+    .addIndex('byTitle', { fields: ['title'] })
+    .save()
+
+  // This can run later in a separate worker.
+  const result = await models.sync()
+  if (result.status !== 'ok') throw new Error(JSON.stringify(result.issues))
+} finally {
+  await zenlev.close()
+}
+```
+
+Use `alter({ name, owner? })` to edit current fields, indexes, or relations. The builder has `addField`, `alterField`, `dropField`, and matching named index and relation methods. Index names identify builder entries; Zenlev manages physical index names. You can relax a required field to nullable, but type conversions, renames, and making a nullable field required need an explicit migration. Add new fields as nullable on populated tables.
+
+Use `drop({ name, owner? }, { retention: { table: 'retain' } })` to publish explicit removal with a data archive. Set `retention.column` on `alter` to retain dropped field values. A builder's `apply()` saves and applies only that model; it does not deploy unrelated saved definitions. To apply a specific reviewed SQL preview, keep using `admin.apply({ id, revision })` on an exact staged plan.
+
+## Publish customer definitions from JSON
+
+Keep drafts in your application's database. At publish time, pass a trusted snapshot to Zenlev. Derive `owner` from the session rather than trusting an owner supplied by the browser.
+
+```ts
+const workspace = zenlev.dynamicModels.forActor({
+  id: session.userId,
+  owners: [session.workspaceId],
+})
+const saved = await workspace
+  .fromJSON([
+    {
+      kind: 'standalone',
+      owner: session.workspaceId,
+      name: 'LandingPage',
+      fields: { headline: { type: 'String' } },
+      indexes: { byHeadline: { fields: ['headline'] } },
+    },
+  ])
+  .save()
+```
+
+The JSON describes complete model definitions, not SQL or a list of migration commands. For a delegated definition, set `kind: 'delegate'` and `base` to the approved static base model. Use `relations` to reference supported static or dynamic models. Multiple definitions are validated and saved together. Omitting a model does not delete it. An omitted field, index, or relation inside a model is removed from that model.
+
+Use `fromJSON(...).sync()` to publish and reconcile only the imported definitions immediately. A later environment-wide `dynamicModels.sync()` needs no JSON or application database loader. It uses the saved snapshots, not subsequent edits to drafts.
+
+If saving an edit reports that its queued definition is stale, fetch the current active definition and review the intended result. Resubmit the complete intended definition with `fromJSON()`; builders do not automatically rebase stale edits.
+
+## Sync and repair
+
+| Operation     | Effect                                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify()`    | Reads saved work, exact previews, ledger state, and physical drift without changing them.                                             |
+| `sync()`      | Creates new tables and applies saved updates or explicit drops. Reports missing active tables as drift.                               |
+| `push()`      | Applies audited migrations to recreate eligible missing active tables **empty**, then reconciles all saved work, including deletions. |
+| `apply(plan)` | Applies a single exact revision. An exact preview is not added to the saved queue.                                                    |
+
+These operations use the environment selected by `createZenlev({ env })`. Run ordinary file migrations first if they provision prerequisites such as a delegate base. Use `dynamicModels.dependsOn` to enforce that ordering. Dynamic reconciliation does not write migration files or run ordinary migrations. It does not adopt arbitrary tables created outside the registry.
+
+Changing the configured PostgreSQL schema does not move activated tables. Zenlev reports the recorded table as drift rather than using a same-named table in the new schema.
+
+If a legacy PostgreSQL preview did not record the archive namespace, preview the retention change again before applying it.
+If multiple schemas contain tables with the same legacy archive name, static planning reports the qualified candidates and stops. Identify the original archive from your migration records before changing either table.
+
+On PostgreSQL, a ZModel with `schemas` and no `defaultSchema` uses ZenStack's implicit `public` namespace for unannotated models. Set `defaultSchema` explicitly to allocate dynamic tables elsewhere. Without either setting, Zenlev uses the connection's current schema.
+
+Each model change commits independently. On failure, inspect `applied`, `remaining`, and `issues`. If an issue includes an exact plan, use it for recovery after checking the ledger and catalog. A concurrent edit invalidates an older saved preview. A successful repeated `sync()` creates no new revisions.
+
+`push()` does not restore lost rows or overwrite mismatched tables. It refuses to recreate a delegate child when matching base rows remain. Inspect `recreated` for empty replacements. The ledger marks repair migrations with `custom.zenlevDynamicRepair`. If the migration engine has fenced a revision, reconcile the interrupted attempt before retrying.
+
+Static schema diffs leave managed dynamic tables and archives untouched. They also block a static table or column drop when an existing managed table still references it. Reconcile the dynamic dependency before planning the static drop.
+
+## Check synchronization
+
+Run this after applying approved plans or as a read-only deployment gate. Use an operator connection that can inspect the registry, ledger, and managed tables for the selected environment.
+
+```ts
+const check = await zenlev.dynamicModels.verify()
+if (!check.ready) {
+  console.error({
+    revision: check.revision,
+    saved: check.saved,
+    pending: check.pending.map(({ id, revision, migrationId }) => ({ id, revision, migrationId })),
+    fenced: check.fenced,
+    ledgerIssues: check.ledgerIssues,
+    drift: check.drift,
+  })
+  throw new Error('Dynamic models are not synchronized')
+}
+```
+
+| Result         | What to do                                                                                                                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `saved`        | Run `sync()` to deploy saved definitions. They are distinct from exact previews.                                                                                                                                  |
+| `pending`      | Review the current-revision candidates. Apply only the approved plan, not every candidate. Two competing plans can target the same next revision; applying one makes the other stale.                             |
+| `fenced`       | Normal runtime callbacks are blocked. Inspect the interrupted attempt and use `recover` after reconciliation.                                                                                                     |
+| `ledgerIssues` | Compare the migration IDs with `zenlev.migrate.status()`, or select `dynamicModels.namespace` (default `zenlev-dynamic`). An unresolved attempt can include its `attemptId`. Do not edit ledger rows by hand.     |
+| `drift`        | An active table is missing or its supported physical shape does not match. Restore the expected shape through a reviewed repair, then verify again. Do not restage an unrelated destructive change to hide drift. |
+
+`verify()` checks the active revision chain, unresolved attempts, saved definitions, exact previews, and the registered tables' columns, primary keys, foreign keys, and expected indexes. It does not import arbitrary database tables, check archive contents, compare data rows, or prove that grants and RLS rules are correct. Use an integration test under the application role for policy enforcement. If initialization, schema compilation, or catalog access fails, verification throws rather than reporting readiness.
+
+## Operator API
+
+| Call                                                          | Effect                                                                                                                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dynamicModels.init()`                                        | Explicitly initializes the registry in the selected environment. Repeatable on an initialized registry.                                                |
+| `dynamicModels.status()`                                      | Lists active definitions and pending plans without inspecting physical storage. Use `admin.status()` for an actor-scoped view.                         |
+| `dynamicModels.verify()`                                      | Checks the whole registry, migration ledger, and active physical tables without applying changes.                                                      |
+| `dynamicModels.forActor(actor)`                               | Supplies the authenticated operator ID and authorized shared or owner scopes. Not a session or login mechanism.                                        |
+| `admin.createDynamicModel(key, spec)`                         | Stages a standalone or delegated definition.                                                                                                           |
+| `admin.updateDynamicModel(key, spec, options?)`               | Stages a replacement specification, not a field patch. Include every field, relation, and index you intend to keep.                                    |
+| `admin.deleteDynamicModel(key, options?)`                     | Stages removal. Set `retention.table` to `retain` to preserve a data archive.                                                                          |
+| `admin.apply(plan)`                                           | Executes that exact reviewed revision. Check the returned `status` and migration results.                                                              |
+| `admin.recover({ id, revision, attemptId, evidence, mode? })` | Resumes the exact plan. Use `mode: 'complete-retention'` only after manually reconciling interrupted MySQL retention.                                  |
+| `admin.withClient(auth, callback)`                            | Opens a revision-pinned ZenStack transaction. `getDynamicModel(key)` supplies `findMany`, `findFirst`, `findUnique`, `create`, `update`, and `delete`. |
+
+To evolve a populated standalone table, keep its current fields and add nullable fields. To remove a column but retain its values, omit it from the next specification and pass `{ retention: { column: 'retain' } }`. A rename is not inferred. Use an explicit migration for renames, type changes, or backfills. A model cannot switch between standalone and delegated storage or change its delegate base. Deletion and retained archives are separate from row CRUD; decide retention when reviewing the schema change.
+
+## Recover a failed apply
+
+PostgreSQL and SQLite apply transactional DDL together with activation. Inspect the error, correct the problem, and re-preview if the catalog or active revision changed. MySQL may commit DDL before activation. A failed run can leave an unresolved ledger attempt and a fence. Inspect the catalog and the failed attempt, obtain `attemptId` from `verify().ledgerIssues`, and record what you found:
+
+```ts
+const result = await admin.recover({
+  id: reviewedPlan.id,
+  revision: reviewedPlan.revision,
+  attemptId,
+  evidence: 'Confirmed the table committed and the reviewed index was absent',
+})
+if (result.status !== 'ok') throw new Error(JSON.stringify(result))
+if (!(await zenlev.dynamicModels.verify()).ready) throw new Error('Dynamic registry is not ready')
+```
+
+Recovery checks the interrupted step and final storage. If the catalog differs from the reviewed outcome, fix the inconsistency before trying again. Do not use ordinary migration recovery to clear a dynamic attempt. Do not use `verify()` as a background repair loop: it never approves or applies DDL.
+
+If an interrupted MySQL deletion still finds the table, column, or rows, `recover` will not delete them again. It cannot tell whether they are the original data or a replacement. Preserve any replacement and reconcile the database to the reviewed outcome before retrying with your evidence. If the table has already disappeared, recovery can advance without dropping it again. For a delegate, recovery must also confirm that no matching base rows remain; it does not delete them after an interrupted child drop.
+
+On MySQL, retention and delegate deletion need `LOCK TABLES`. Retention locks the source, archive, and registry tables. Delegate deletion also locks the base and the tables that reference it, then checks for affected references before deleting anything. Zenlev holds those locks through the base-row deletion and commit. Delegate deletion refuses MySQL bases with self-referential foreign keys. Grant the migrator access to these tables.
+
+Zenlev creates each MySQL archive empty, then copies and removes data under the same locks. The preview shows a retained-column update as one `alter-table` change with its component `operations` and a single `ALTER TABLE` statement. New foreign-key targets are locked for reading. Use separate revisions to add and remove foreign keys when retaining removed columns. Preview unapplied legacy plans again if Zenlev cannot confirm the write barrier.
+
+If an interrupted attempt might have removed data, stop other writers and inspect the source and the exact archive tables listed in the plan. Preserve the archive, reconcile any missing data from backups, and bring the source catalog and delegate rows to the reviewed outcome. Then call `recover` with the same plan and attempt ID, `mode: 'complete-retention'`, and evidence describing what you verified. Zenlev checks the recorded archive identities and final storage, records your evidence, and activates the revision without copying, dropping, or restoring data. Keep other writers stopped until activation completes. Zenlev does not verify archive contents; you must confirm that the retained rows are complete.

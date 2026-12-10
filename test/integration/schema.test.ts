@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Kysely } from 'kysely'
 import { createKyselyAdapter, createZenlev, type Warning, type Zenlev } from '../../src'
@@ -128,6 +128,59 @@ test('creates effective SQL migrations from push and schema source differences',
   expect(await Bun.file(diff.filePath).text()).not.toContain('function down')
 })
 
+test('blocks schema-to-schema drops when a preserved SQLite table has an unresolved implicit FK', async () => {
+  raw.exec('CREATE TABLE Parent (id TEXT)')
+  const configured = await createZenlev({
+    cwd,
+    adapter: createKyselyAdapter(db, 'sqlite'),
+    store: { location: 'table', tableName: 'dynamic_migrations' },
+    dynamicModels: {
+      namespace: 'schema-test',
+      clientOptions: () => ({ dialect: createBunSqliteDialect(raw) }),
+    },
+  })
+  try {
+    await configured.dynamicModels.init()
+    await Bun.write(resolve(cwd, 'baseline.zmodel'), sqlite + 'model Parent { id String @id }\n')
+    expect(
+      await configured.dynamicModels.create({ name: 'Child', kind: 'standalone' }).apply(),
+    ).toMatchObject({ status: 'ok' })
+    const [definition] = (await configured.dynamicModels.status()).definitions
+    const childTable = definition!.tableName
+
+    await configured.migrate.create({
+      name: 'schema_without_preserved_diagnostic',
+      fromSchema: 'baseline.zmodel',
+      dropMissingTables: 'apply',
+    })
+    const migrations = resolve(cwd, 'migrations')
+    const before = await readdir(migrations)
+
+    raw.exec(`DROP TABLE "${childTable}"`)
+    raw.exec(
+      `CREATE TABLE "${childTable}" ("id" TEXT PRIMARY KEY, "parentId" TEXT REFERENCES Parent)`,
+    )
+    const live = await readCatalog(db, await loadSchemaModel({ cwd }), [], false)
+    expect(live.unsupported).toContainEqual(
+      expect.objectContaining({
+        code: 'UNSUPPORTED_CATALOG_OBJECT',
+        message: expect.stringContaining(childTable + ' has an implicit SQLite foreign key target'),
+      }),
+    )
+
+    await expect(
+      configured.migrate.create({
+        name: 'unsafe_parent_drop',
+        fromSchema: 'baseline.zmodel',
+        dropMissingTables: 'apply',
+      }),
+    ).rejects.toThrow(childTable + ' has an implicit SQLite foreign key target')
+    expect(await readdir(migrations)).toEqual(before)
+  } finally {
+    await configured.close()
+  }
+})
+
 test('rejects stale live-schema changes during diff migration confirmation', async () => {
   await Bun.write(resolve(cwd, 'baseline.zmodel'), baseline)
   await expect(
@@ -161,6 +214,7 @@ test('blocks unsupported DDL and rejects an incompatible provider', async () => 
 test('reads SQLite constraints and reports catalog objects that require manual migration', async () => {
   raw.exec(`
     CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT UNIQUE, field_without_type);
+    CREATE TABLE no_primary_key (id INTEGER);
     CREATE TABLE details (
       id INTEGER PRIMARY KEY,
       parent_id INTEGER REFERENCES parent(id) ON DELETE SET NULL ON UPDATE RESTRICT,
@@ -171,7 +225,16 @@ test('reads SQLite constraints and reports catalog objects that require manual m
       num DECIMAL DEFAULT (40.5),
       expression TEXT DEFAULT (lower('DEFAULT'))
     );
+    CREATE TABLE unresolved_implicit (
+      id INTEGER PRIMARY KEY,
+      reference_id INTEGER REFERENCES no_primary_key
+    );
     CREATE TABLE composite (left_id INTEGER, right_id INTEGER, PRIMARY KEY(right_id, left_id));
+    CREATE TABLE composite_child (
+      right_ref INTEGER,
+      left_ref INTEGER,
+      FOREIGN KEY(right_ref, left_ref) REFERENCES composite
+    );
     CREATE TABLE generated (id INTEGER PRIMARY KEY, amount INT, doubled INT
       GENERATED ALWAYS AS (amount * 2) STORED, CHECK (amount > 0));
     CREATE INDEX ordered_code ON parent(code DESC) WHERE code IS NOT NULL;
@@ -191,6 +254,12 @@ test('reads SQLite constraints and reports catalog objects that require manual m
       expect.objectContaining({ onDelete: 'Cascade', onUpdate: 'SetDefault' }),
     ]),
   )
+  expect(details.foreignKeys).toContainEqual(
+    expect.objectContaining({ targetTable: 'parent', targetColumns: ['id'] }),
+  )
+  expect(live.tables.find(({ name }) => name === 'composite_child')?.foreignKeys).toContainEqual(
+    expect.objectContaining({ targetTable: 'composite', targetColumns: ['right_id', 'left_id'] }),
+  )
   expect(details.columns.find(({ name }) => name === 'raw_text')?.default).toEqual({
     kind: 'literal',
     value: "it's valid",
@@ -209,7 +278,7 @@ test('reads SQLite constraints and reports catalog objects that require manual m
   })
   expect(live.unsupported.map(({ message }) => message).join('\n')).toMatch(/enabled.*view/)
   expect(live.unsupported.map(({ message }) => message).join('\n')).toContain(
-    'implicit SQLite foreign key',
+    'unresolved_implicit has an implicit SQLite foreign key target',
   )
   expect(live.unsupported.map(({ message }) => message).join('\n')).toContain('generated columns')
   expect(live.unsupported.map(({ message }) => message).join('\n')).toMatch(

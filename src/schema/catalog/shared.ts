@@ -1,4 +1,5 @@
 import type { Kysely, RawBuilder } from 'kysely'
+import type { Dialect } from '../../types'
 import type { ColumnDefault, ReferentialAction, SchemaColumn, SchemaDiagnostic } from '../model'
 
 export type Catalog = Kysely<any>
@@ -12,6 +13,10 @@ export type LiveTable = TableName & {
 
 export function tableKey(table: TableName): string {
   return table.namespace ? table.namespace + '.' + table.name : table.name
+}
+
+export function tableNameKey(dialect: Dialect, name: string): string {
+  return dialect === 'sqlite' ? name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : name
 }
 
 export async function fetch<RowType>(

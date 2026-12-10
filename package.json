@@ -68,6 +68,8 @@
     "@opentelemetry/sdk-trace": "^3.1.0",
     "@zenstackhq/language": "^3.10.0",
     "@zenstackhq/orm": "^3.10.0",
+    "@zenstackhq/schema": "^3.10.0",
+    "@zenstackhq/sdk": "^3.10.0",
     "dt-sql-parser": "^4.6.0",
     "kysely": "^0.29.0",
     "libpg-query": "^18.2.5",
@@ -75,6 +77,12 @@
   },
   "peerDependenciesMeta": {
     "@zenstackhq/orm": {
+      "optional": true
+    },
+    "@zenstackhq/schema": {
+      "optional": true
+    },
+    "@zenstackhq/sdk": {
       "optional": true
     },
     "dt-sql-parser": {
@@ -100,6 +108,7 @@
     "@zenstackhq/orm": "^3.10.4",
     "@zenstackhq/plugin-policy": "^3.10.4",
     "@zenstackhq/schema": "^3.10.4",
+    "@zenstackhq/sdk": "^3.10.4",
     "dt-sql-parser": "^4.6.1",
     "kysely": "^0.29.9",
     "libpg-query": "^18.3.0",

@@ -1,0 +1,111 @@
+---
+title: 'Permissions and policies'
+description: 'Separate migration privileges from runtime access and enforce row authorization.'
+---
+
+## Choose the two database connections
+
+| Connection                 | Required access                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Migration and operator     | Can read the live catalog, initialize and write the registry and migration ledger, and execute the reviewed DDL. For a delegate, it needs access to the base, reference targets, and affected rows. Configure any grants and PostgreSQL policies with this connection.             |
+| Runtime in `clientOptions` | Reaches the same database and registry. Needs `SELECT` on the registry and normal data privileges for the operations you expose, including on static relation targets and both tables of a delegate. It does not need migration ledger access, registry writes, or DDL privileges. |
+
+Returning a fresh data dialect and pool from `clientOptions` for each revision transfers ownership to Zenlev. Zenlev disconnects those clients when revisions retire and when the runtime closes. Do not share the application's existing pool with this callback.
+
+A failed database query rolls back the request transaction, even if your callback catches the error. A rejected scope check does not abort the transaction.
+
+For PostgreSQL or MySQL grant only the table permissions needed by the application. A read-only endpoint needs `SELECT`, not `INSERT`, `UPDATE`, or `DELETE`. Grant sequence privileges only if a model uses a sequence and the runtime inserts rows that use it. On SQLite, separate database users and table grants are not available; use OS file permissions and keep schema and application operations behind trusted code.
+
+For PostgreSQL use a non-owner runtime role without `BYPASSRLS`. Grant `USAGE` on the schema, `SELECT` on the registry, and any required per-table rights. Resolve the registry and application tables consistently on both connections. Keep archive grants separate: schema-wide grants and default privileges can expose archives. The migration role must be able to see all relevant rows before deleting a delegate with inbound references.
+
+On MySQL, delegate deletion and missing-table repair require the migration account to have `PROCESS`. Zenlev checks the server-wide InnoDB foreign-key dictionary because table-level grants can hide references in other databases. Delegate deletion requires an InnoDB base and permission to inspect and lock inbound tables. Do not grant these migration privileges to the runtime account.
+
+```sql
+GRANT USAGE ON SCHEMA app TO app_runtime;
+GRANT SELECT ON app._zenlev_dynamic_models TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON app."Content" TO app_runtime;
+```
+
+Grant data rights on generated tables by their physical `tableName`, not by the logical registration name. Apply them in `postgresRls.migrate` on PostgreSQL if you want schema creation and grants to commit together. The hook is optional even for applications that use database roles without RLS.
+
+A `push()` repair creates an empty replacement table. The hook receives `repair: true`, a `create-table` change, and no `previous` definition. Use the same creation branch to restore grants and RLS before activation. The repair does not restore rows.
+
+## ZenStack Access Policies
+
+An actor's owner list controls registration administration and which model definitions the runtime can access. The runtime rejects queries that traverse another tenant's definition. It also rejects a base query when that base can resolve an inaccessible dynamic subtype. Query an authorized concrete model instead. These checks do not filter rows inside an accessible model. Apply row authorization to shared tables and any other tables that contain rows from multiple tenants.
+
+Zenlev does not install `PolicyPlugin`. If your application uses it, install `@zenstackhq/plugin-policy`, declare the plugin in your ZModel, and return the runtime plugin in `clientOptions`. Pass the authenticated ZenStack auth object to `withClient`. Compile policy expressions from trusted server configuration, not registration input.
+
+```prisma
+plugin policy { provider = "@zenstackhq/plugin-policy" }
+
+type Auth {
+  workspaceKey String
+  @@auth
+}
+```
+
+```ts
+import { PolicyPlugin } from '@zenstackhq/plugin-policy'
+
+const dynamicModels = {
+  clientOptions: () => ({ dialect: createDataDialect(), plugins: [new PolicyPlugin()] }),
+  policies: (definition) =>
+    ['Ticket', 'Article'].includes(definition.key.name)
+      ? ["@@allow('all', auth() != null && auth().workspaceKey == workspaceKey)"]
+      : [],
+} satisfies DynamicModelsConfig
+
+const rows = await admin.withClient({ workspaceKey }, (db) => db.getDynamicModel(ticket).findMany())
+```
+
+Here `createDataDialect` creates a fresh runtime Kysely dialect and pool, and `DynamicModelsConfig` comes from Zenlev. Returning them transfers ownership to Zenlev, which disconnects them when their revision retires or the runtime closes. Do not return a dialect or pool shared with the rest of your application. Both the `Ticket` standalone specification and the `Article` delegate inherit or declare `workspaceKey`. Protect the static base and check direct child and base queries under the plugin. A separate database connection or raw SQL does not run ZenStack policy evaluation.
+
+## PostgreSQL row-level security
+
+RLS works independently of `PolicyPlugin`. Author policies for each relevant table and use the actual data role in integration tests. `postgresRls.migrate` runs in the migration transaction before activation. `postgresRls.bind` runs on the request connection inside the same transaction as the ORM queries. Use transaction-local identity, never a pooled session setting.
+
+For a standalone `Ticket` with a `workspaceKey` field, this hook enables RLS and grants data access. The `app_runtime` role and the registry grant must already exist. This example uses the migration connection's active schema. Import `sql` from `kysely` and `DynamicModelsConfig` from Zenlev.
+
+```ts
+const postgresRls: NonNullable<DynamicModelsConfig['postgresRls']> = {
+  async migrate({ db, next, previous }) {
+    if (previous || !next || next.key.name !== 'Ticket') return
+    const table = sql.id(next.tableName)
+    const ownRow = sql`${sql.id('workspaceKey')} = current_setting('app.workspace_key', true)`
+    await sql`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`.execute(db)
+    await sql`CREATE POLICY workspace_rows ON ${table} USING (${ownRow}) WITH CHECK (${ownRow})`.execute(
+      db,
+    )
+    await sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ${table} TO app_runtime`.execute(db)
+  },
+  async bind(db, auth) {
+    if (typeof auth !== 'string' || !auth) throw new Error('Missing workspace identity')
+    await sql`SELECT set_config('app.workspace_key', ${auth}, true)`.execute(db)
+  },
+}
+
+// Pass a workspace identity derived from the server's authenticated session.
+const rows = await admin.withClient(workspaceKey, (db) => db.getDynamicModel(ticket).findMany())
+```
+
+For an `Article` delegate, put `workspaceKey` on `Content`, as in the quickstart. Protect `Content` in its static migration:
+
+```sql
+ALTER TABLE "Content" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY workspace_rows ON "Content"
+  USING ("workspaceKey" = current_setting('app.workspace_key', true))
+  WITH CHECK ("workspaceKey" = current_setting('app.workspace_key', true));
+```
+
+In `postgresRls.migrate`, use the same `ALTER TABLE`, `CREATE POLICY`, and `GRANT` statements from the standalone example for the generated child, but select the following predicate when `next.spec.kind === 'delegate'` and `next.spec.base === 'Content'`:
+
+```ts
+const ownRow = sql`EXISTS (
+  SELECT 1 FROM ${sql.id('Content')} AS parent
+  WHERE parent.id = ${sql.id(next.tableName, 'id')}
+    AND ${sql.id('parent', 'workspaceKey')} = current_setting('app.workspace_key', true)
+)`
+```
+
+If both RLS and the policy plugin are active, pass an auth object to ZenStack and read its workspace from that object in `bind`. Test that a different workspace cannot read or write through either `db.content` or `getDynamicModel(article)`. Check that a second pooled request does not inherit the first request's identity.

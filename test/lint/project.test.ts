@@ -733,6 +733,44 @@ model Post {
   expect(schema.unsupported.filter(({ code }) => code === 'IMPLICIT_MANY_TO_MANY')).toHaveLength(2)
 })
 
+test('scopes dynamic lint fingerprint exceptions to a single object kind', async () => {
+  const ruleId = 'zenlev/naming/identifier'
+  const lint: LintConfig = { presets: [], rules: { [ruleId]: ['warn', { deny: ['orders'] }] } }
+  const shared = {
+    name: 'orders',
+    table: 'orders',
+    schema: 'main',
+    source: { path: '<db push>', line: 1, column: 1 },
+    origin: 'zmodel',
+  } as const
+  const input = [
+    {
+      includeObjectKind: true,
+      nodes: [
+        { ...shared, kind: 'table' },
+        { ...shared, kind: 'column' },
+      ],
+      gaps: [],
+    },
+  ] as const
+  const run = await createLintRunner(lint, cwd)
+  const result = await run([...input])
+  expect(result.diagnostics).toMatchObject([
+    { identity: 'main.orders', objectKind: 'column' },
+    { identity: 'main.orders', objectKind: 'table' },
+  ])
+  const fingerprint = result.diagnostics[0]!.fingerprint!
+  expect(fingerprint).toMatch(/^[a-f0-9]{64}$/)
+  const withException = await createLintRunner(
+    { ...lint, exceptions: [{ ruleId, fingerprint, reason: 'Review one object' }] },
+    cwd,
+  )
+  expect(await withException([...input])).toMatchObject({
+    diagnostics: [{ objectKind: 'table' }],
+    suppressed: 1,
+  })
+})
+
 test('keeps proven catalog row security facts for a ZModel write candidate', async () => {
   const run = await createLintRunner(
     { presets: [], rules: { 'zenlev/postgres/rls': ['error', { force: true }] } },

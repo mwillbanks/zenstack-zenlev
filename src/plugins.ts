@@ -33,6 +33,7 @@ export interface WriteDiagnostic {
   readonly severity: 'warn' | 'error'
   readonly message: string
   readonly identity?: string | undefined
+  readonly objectKind?: string | undefined
   readonly source?:
     | {
         readonly path: string
@@ -60,6 +61,8 @@ export type WritePlan =
       readonly desired: SchemaModel
       readonly affected: readonly string[]
       readonly zmodel?: LintInput
+      /** Dynamic registry names are checked when published, rather than renamed during replay. */
+      readonly registryNames?: true
     }
 
 export interface WriteProject {

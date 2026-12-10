@@ -52,6 +52,8 @@ export interface SchemaColumn {
 }
 
 export interface SchemaIndex {
+  /** Live catalog identity; excluded from structural schema comparison. */
+  readonly catalogId?: string
   readonly name?: string
   readonly columns: readonly string[]
   readonly unique: boolean
@@ -61,6 +63,9 @@ export interface SchemaIndex {
 export type ReferentialAction = 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault'
 
 export interface SchemaForeignKey {
+  /** PostgreSQL referenced index identity from pg_constraint.conindid. */
+  readonly referencedIndexId?: string
+  readonly referencedIndexName?: string
   readonly name?: string
   readonly columns: readonly string[]
   readonly targetTable: string
@@ -159,12 +164,6 @@ export function literal(attribute: Attribute | undefined, name: string): string 
 
 export function mapped(target: AttributeTarget, fallback: string, model = false): string {
   return literal(attr(target, model ? '@@map' : '@map'), 'name') ?? fallback
-}
-
-function namespace(target: AttributeTarget, dialect: Dialect): string | undefined {
-  return (
-    literal(attr(target, '@@schema'), 'map') ?? (dialect === 'postgresql' ? 'public' : undefined)
-  )
 }
 
 export function references(expression: Expression | undefined): string[] {
@@ -304,8 +303,11 @@ export type ResolvedZModel = Awaited<ReturnType<typeof loadResolvedZModel>>
 export function projectResolvedZModel(
   { path, model, warnings }: ResolvedZModel,
   excludeViews = true,
+  { postgresDefaultSchema }: { readonly postgresDefaultSchema?: string } = {
+    postgresDefaultSchema: 'public',
+  },
 ): SchemaModel {
-  return project(model, path, excludeViews, warnings)
+  return project(model, path, excludeViews, warnings, postgresDefaultSchema)
 }
 
 export async function loadSchemaModel(options: LoadSchemaOptions): Promise<SchemaModel> {
@@ -317,19 +319,23 @@ function project(
   path: string,
   excludeViews: boolean,
   warnings: readonly string[],
+  postgresDefaultSchema: string | undefined,
 ): SchemaModel {
   const provider = getDataSourceProvider(model)
   if (provider !== 'sqlite' && provider !== 'postgresql' && provider !== 'mysql') {
     throw new Error('Unsupported ZModel datasource provider: ' + String(provider))
   }
   const dialect: Dialect = provider
+  const defaultNamespace = dialect === 'postgresql' ? postgresDefaultSchema : undefined
+  const namespace = (target: AttributeTarget) =>
+    literal(attr(target, '@@schema'), 'map') ?? defaultNamespace
   const unsupported: SchemaDiagnostic[] = []
   const report = (node: AstNode, code: string, message: string) => {
     unsupported.push({ code, message, source: source(node, path) })
   }
   const enums = model.declarations.filter(isEnum).map((item): SchemaEnum => ({
     name: mapped(item, item.name, true),
-    ...(namespace(item, dialect) ? { namespace: namespace(item, dialect)! } : {}),
+    ...(namespace(item) ? { namespace: namespace(item)! } : {}),
     values: item.fields.map((field) => mapped(field, field.name)),
   }))
   const tables: SchemaTable[] = []
@@ -345,7 +351,7 @@ function project(
     }
     const fields = getAllFields(declaration, true)
     const tableName = mapped(declaration, declaration.name, true)
-    const tableNamespace = namespace(declaration, dialect)
+    const tableNamespace = namespace(declaration)
     const columns: SchemaColumn[] = []
     const indexes: SchemaIndex[] = []
     const foreignKeys: SchemaForeignKey[] = []
@@ -407,7 +413,7 @@ function project(
           }
           const onDelete = action('onDelete')
           const onUpdate = action('onUpdate')
-          const targetNamespace = namespace(target, dialect)
+          const targetNamespace = namespace(target)
           foreignKeys.push({
             ...(relationName ? { name: relationName } : {}),
             columns: fieldNames(localFields),
@@ -435,8 +441,7 @@ function project(
       if (target && isEnum(target)) {
         const definition = enums.find(
           (item) =>
-            item.name === mapped(target, target.name, true) &&
-            item.namespace === namespace(target, dialect),
+            item.name === mapped(target, target.name, true) && item.namespace === namespace(target),
         )!
         enumName = definition.name
         enumNamespace = definition.namespace

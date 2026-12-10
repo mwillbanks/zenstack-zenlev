@@ -1,0 +1,117 @@
+---
+title: 'Run a dynamic model'
+description: 'Create standalone and delegated tables with Bun, PostgreSQL, and Zenlev.'
+---
+
+This example uses a fresh PostgreSQL database and Bun. It provisions a static `Content` base, creates two runtime tables, writes rows through ZenStack, and verifies the database. It does not create migration files. In an existing application, provision the static base through your ordinary migrations instead of the bootstrap SQL below.
+
+Install the runtime dependencies. Use compatible versions of the ZenStack packages.
+
+```sh
+bun add @mwillbanks/zenstack-zenlev @zenstackhq/orm @zenstackhq/schema @zenstackhq/sdk kysely pg
+bun add -d @types/pg
+```
+
+Create `schema.zmodel`. Only the base is in the source file; neither `Ticket` nor `Article` is a static model.
+
+```prisma title="schema.zmodel"
+datasource db { provider = "postgresql" }
+
+model Content {
+  id           String @id @default(uuid())
+  type         String
+  workspaceKey String
+  @@delegate(type)
+}
+```
+
+Save the following as `example.ts`. Set `DATABASE_URL` to the disposable PostgreSQL database. Run `bun example.ts` once, then use `bun example.ts --inspect` to reconnect and verify the persisted models without writing anything.
+
+```ts title="example.ts"
+import { createKyselyAdapter, createZenlev } from '@mwillbanks/zenstack-zenlev'
+import { Kysely, PostgresDialect, sql } from 'kysely'
+import { Pool } from 'pg'
+
+const url = process.env.DATABASE_URL
+if (!url) throw new Error('Set DATABASE_URL to a disposable PostgreSQL database')
+const dialect = () =>
+  new PostgresDialect({
+    pool: new Pool({ connectionString: url, options: '-c search_path=public' }),
+  })
+const database = new Kysely({ dialect: dialect() })
+const zenlev = await createZenlev({
+  cwd: import.meta.dir,
+  env: 'example',
+  adapter: createKyselyAdapter(database, 'postgresql'),
+  dynamicModels: {
+    schema: './schema.zmodel',
+    tableName: '_example_dynamic_models',
+    namespace: 'runtime-models',
+    bases: ['Content'],
+    clientOptions: () => ({ dialect: dialect() }),
+  },
+})
+
+const workspaceKey = 'workspace-a'
+const admin = zenlev.dynamicModels.forActor({ id: 'example-operator', owners: [workspaceKey] })
+const scope = { kind: 'tenant', owner: workspaceKey } as const
+const ticket = { name: 'Ticket', scope } as const
+const article = { name: 'Article', scope } as const
+
+try {
+  if (!process.argv.includes('--inspect')) {
+    // Demo only: provision the static part on an empty database.
+    await sql`CREATE TABLE "Content" (id text PRIMARY KEY, type text NOT NULL, "workspaceKey" text NOT NULL)`.execute(
+      database,
+    )
+    await zenlev.dynamicModels.init()
+
+    await admin
+      .create({ kind: 'standalone', name: ticket.name, owner: workspaceKey })
+      .addField('workspaceKey', { type: 'String' })
+      .addField('subject', { type: 'String' })
+      .addIndex('byWorkspace', { fields: ['workspaceKey'] })
+      .save()
+
+    await admin
+      .fromJSON([
+        {
+          kind: 'delegate',
+          base: 'Content',
+          name: article.name,
+          owner: workspaceKey,
+          fields: { title: { type: 'String' } },
+        },
+      ])
+      .save()
+
+    const result = await zenlev.dynamicModels.sync()
+    if (result.status !== 'ok') throw new Error(JSON.stringify(result.issues))
+
+    await admin.withClient(undefined, async (db) => {
+      await db.getDynamicModel(ticket).create({ data: { workspaceKey, subject: 'First ticket' } })
+      await db.getDynamicModel(article).create({ data: { workspaceKey, title: 'First article' } })
+    })
+  }
+
+  const report = await zenlev.dynamicModels.verify()
+  if (!report.ready) throw new Error(JSON.stringify(report))
+  const rows = await admin.withClient(undefined, async (db) => ({
+    tickets: await db.getDynamicModel(ticket).findMany({ where: { workspaceKey } }),
+    articles: await db.getDynamicModel(article).findMany({ where: { workspaceKey } }),
+    content: await db.content.findMany({ where: { workspaceKey } }),
+  }))
+  console.log(JSON.stringify({ revision: report.revision, rows }, null, 2))
+} finally {
+  await zenlev.close()
+  await database.destroy()
+}
+```
+
+The application owns `database`, which supplies the migration adapter. Returning the fresh dialect from `clientOptions` transfers each runtime pool to Zenlev. Zenlev disconnects those pools when revisions retire and when it closes. Do not return the migration database or an application-shared pool from `clientOptions`.
+
+The example saves the standalone model with the builder and the delegated model from JSON. The worker applies both saved definitions without migration files.
+
+The result shows revision `2`, one ticket, and one article. The `content` query also returns the article with its subtype fields. It does not return the standalone ticket. ZenStack writes the article's inherited `workspaceKey` and discriminator to the base table and its `title` to the child table.
+
+For a real service, separate the migration connection from the data connection. Authenticate the caller before building the actor and derive `workspaceKey` on the server. The example deliberately uses no Access Policies or RLS. See [Permissions and policies](./dynamic-models/permissions) to enable either layer.

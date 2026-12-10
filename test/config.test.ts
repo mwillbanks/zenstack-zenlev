@@ -58,6 +58,50 @@ test('merges package, config and overrides in that order', async () => {
   })
 })
 
+test('preserves dynamic model hooks and nested settings across configuration layers', async () => {
+  await write('package.json', {
+    zenlev: {
+      dynamicModels: {
+        tableName: 'published_models',
+        bases: ['Content'],
+        retention: { table: 'retain' },
+      },
+    },
+  })
+  await write(
+    'zenlev.config.ts',
+    `
+export default {
+  dynamicModels: {
+    relationTargets: '*',
+    clientOptions: () => ({}),
+    postgresRls: { migrate: async () => {} },
+  },
+}`,
+  )
+  const bind = async () => {}
+  const config = await loadProjectConfig({
+    cwd,
+    dynamicModels: {
+      namespace: 'workspace-models',
+      retention: { column: 'retain' },
+      postgresRls: { bind },
+    },
+  } as unknown as ZenlevConfig)
+  expect(config.dynamicModels).toMatchObject({
+    tableName: 'published_models',
+    bases: ['Content'],
+    relationTargets: '*',
+    namespace: 'workspace-models',
+    retention: { table: 'retain', column: 'retain' },
+    clientOptions: expect.any(Function),
+    postgresRls: { migrate: expect.any(Function), bind },
+  })
+  await expect(
+    loadProjectConfig({ cwd, dynamicModels: { postgresRls: [] } } as unknown as ZenlevConfig),
+  ).rejects.toThrow('dynamicModels.postgresRls must be an object')
+})
+
 test('uses Bun for TypeScript and supports an explicit JavaScript config', async () => {
   await write('zenlev.config.ts', 'const env: string = "typed"; export default { env }')
   await write('other.js', 'export default { env: "javascript" }')

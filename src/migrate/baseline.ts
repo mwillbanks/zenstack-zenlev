@@ -1,6 +1,8 @@
 import { resolve } from 'node:path'
 import { sql } from 'kysely'
 import type { CommandContext } from '../engine'
+import { isDynamicNamespace } from '../dynamic/definition'
+import { dynamicCatalogExclusions } from '../dynamic/service'
 import { database } from './execution'
 import { buildGraph, planMigrations } from './graph'
 import { authorMigration, discoverMigrations, verifyMigrationFile } from './files'
@@ -28,8 +30,15 @@ export async function squash(
 ): Promise<SquashResult> {
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
+  const namespace = options.namespace ?? 'default'
+  if (isDynamicNamespace(context.config.dynamicModels, namespace)) {
+    throw new Error('Registry-owned migrations must be managed through dynamicModels')
+  }
   const generate = async (): Promise<SquashResult> => {
     const records = await store.read()
+    if (records.some(({ meta }) => meta.custom?.zenlevDynamic === true)) {
+      throw new Error('Squash cannot archive registry-owned dynamicModels history')
+    }
     const local = await discoverMigrations(context.config.migrationsDir, context.config.hashing)
     const graph = buildGraph(local, records)
     const plan = planMigrations(graph)
@@ -74,7 +83,7 @@ export async function squash(
       context.config.migrationsDir,
       {
         name: options.name ?? 'baseline',
-        namespace: options.namespace ?? 'default',
+        namespace,
         supersedes,
         baseline: { dialect: adapter.dialect, history },
         upBody:
@@ -117,7 +126,12 @@ async function snapshotStatements(
   if (adapter.dialect !== 'sqlite') {
     throw new Error('Pass --snapshot with reviewed SQL statements for ' + adapter.dialect)
   }
-  const excluded = new Set([...tables.map(({ name }) => name), '_prisma_migrations', '_Migration'])
+  const excluded = new Set([
+    ...tables.map(({ name }) => name),
+    ...(await dynamicCatalogExclusions(context)).map(({ name }) => name),
+    '_prisma_migrations',
+    '_Migration',
+  ])
   const { rows } = await sql<{ sql: string; tbl_name: string }>`
     SELECT sql, tbl_name
     FROM main.sqlite_schema

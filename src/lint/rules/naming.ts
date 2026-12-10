@@ -1,4 +1,4 @@
-import type { LintRule } from '../types'
+import type { LintNode, LintRule } from '../types'
 import {
   configuredRule,
   stringList,
@@ -17,9 +17,23 @@ import {
 } from './shared'
 import { singular, plural, template, inflections, namingTemplate } from './inflection'
 
+const allocatedNaming = new Set([
+  'zenlev/naming/table-case',
+  'zenlev/naming/column-case',
+  'zenlev/naming/identifier',
+  'zenlev/naming/table-number',
+  'zenlev/naming/foreign-key',
+  'zenlev/naming/constraint',
+  'zenlev/keys/primary-name',
+])
+
+export function isAllocatedNamingRule(id: string): boolean {
+  return allocatedNaming.has(id)
+}
+
 type Format = 'PascalCase' | 'camelCase' | 'snake_case' | 'kebab-case' | 'UPPER_SNAKE_CASE'
 
-function hasFormat(value: string, format: string): boolean {
+export function hasFormat(value: string, format: string): boolean {
   const patterns: Record<Format, RegExp> = {
     PascalCase: /^[A-Z][A-Za-z0-9]*$/,
     camelCase: /^[a-z][A-Za-z0-9]*$/,
@@ -30,6 +44,27 @@ function hasFormat(value: string, format: string): boolean {
   const pattern = patterns[format as Format]
   if (!pattern) throw new TypeError('Unknown identifier format: ' + format)
   return pattern.test(value)
+}
+
+export function tableNumberName(name: string, config: Record<string, unknown>): string {
+  const form = text(config.form, 'plural')
+  if (form === 'unchanged') return name
+  if (!['singular', 'plural'].includes(form))
+    throw new TypeError('form must be singular, plural, or unchanged')
+  const stem = singular(name, config)
+  return form === 'plural' ? plural(stem, config) : stem
+}
+
+export function foreignColumnNames(node: LintNode, config: Record<string, unknown>) {
+  if (node.columns?.length === 1)
+    return [template(text(config.template, '{targetStem}_id'), node, config)]
+  if (config.composite === 'check' && node.columns?.length === node.targetColumns?.length)
+    return node.targetColumns?.map((column) => singular(node.targetTable!, config) + '_' + column)
+}
+
+export function constraintTemplate(node: LintNode, config: Record<string, unknown>) {
+  const configured = record(config.templates)[node.kind] ?? config.template
+  return configured === undefined ? undefined : template(text(configured), node, config)
 }
 
 function caseRule(kind: string, fallback: Format): LintRule {
@@ -110,11 +145,7 @@ const tableNumber = defineRule('Require configured table inflection.', (context,
   table(node) {
     if (!selected(node, config) || node.action === 'drop') return
     const form = text(config.form, 'plural')
-    if (form === 'unchanged') return
-    if (!['singular', 'plural'].includes(form))
-      throw new TypeError('form must be singular, plural, or unchanged')
-    const stem = singular(node.name, config)
-    const expected = form === 'plural' ? plural(stem, config) : stem
+    const expected = tableNumberName(node.name, config)
     if (node.name !== expected)
       report(context, node, 'Use ' + form + ' table name ' + expected + '.')
   },
@@ -125,21 +156,18 @@ const foreignName = defineRule('Configure foreign key column names.', (context, 
     if (!selected(node, config) || node.action === 'drop') return
     if (!node.targetTable || !node.columns)
       return context.gap('Foreign key naming requires resolved target and columns.', node)
-    if (node.columns.length !== 1) {
-      if (config.composite === 'check') {
-        if (!node.targetColumns || node.targetColumns.length !== node.columns.length)
-          return context.gap('Composite foreign key targets are unavailable.', node)
-        for (let i = 0; i < node.columns.length; i++) {
-          const expected = singular(node.targetTable, config) + '_' + node.targetColumns[i]!
-          if (node.columns[i] !== expected)
-            report(context, node, 'Name foreign key column ' + expected + '.')
-        }
-      }
-      return
+    const composite = node.columns.length !== 1
+    if (composite && config.composite !== 'check') return
+    const expected = foreignColumnNames(node, config)
+    if (!expected) return context.gap('Composite foreign key targets are unavailable.', node)
+    for (const [index, name] of expected.entries()) {
+      if (node.columns[index] !== name)
+        report(
+          context,
+          node,
+          (composite ? 'Name foreign key column ' : 'Name the foreign key column ') + name + '.',
+        )
     }
-    const expected = template(text(config.template, '{targetStem}_id'), node, config)
-    if (node.columns[0] !== expected)
-      report(context, node, 'Name the foreign key column ' + expected + '.')
   },
 }))
 
@@ -155,7 +183,6 @@ const constraintName = defineRule(
         node.action === 'drop'
       )
         return
-      const templates = record(config.templates)
       if (config.explicit !== undefined && typeof config.explicit !== 'boolean')
         throw new TypeError('explicit must be boolean')
       if (typeof config.explicit === 'boolean') {
@@ -175,11 +202,11 @@ const constraintName = defineRule(
               : 'Use the database-generated constraint name.',
           )
       }
-      const configured = templates[node.kind] ?? config.template
+      const configured = record(config.templates)[node.kind] ?? config.template
       if (configured === undefined) return
       if (!node.name || node.nameKnown === false)
         return context.gap('The final generated name is unavailable.', node)
-      const expected = template(text(configured), node, config)
+      const expected = constraintTemplate(node, config)
       if (node.name !== expected)
         report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
     },

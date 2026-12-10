@@ -8,6 +8,7 @@ import type {
   SchemaTable,
 } from './model'
 import type { Warning } from '../types'
+import { tableNameKey } from './catalog/shared'
 import {
   key,
   compare,
@@ -75,6 +76,10 @@ export interface ChangeSetOptions {
   /** Exact qualified table keys approved for removal. This overrides the global decision. */
   readonly dropTables?: readonly string[]
   readonly excludeViews?: boolean
+  /** Tables owned by another schema workflow. Inspect their references without altering them. */
+  readonly preservedTables?: readonly SchemaTable[]
+  /** Registered managed identities, including tables that are currently missing. */
+  readonly ownedTables?: readonly Pick<SchemaTable, 'name' | 'namespace'>[]
 }
 
 function warning(code: Warning['code'], message: string, table: string): Warning {
@@ -116,6 +121,32 @@ export function buildChangeSet(
     !ambiguousNames.has(key(table)) && (!(options.excludeViews ?? true) || !table.isView)
   const oldTables = new Map(from.tables.filter(visible).map((table) => [key(table), table]))
   const newTables = new Map(to.tables.filter(visible).map((table) => [key(table), table]))
+  const preserved = options.preservedTables ?? []
+  const ownedTables = options.ownedTables ?? []
+  const physicalKey = ({ name, namespace }: Pick<SchemaTable, 'name' | 'namespace'>) =>
+    key({ name: tableNameKey(dialect, name), ...(namespace ? { namespace } : {}) })
+  const references = (fk: SchemaForeignKey, table: SchemaTable) =>
+    physicalKey(table) ===
+    physicalKey({
+      name: fk.targetTable,
+      ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
+    })
+  const managedTables = new Map([...preserved, ...ownedTables].map((table) => [key(table), table]))
+  const staticIdentities = new Set([...oldTables.values(), ...newTables.values()].map(physicalKey))
+  for (const [name, table] of managedTables) {
+    if (staticIdentities.has(physicalKey(table))) {
+      blockers.push({
+        code: 'MANAGED_TABLE_OWNERSHIP',
+        table: name,
+        message: 'A dynamic registry owns this table. Change it through the dynamic models API.',
+      })
+    }
+  }
+  const columnKey = (name: string) => tableNameKey(dialect, name)
+  const includesColumn = (columns: readonly string[], name: string) =>
+    columns.some((column) => columnKey(column) === columnKey(name))
+  const sameColumns = (left: readonly string[], right: readonly string[]) =>
+    same(left.map(columnKey), right.map(columnKey))
   const dropping = new Set<string>()
   const add = (
     kind: string,
@@ -166,7 +197,7 @@ export function buildChangeSet(
       )
     return dialect === 'mysql'
       ? compile(
-          tableSchema(db, table).alterTable(table.name).dropIndex(name),
+          sql`ALTER TABLE ${qualified(table)} DROP INDEX ${sql.id(name)}`,
           facts.index(table, index, 'drop'),
         )
       : compile(tableSchema(db, table).dropIndex(name), facts.index(table, index, 'drop'))
@@ -210,16 +241,8 @@ export function buildChangeSet(
   for (const table of [...oldTables.values()].sort((a, b) => compare(key(a), key(b)))) {
     const name = key(table)
     if (newTables.has(name)) continue
-    const referencedBy = [...oldTables.values()]
-      .filter((other) =>
-        other.foreignKeys.some(
-          (fk) =>
-            key({
-              name: fk.targetTable,
-              ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-            }) === name,
-        ),
-      )
+    const referencedBy = [...oldTables.values(), ...preserved]
+      .filter((other) => other.foreignKeys.some((fk) => references(fk, table)))
       .map(key)
       .sort(compare)
     missingTables.push({
@@ -353,9 +376,9 @@ export function buildChangeSet(
       }
       if (!same(old.primaryKey, table.primaryKey))
         block('PRIMARY_KEY_REWRITE', 'Changing the primary key requires an explicit rewrite', name)
-      const oldColumns = new Map(old.columns.map((column) => [column.name, column]))
-      const newColumns = new Map(table.columns.map((column) => [column.name, column]))
-      const removedColumns = old.columns.filter((column) => !newColumns.has(column.name))
+      const oldColumns = new Map(old.columns.map((column) => [columnKey(column.name), column]))
+      const newColumns = new Map(table.columns.map((column) => [columnKey(column.name), column]))
+      const removedColumns = old.columns.filter((column) => !newColumns.has(columnKey(column.name)))
       const desiredForeign = new Set(table.foreignKeys.map(foreignSignature))
       for (const fk of old.foreignKeys) {
         if (!desiredForeign.has(foreignSignature(fk))) {
@@ -375,9 +398,32 @@ export function buildChangeSet(
         }
       }
       const desiredIndexes = new Set(table.indexes.map(indexSignature))
+      const desiredKeys = [
+        table.primaryKey,
+        ...table.indexes.filter(({ unique }) => unique).map(({ columns }) => columns),
+      ]
       for (const index of old.indexes) {
         if (!desiredIndexes.has(indexSignature(index))) {
-          if (!index.name)
+          if (
+            index.unique &&
+            preserved.some((other) =>
+              other.foreignKeys.some((fk) => {
+                if (!references(fk, table)) return false
+                if (dialect === 'postgresql' && fk.referencedIndexId && index.catalogId)
+                  return fk.referencedIndexId === index.catalogId
+                if (dialect === 'postgresql' && fk.referencedIndexName)
+                  return fk.referencedIndexName === indexName(old, index)
+                if (desiredKeys.some((columns) => sameColumns(columns, index.columns))) return false
+                // MySQL requires referenced columns in index order; SQLite folds ASCII names.
+                return dialect === 'mysql'
+                  ? sameColumns(fk.targetColumns, index.columns)
+                  : fk.targetColumns.length === index.columns.length &&
+                      fk.targetColumns.every((column) => includesColumn(index.columns, column))
+              }),
+            )
+          )
+            block('INDEX_DEPENDENCY', 'A managed table references this unique key', name)
+          else if (!index.name)
             block(
               'UNNAMED_INDEX',
               'Removing an unnamed live index requires manual identification',
@@ -394,6 +440,7 @@ export function buildChangeSet(
       }
       for (const column of removedColumns) {
         const retainedTables = [
+          ...preserved,
           ...newTables.values(),
           ...[...oldTables.values()].filter(
             (other) => !newTables.has(key(other)) && !dropping.has(key(other)),
@@ -401,18 +448,14 @@ export function buildChangeSet(
         ]
         const incoming = retainedTables.some((other) =>
           other.foreignKeys.some(
-            (fk) =>
-              key({
-                name: fk.targetTable,
-                ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-              }) === name && fk.targetColumns.includes(column.name),
+            (fk) => references(fk, table) && includesColumn(fk.targetColumns, column.name),
           ),
         )
         if (
           incoming ||
-          table.foreignKeys.some((fk) => fk.columns.includes(column.name)) ||
-          table.primaryKey.includes(column.name) ||
-          table.indexes.some((index) => index.columns.includes(column.name))
+          table.foreignKeys.some((fk) => includesColumn(fk.columns, column.name)) ||
+          includesColumn(table.primaryKey, column.name) ||
+          table.indexes.some((index) => includesColumn(index.columns, column.name))
         ) {
           block(
             'COLUMN_DEPENDENCY',
@@ -424,9 +467,9 @@ export function buildChangeSet(
         }
         if (
           dialect === 'sqlite' &&
-          (old.primaryKey.includes(column.name) ||
-            old.indexes.some((index) => index.columns.includes(column.name)) ||
-            old.foreignKeys.some((fk) => fk.columns.includes(column.name)))
+          (includesColumn(old.primaryKey, column.name) ||
+            old.indexes.some((index) => includesColumn(index.columns, column.name)) ||
+            old.foreignKeys.some((fk) => includesColumn(fk.columns, column.name)))
         ) {
           block(
             'SQLITE_TABLE_REWRITE',
@@ -450,7 +493,7 @@ export function buildChangeSet(
         )
       }
       for (const column of table.columns) {
-        const previous = oldColumns.get(column.name)
+        const previous = oldColumns.get(columnKey(column.name))
         if (!previous) {
           if (
             column.autoIncrement ||
@@ -631,26 +674,14 @@ export function buildChangeSet(
       block('VIEW_DEFINITION', 'Removing a view requires an explicit migration', name)
       continue
     }
-    const preservedIncoming = [...newTables.values()].some((other) =>
-      other.foreignKeys.some(
-        (fk) =>
-          key({
-            name: fk.targetTable,
-            ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-          }) === name,
-      ),
+    const preservedIncoming = [...newTables.values(), ...preserved].some((other) =>
+      other.foreignKeys.some((fk) => references(fk, table)),
     )
     const unmanagedIncoming = [...oldTables.values()].some(
       (other) =>
         !dropping.has(key(other)) &&
         !newTables.has(key(other)) &&
-        other.foreignKeys.some(
-          (fk) =>
-            key({
-              name: fk.targetTable,
-              ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-            }) === name,
-        ),
+        other.foreignKeys.some((fk) => references(fk, table)),
     )
     if (preservedIncoming || unmanagedIncoming) {
       block('DROP_TABLE_DEPENDENCY', 'A preserved table references the selected table drop', name)
@@ -676,6 +707,7 @@ export function buildChangeSet(
       if (!newEnums.has(key(item))) {
         const retained = [
           ...newTables.values(),
+          ...preserved,
           ...[...oldTables.values()].filter(
             (table) => !dropping.has(key(table)) && !newTables.has(key(table)),
           ),
@@ -718,13 +750,7 @@ export function buildChangeSet(
       .filter(
         (other) =>
           other !== name &&
-          oldTables.get(other)!.foreignKeys.some(
-            (fk) =>
-              key({
-                name: fk.targetTable,
-                ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
-              }) === name,
-          ),
+          oldTables.get(other)!.foreignKeys.some((fk) => references(fk, oldTables.get(name)!)),
       )
       .sort(compare)
     for (const child of incoming) visitDrop(child)

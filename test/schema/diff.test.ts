@@ -839,3 +839,129 @@ test.each(['sqlite', 'postgresql', 'mysql'] as const)(
     expect(project(input.nodes)).toEqual(project(parsed.nodes))
   },
 )
+
+test('uses PostgreSQL backing-index identity instead of matching interchangeable key columns', () => {
+  const backing = { name: 'backing', columns: ['a', 'b'], unique: true, catalogId: '101' }
+  const later = { name: 'later', columns: ['b', 'a'], unique: true, catalogId: '102' }
+  const parent = table('parents', {
+    columns: [column('a'), column('b')],
+    primaryKey: [],
+    indexes: [backing, later],
+  })
+  const child = table('children', {
+    foreignKeys: [{ ...foreign, targetColumns: ['a', 'b'], referencedIndexId: '101' }],
+  })
+  const safe = diff(
+    model('postgresql', [parent]),
+    model('postgresql', [{ ...parent, indexes: [backing] }]),
+    { preservedTables: [child] },
+  )
+  expect(safe.blockers).toEqual([])
+  expect(sqlOf(safe)).toContain('drop index "later"')
+  const unsafe = diff(
+    model('postgresql', [parent]),
+    model('postgresql', [{ ...parent, indexes: [later] }]),
+    { preservedTables: [child] },
+  )
+  expect(unsafe.blockers.map(({ code }) => code)).toContain('INDEX_DEPENDENCY')
+  expect(sqlOf(unsafe)).not.toContain('drop index "backing"')
+  // A remaining primary key with the same columns does not replace the live backing index.
+  const constrained = {
+    ...parent,
+    primaryKey: ['a', 'b'],
+    indexes: [{ ...backing, constraint: true }],
+  }
+  expect(
+    diff(
+      model('postgresql', [constrained]),
+      model('postgresql', [{ ...constrained, indexes: [] }]),
+      { preservedTables: [child] },
+    ).blockers.map(({ code }) => code),
+  ).toContain('INDEX_DEPENDENCY')
+})
+
+test('folds SQLite ASCII column identities for incoming and local dependency checks', () => {
+  const parent = table('Parent', { columns: [column(), column('Value')] })
+  const child = table('Child', {
+    foreignKeys: [{ ...foreign, targetTable: 'pArEnT', targetColumns: ['vAlUe'] }],
+  })
+  const incoming = diff(model('sqlite', [parent]), model('sqlite', [table('Parent')]), {
+    preservedTables: [child],
+  })
+  expect(incoming.blockers.map(({ code }) => code)).toContain('COLUMN_DEPENDENCY')
+  for (const constraints of [
+    { primaryKey: ['vAlUe'] },
+    { indexes: [{ name: 'value_idx', columns: ['vAlUe'], unique: false }] },
+    { foreignKeys: [{ ...foreign, columns: ['vAlUe'] }] },
+  ]) {
+    const before = { ...parent, ...constraints }
+    const after = { ...before, columns: [column()] }
+    expect(
+      diff(model('sqlite', [before]), model('sqlite', [after])).blockers.map(({ code }) => code),
+    ).toContain('COLUMN_DEPENDENCY')
+    expect(
+      diff(model('sqlite', [before]), model('sqlite', [table('Parent')])).blockers.map(
+        ({ code }) => code,
+      ),
+    ).toContain('SQLITE_TABLE_REWRITE')
+  }
+  const casingOnly = { ...parent, columns: [column(), column('value')] }
+  expect(diff(model('sqlite', [parent]), model('sqlite', [casingOnly])).operations).toEqual([])
+})
+
+test('orders SQLite drops and detects cycles through ASCII-folded foreign targets', () => {
+  const parent = table('AParent')
+  const child = table('ZChild', { foreignKeys: [{ ...foreign, targetTable: 'aparent' }] })
+  const options = { dropMissingTables: 'apply' as const }
+  expect(
+    diff(model('sqlite', [parent, child]), model(), options).operations.map(({ table }) => table),
+  ).toEqual(['ZChild', 'AParent'])
+  const cycle = { ...parent, foreignKeys: [{ ...foreign, targetTable: 'zchild' }] }
+  expect(
+    diff(model('sqlite', [cycle, child]), model(), options).blockers.map(({ code }) => code),
+  ).toContain('SQLITE_DROP_CYCLE')
+})
+
+test('uses referenced PostgreSQL index names for static schema-to-schema sources without catalog IDs', () => {
+  const backing = { name: 'backing', columns: ['a', 'b'], unique: true }
+  const later = { name: 'later', columns: ['b', 'a'], unique: true }
+  const parent = table('parents', {
+    namespace: 'app',
+    columns: [column('a'), column('b')],
+    primaryKey: [],
+    indexes: [backing, later],
+  })
+  const child = table('dynamic_child', {
+    foreignKeys: [
+      {
+        ...foreign,
+        targetNamespace: 'app',
+        targetColumns: ['a', 'b'],
+        referencedIndexId: '101',
+        referencedIndexName: 'backing',
+      },
+    ],
+  })
+  const safe = diff(
+    model('postgresql', [parent]),
+    model('postgresql', [{ ...parent, indexes: [backing] }]),
+    { preservedTables: [child] },
+  )
+  expect(safe.blockers).toEqual([])
+  expect(sqlOf(safe)).toContain('drop index "app"."later"')
+  const unsafe = diff(
+    model('postgresql', [parent]),
+    model('postgresql', [{ ...parent, indexes: [later] }]),
+    { preservedTables: [child] },
+  )
+  expect(unsafe.blockers.map(({ code }) => code)).toContain('INDEX_DEPENDENCY')
+  const otherNamespace = {
+    ...child,
+    foreignKeys: child.foreignKeys.map((fk) => ({ ...fk, targetNamespace: 'other' })),
+  }
+  expect(
+    diff(model('postgresql', [parent]), model('postgresql', [{ ...parent, indexes: [later] }]), {
+      preservedTables: [otherNamespace],
+    }).blockers,
+  ).toEqual([])
+})

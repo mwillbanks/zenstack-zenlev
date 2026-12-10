@@ -36,6 +36,8 @@ interface RuleGroup {
 
 export interface LintBatch extends LintInput {
   readonly context?: readonly LintNode[]
+  readonly includeRule?: (id: string) => boolean
+  readonly includeObjectKind?: true
 }
 
 const severity = new Set(['off', 'warn', 'error'])
@@ -73,7 +75,7 @@ function selector(entry: LintSelector, cwd: string): (node: LintNode) => boolean
     (!files ||
       (!!node.source &&
         files.some((glob) => glob.match(relativeSource(cwd, node.source!).path)))) &&
-    (!identities || identities.some((glob) => glob.match(identity(node)))) &&
+    (!identities || identities.some((glob) => glob.match(lintIdentity(node)))) &&
     (!entry.kinds || entry.kinds.includes(node.kind)) &&
     (!entry.origins || entry.origins.includes(node.origin)) &&
     (!entry.dialects || (!!node.dialect && entry.dialects.includes(node.dialect)))
@@ -83,7 +85,7 @@ function relativeSource(cwd: string, source: LintSource): LintSource {
   return isAbsolute(source.path) ? { ...source, path: relative(cwd, source.path) } : source
 }
 
-function identity(node: LintNode): string {
+export function lintIdentity(node: LintNode): string {
   if (node.identity) return node.identity
   const tableName = node.table === node.name ? undefined : node.table
   return (
@@ -100,6 +102,7 @@ function fingerprint(
   objectId: string,
   fileHash?: string,
   gapMessage?: string,
+  objectKind?: LintNode['kind'],
 ): string {
   return createHash('sha256')
     .update(
@@ -113,6 +116,7 @@ function fingerprint(
         ruleId,
         objectId,
         ...(gapMessage === undefined ? [] : ['coverage', gapMessage]),
+        ...(objectKind === undefined ? [] : ['kind', objectKind]),
       ]),
     )
     .digest('hex')
@@ -262,11 +266,25 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
     exceptionKeys.add(key)
   }
 
-  return async (
+  const run = async (
     batches: readonly LintBatch[],
     options: LintOptions = {},
     files = 0,
   ): Promise<LintResult> => evaluate(groups, batches, cwd, exceptions, options, files)
+  return Object.assign(run, {
+    requiredOptionsFor(id: string, node: LintNode): unknown {
+      const group = groups.find((group) => group.id === id)
+      if (!group) return
+      const setting = effectiveSetting(group, node)
+      if (setting.severity === 'error') return setting.options[0] ?? {}
+    },
+  })
+}
+
+function effectiveSetting(group: RuleGroup, node: LintNode): Setting {
+  let setting = group.setting
+  for (const entry of group.selectors) if (entry.match(node)) setting = entry.setting
+  return setting
 }
 
 async function evaluate(
@@ -314,11 +332,12 @@ async function evaluate(
         'zenlev/coverage',
       )
 
-    for (const { id, rule, setting, selectors } of groups) {
+    for (const group of groups) {
+      const { id, rule } = group
+      if (batch.includeRule && !batch.includeRule(id)) continue
       const partitions = new Map<Setting, LintNode[]>()
       for (const node of nodes) {
-        let effective = setting
-        for (const entry of selectors) if (entry.match(node)) effective = entry.setting
+        const effective = effectiveSetting(group, node)
         if (effective.severity === 'off') continue
         const partition = partitions.get(effective) ?? []
         partition.push(node)
@@ -353,7 +372,12 @@ async function evaluate(
               {
                 message: id + ': ' + message,
                 ...(target?.source ? { source: relativeSource(cwd, target.source) } : {}),
-                ...(node ? { identity: identity(node) } : {}),
+                ...(node
+                  ? {
+                      identity: lintIdentity(node),
+                      ...(batch.includeObjectKind ? { objectKind: node.kind } : {}),
+                    }
+                  : {}),
               },
               id,
             )
@@ -364,10 +388,11 @@ async function evaluate(
           if (Object.hasOwn(visitors, '*')) visitors['*']?.(node)
         }
         for (const { node, message } of pending) {
-          const objectId = identity(node)
+          const objectId = lintIdentity(node)
           const source = node.source && relativeSource(cwd, node.source)
           const sourceHash = source ? await fileHash(source) : undefined
-          const key = source && fingerprint(source, id, objectId, sourceHash)
+          const objectKind = batch.includeObjectKind ? node.kind : undefined
+          const key = source && fingerprint(source, id, objectId, sourceHash, undefined, objectKind)
           const matching = exceptions.filter(
             (entry) =>
               entry.ruleId === id &&
@@ -384,6 +409,7 @@ async function evaluate(
             message,
             identity: objectId,
             severity: effective.severity as 'warn' | 'error',
+            ...(objectKind === undefined ? {} : { objectKind }),
             ...(source ? { source } : {}),
             ...(key ? { fingerprint: key } : {}),
           })
@@ -397,6 +423,7 @@ async function evaluate(
       item.source?.line.toString().padStart(12, '0') ?? '',
       item.source?.column.toString().padStart(12, '0') ?? '',
       item.identity ?? '',
+      item.objectKind ?? '',
       item.message,
     ].join('\u0000')
   const findings = unique(
@@ -405,13 +432,21 @@ async function evaluate(
   )
   const coverage: LintCoverageGap[] = []
   for (const gap of unique(gaps, (item) => order(item) + '\u0000' + item.ruleId)) {
-    const { source, ruleId, message } = gap
+    const { source, ruleId, message, objectKind } = gap
     const objectId = gap.identity ?? ''
     const sourceHash = source ? await fileHash(source) : undefined
     const key = source
-      ? fingerprint(source, ruleId, objectId, sourceHash, message)
+      ? fingerprint(source, ruleId, objectId, sourceHash, message, objectKind)
       : createHash('sha256')
-          .update(JSON.stringify(['coverage-without-source', ruleId, objectId, message]))
+          .update(
+            JSON.stringify([
+              'coverage-without-source',
+              ruleId,
+              objectId,
+              message,
+              ...(objectKind === undefined ? [] : ['kind', objectKind]),
+            ]),
+          )
           .digest('hex')
     const matching = exceptions.filter(
       (entry) =>

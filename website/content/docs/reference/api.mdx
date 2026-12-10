@@ -31,6 +31,8 @@ try {
 
 The real apply rebuilds its plan under the ledger lock. The preview is a review point for the deployment.
 
+`migrate.apply()` is also the shared programmatic migration API. It applies checked-in migration files in the selected environment. Dynamic model revisions use the same environment and ledger, but remain staged until explicitly applied through `dynamicModels`; an ordinary deployment apply does not run them.
+
 `close()` waits for in-flight command work and disposes factory-owned resources once. A supplied client stays under the caller's ownership.
 
 ## Command methods
@@ -114,3 +116,5 @@ The adapter uses the supplied Kysely instance. Declare the database dialect expl
 Use the context builders inside handlers so transactional work and ledger transitions share the configured transaction boundary.
 
 See [Namespaces and environments](./guides/namespaces) for selection and routing, and [Plugins and telemetry](./reference/plugins-telemetry) for extension points.
+
+See [Dynamic Models](./dynamic-models) for the opt-in runtime registration API. Use `zenlev.dynamicModels.sync()` to deploy saved database definitions without migration files, or `zenlev.dynamicModels.push()` to explicitly recreate eligible missing active tables. This repair records an empty replacement and then reconciles saved work, including removals. Use `zenlev.dynamicModels.verify()` to check the registry, ledger, and active storage without applying changes.

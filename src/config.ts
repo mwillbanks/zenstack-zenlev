@@ -2,9 +2,18 @@ import { stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ClientFactory, HashAlgorithm, ZenlevConfig } from './types'
+import { validateDynamicConfig } from './dynamic/definition'
 
 const configNames = ['zenlev.config.ts', 'zenlev.config.js', 'zenlev.config.json']
-const nested = ['store', 'namespaces', 'diff', 'hashing', 'telemetry', 'lint'] as const
+const nested = [
+  'store',
+  'namespaces',
+  'diff',
+  'hashing',
+  'telemetry',
+  'lint',
+  'dynamicModels',
+] as const
 const connectionKeys = ['adapter', 'client', 'createClient', 'clientModule'] as const
 const algorithms: readonly HashAlgorithm[] = ['sha256', 'sha512', 'sha1', 'md5']
 
@@ -63,6 +72,18 @@ function merge(base: Layer, override: Layer): Layer {
     const low = object(base[group] ?? {}, group)
     const high = object(override[group] ?? {}, group)
     merged[group] = { ...low, ...high }
+    if (group === 'dynamicModels') {
+      for (const setting of ['postgresRls', 'retention'] as const) {
+        if (low[setting] === undefined && high[setting] === undefined) continue
+        merged[group] = {
+          ...object(merged[group], group),
+          [setting]: {
+            ...object(low[setting] ?? {}, 'dynamicModels.' + setting),
+            ...object(high[setting] ?? {}, 'dynamicModels.' + setting),
+          },
+        }
+      }
+    }
     if (group === 'lint' && (low.rules !== undefined || high.rules !== undefined)) {
       merged[group] = {
         ...low,
@@ -144,6 +165,7 @@ export async function loadProjectConfig(
   const dedicated = dedicatedPath ? await dedicatedLayer(dedicatedPath) : {}
   const combined = merge(merge(fromPackage, dedicated), { ...overrides })
   validate(combined)
+  validateDynamicConfig(combined.dynamicModels as ZenlevConfig['dynamicModels'])
   if (
     options.loadClientModule !== false &&
     !(options.lintCatalogConnection && (combined.lint as ZenlevConfig['lint'])?.catalog?.connect) &&

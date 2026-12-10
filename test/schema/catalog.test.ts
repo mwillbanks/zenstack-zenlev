@@ -187,3 +187,40 @@ test.each([
   expect(literalDefault(source)).toEqual({ kind: 'sql', sql: source })
   expect(literalDefault(source)).not.toEqual({ kind: 'literal', value: 9007199254740992 })
 })
+
+test('retains PostgreSQL referenced and backing index identities for live dependency checks', async () => {
+  const db = database('postgresql', (query) => {
+    if (query.includes('FROM pg_catalog.pg_constraint c LEFT')) {
+      expect(query).toContain('NULLIF(c.conindid, 0)::text AS index_id')
+      return [
+        {
+          name: 'foreign',
+          kind: 'f',
+          columns: ['parent_id'],
+          target: 'parents',
+          target_namespace: 'app',
+          target_columns: ['id'],
+          index_id: '201',
+          index_name: 'parents_key',
+          is_deferrable: false,
+        },
+        { name: 'unique', kind: 'u', columns: ['id'], index_id: '202', is_deferrable: false },
+      ]
+    }
+    if (query.includes('FROM pg_catalog.pg_index')) {
+      expect(query).toContain('i.indexrelid::text AS index_id')
+      return [
+        { name: 'extra', columns: ['parent_id'], index_id: '203', is_unique: true, complex: false },
+      ]
+    }
+    return []
+  })
+  const unsupported: SchemaDiagnostic[] = []
+  const live = await postgresTable(db, { name: 'items', key: '100', isView: false }, unsupported)
+  expect(unsupported).toEqual([])
+  expect(live.foreignKeys[0]).toMatchObject({
+    referencedIndexId: '201',
+    referencedIndexName: 'parents_key',
+  })
+  expect(live.indexes).toMatchObject([{ catalogId: '202', constraint: true }, { catalogId: '203' }])
+})

@@ -14,6 +14,7 @@ export interface LintGap {
   readonly message: string
   readonly source?: LintSource | undefined
   readonly identity?: string | undefined
+  readonly objectKind?: string | undefined
 }
 
 export interface LintNode {

@@ -1,5 +1,6 @@
 import { unlink } from 'node:fs/promises'
 import type { CommandContext } from '../engine'
+import { isDynamicNamespace } from '../dynamic/definition'
 import { buildGraph, type GraphNode } from './graph'
 import {
   authorMigration,
@@ -181,7 +182,16 @@ export async function prepareAuthoring(
   for (const id of [...(options.dependsOn ?? []), ...(options.supersedes ?? [])]) {
     if (!graph.nodes.has(id)) throw new Error('Unknown migration: ' + id)
   }
+  if (options.supersedes?.some((id) => graph.nodes.get(id)?.meta.custom?.zenlevDynamic === true)) {
+    throw new Error('A file migration cannot supersede registry-owned history')
+  }
   return (identity) => {
+    if (
+      identity.custom?.zenlevDynamic === true ||
+      isDynamicNamespace(context.config.dynamicModels, identity.namespace)
+    ) {
+      throw new Error('Registry-owned migrations must be managed through dynamicModels')
+    }
     buildGraph([...local, identity], records)
   }
 }

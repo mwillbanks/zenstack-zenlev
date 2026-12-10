@@ -4,10 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { Kysely } from 'kysely'
-import { createKyselyAdapter, createZenlev, definePlugin, lintPlugin } from '../../src'
-import { authorMigration } from '../../src/migrate/files'
-import type { PluginApi, WriteProject } from '../../src/plugins'
-import { createBunSqliteDialect } from '../fixtures/sqlite'
+import { createKyselyAdapter, createZenlev, definePlugin, lintPlugin } from '../../../src'
+import { authorMigration } from '../../../src/migrate/files'
+import type { PluginApi, WriteProject } from '../../../src/plugins'
+import { createBunSqliteDialect } from '../../fixtures/sqlite'
 
 let cwd: string
 let sqlite: Database
@@ -414,7 +414,7 @@ test('schema push supplies ordered facts and anchors diagnostics to generated st
             source: {
               meta: { messages: {} },
               create: () => ({
-                table(node: import('../../src/lint/types').LintNode) {
+                table(node: import('../../../src/lint/types').LintNode) {
                   sources.push(node.source)
                 },
               }),

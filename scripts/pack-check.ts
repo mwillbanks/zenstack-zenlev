@@ -74,6 +74,14 @@ assert(
   'Run bun run build before pack:check',
 )
 
+// Qualify the packed archive against the same ZenStack release as the frozen workspace.
+const zenStackVersions: Record<string, string> = {}
+for (const name of Object.keys(manifest.peerDependencies)) {
+  if (!name.startsWith('@zenstackhq/')) continue
+  const { version } = await Bun.file(resolve(root, 'node_modules', name, 'package.json')).json()
+  zenStackVersions[name] = version
+}
+
 async function run(command: string[], cwd: string, expectFailure = false): Promise<string> {
   const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -160,7 +168,7 @@ try {
       dependencies: {
         [untrustedName]: 'file:' + untrusted,
         [manifest.name]: 'file:' + archivePath,
-        '@zenstackhq/orm': manifest.devDependencies['@zenstackhq/orm'],
+        ...zenStackVersions,
         kysely: manifest.devDependencies.kysely,
         ...Object.fromEntries(
           Object.values(sqlParsers).map((name) => [name, manifest.devDependencies[name]]),
@@ -247,6 +255,61 @@ assert.deepEqual(standalone.coverage.gaps, [])
     'migrations/a12345678901234567890123_create_items.ts':
       "import type { MigrationCtx, MigrationMeta } from '@mwillbanks/zenstack-zenlev'\nexport const meta = {\n  id: 'a12345678901234567890123',\n  name: 'create_items',\n  namespace: 'default',\n  createdAt: '2026-11-21T12:00:00.000Z',\n} satisfies MigrationMeta\nexport async function up(ctx: MigrationCtx) {\n  await ctx.db.schema.createTable('Item')\n    .addColumn('id', 'integer', (column) => column.primaryKey())\n    .addColumn('value', 'text', (column) => column.notNull())\n    .execute()\n}\n",
   }
+  await Bun.write(
+    resolve(consumer, 'dynamic.zmodel'),
+    `
+datasource db { provider = "sqlite" }
+model Item { id Int @id value String }
+`,
+  )
+  await Bun.write(
+    resolve(consumer, 'dynamic-consumer.ts'),
+    `
+import assert from 'node:assert/strict'
+import { createZenlev, type DynamicModelJSON, type DynamicModelKey, type DynamicModelSpec } from '@mwillbanks/zenstack-zenlev'
+import { createClient } from './db'
+
+const owned = createClient()
+const zenlev = await createZenlev({
+  cwd: import.meta.dir,
+  client: owned.client,
+  dynamicModels: {
+    schema: './dynamic.zmodel',
+    tableName: '_packed_models',
+    namespace: 'packed-dynamic',
+    clientOptions: () => ({ dialect: createClient().client.$options.dialect }),
+  },
+})
+const key: DynamicModelKey = { name: 'Ticket', scope: { kind: 'shared' } }
+const spec = { kind: 'standalone', fields: { title: { type: 'String' } } } satisfies DynamicModelSpec
+try {
+  const admin = zenlev.dynamicModels.forActor({ id: 'packed', shared: true })
+  await zenlev.dynamicModels.init()
+  const plan = await admin.createDynamicModel(key, spec)
+  assert.equal(plan.namespace, 'packed-dynamic')
+  assert.equal((await admin.status()).definitions.length, 0)
+  assert.equal((await admin.apply(plan)).status, 'ok')
+  const item = await admin.withClient(undefined, (db) => db.getDynamicModel(key).create({ data: { title: 'packed dynamic' } }))
+  await assert.rejects(() => admin.updateDynamicModel(key, spec), /unchanged/)
+  const deletionResult = await admin.drop({ name: key.name }, { retention: { table: 'retain' } }).apply()
+  assert.equal(deletionResult.status, 'ok')
+  const deletion = deletionResult.applied[0]!
+  const models = [{ kind: 'standalone', name: 'Replacement', fields: spec.fields }] satisfies readonly DynamicModelJSON[]
+  await admin.fromJSON(models).save()
+  const batch = await zenlev.dynamicModels.sync()
+  assert.equal(batch.status, 'ok')
+  assert.equal(batch.applied.length, 1)
+  const archive = deletion.changes.find(({ archive }) => archive)?.archive
+  assert(archive)
+  const rows = await owned.client.$qbRaw.selectFrom(archive as never).selectAll().execute()
+  assert.deepEqual(rows, [item])
+  assert.equal((await zenlev.migrate.status({ namespace: ['packed-dynamic'] })).length, 3)
+} finally {
+  await zenlev.close()
+  await owned.dispose()
+}
+`,
+  )
   for (const [path, content] of Object.entries(fixtureSources)) {
     await Bun.write(resolve(consumer, path), content)
   }
@@ -420,7 +483,10 @@ assert.deepEqual(standalone.coverage.gaps, [])
   const optionalConsumer = resolve(temporary, 'without-optional-peers')
   const requiredPeers = Object.entries(manifest.peerDependencies)
     .filter(([name]) => !manifest.peerDependenciesMeta[name]?.optional)
-    .map(([name, range]) => [name, manifest.devDependencies[name] ?? range])
+    .map(([name, range]) => [
+      name,
+      zenStackVersions[name] ?? manifest.devDependencies[name] ?? range,
+    ])
   await mkdir(optionalConsumer)
   await Bun.write(
     resolve(optionalConsumer, 'package.json'),
@@ -526,6 +592,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
     baseline.result.migrations.map(({ id }) => id),
     [squash.result.migration.id],
   )
+  await run([process.execPath, 'dynamic-consumer.ts'], consumer)
 
   if (options.values.output !== undefined) {
     const output = resolve(options.values.output)
@@ -533,7 +600,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
     await copyFile(archivePath, resolve(output, archive.filename))
   }
   console.log(
-    'Packed package passed versioned skills, static trust controls, typed API, SQLite, and both aliases',
+    'Packed package passed versioned skills, static trust controls, typed API, SQLite dynamic models, and both aliases',
   )
 } finally {
   await rm(temporary, { recursive: true, force: true })
