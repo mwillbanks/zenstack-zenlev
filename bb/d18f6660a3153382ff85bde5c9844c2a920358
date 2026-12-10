@@ -1,0 +1,16 @@
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/better-auth-setup.md
+  h_0d88d2d82561a7 83-89,115,123-129,131
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/policies.md
+  h_0d88d2d82561a7 59-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bbd18f6660a3153382ff85bde5c9844c2a920358",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
