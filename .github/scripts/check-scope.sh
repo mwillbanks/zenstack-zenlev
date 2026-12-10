@@ -41,6 +41,9 @@ git diff --no-renames --name-only -z "$base" "$head" -- | {
         package=true ;;
       website/content/docs/guides/_skills/*)
         skills=true ;;
+      website/content/docs/guides/testing.mdx)
+        package=true
+        website=true ;;
       scripts/skills.ts|test/skills.test.ts|package.json|bun.lock|.gitignore)
         skills=true
         package=true ;;

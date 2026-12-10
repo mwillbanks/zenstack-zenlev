@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ZenStackClient } from '@zenstackhq/orm'
 import { PolicyPlugin } from '@zenstackhq/plugin-policy'
-import { sql } from 'kysely'
+import { Kysely, sql } from 'kysely'
 import { compileDynamicSchema } from '../../../src/dynamic/schema'
 import type { ZenStackClientLike } from '../../../src/database'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
@@ -34,6 +34,7 @@ async function fixture(backend: Backend, tableLedger = false) {
   let failSeed = false
   let denySeed = false
   let seeds = 0
+  let swapClient: Kysely<unknown> | undefined
   try {
     await Bun.write(
       resolve(cwd, 'schema.zmodel'),
@@ -95,6 +96,9 @@ export async function up(ctx) {
           dialect,
           ...(purpose === 'test' ? { plugins: [new PolicyPlugin()] } : {}),
         })
+        // Borrowed-driver wrapper over the same pool for a second connection;
+        // never destroyed (the suite owns the pool), just dropped on close.
+        if (purpose === 'test') swapClient = new Kysely<unknown>({ dialect })
         return { client, dispose: () => client.$disconnect() }
       },
       async seed(client) {
@@ -105,6 +109,9 @@ export async function up(ctx) {
     })
     return {
       suite,
+      get swap() {
+        return swapClient
+      },
       seeds: () => seeds,
       rejectSeed: () => {
         failSeed = true
@@ -113,6 +120,7 @@ export async function up(ctx) {
         denySeed = true
       },
       async close() {
+        swapClient = undefined
         try {
           await suite.close()
         } finally {
@@ -499,3 +507,98 @@ test('rollback refuses missing interactive transactions and does not hide rollba
     await context.close()
   }
 })
+
+// physicalQuery bypasses the ZenStack executor by design, so hooks cannot
+// stage this race; PG's lock queue is the barrier. PGlite's single lease
+// cannot host a second locker, so this needs a native PostgreSQL pool.
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'postgresql reset rejects when concurrent DDL changes the target identity under its lock',
+  async () => {
+    const context = await fixture('postgresql')
+    const lockHeld = Promise.withResolvers<void>()
+    const allowSwap = Promise.withResolvers<void>()
+    let swapping: Promise<void> | undefined
+    let resetting: Promise<void> | undefined
+    try {
+      const database = await context.suite.open()
+      const swap = context.swap
+      if (!swap) throw new Error('fixture did not expose a swap client')
+      await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(database.client.$qbRaw)
+      const { rows: oidRows } = await sql<{ oid: number }>`
+        SELECT 'public.children'::regclass::oid AS oid`.execute(swap)
+      const oldOid = Number(oidRows[0]!.oid)
+      swapping = swap.transaction().execute(async (trx) => {
+        await sql`LOCK TABLE public.children IN ACCESS EXCLUSIVE MODE`.execute(trx)
+        lockHeld.resolve()
+        await allowSwap.promise
+        await sql`ALTER TABLE public.children RENAME TO children_pre_reset`.execute(trx)
+        await sql`CREATE TABLE public.children (id integer PRIMARY KEY, "itemId" integer NOT NULL REFERENCES items(id))`.execute(
+          trx,
+        )
+        await sql`INSERT INTO public.children VALUES (99, 1)`.execute(trx)
+      })
+      await Promise.race([lockHeld.promise, swapping])
+      resetting = database.reset({ tables: [{ schema: 'public', name: 'children' }] })
+      let resetError: unknown
+      let resetSettled = false
+      void resetting.then(
+        () => {
+          resetSettled = true
+        },
+        (error: unknown) => {
+          resetSettled = true
+          resetError = error
+        },
+      )
+      const deadline = Date.now() + 5000
+      let queued = false
+      while (!queued) {
+        if (resetSettled) throw resetError ?? new Error('reset settled before queueing its lock')
+        const { rows } = await sql<{ queued: boolean }>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE locktype = 'relation' AND relation = ${oldOid}::oid
+              AND mode = 'AccessExclusiveLock' AND NOT granted
+          ) AS queued`.execute(swap)
+        queued = rows[0]!.queued
+        if (queued) break
+        if (Date.now() >= deadline)
+          throw new Error('reset did not queue an AccessExclusiveLock on the old children OID')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      allowSwap.resolve()
+      const error = await resetting.catch((caught: unknown) => caught)
+      await swapping
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toBe(
+        'Test reset cannot truncate a table whose identity changed',
+      )
+      expect(context.seeds()).toBe(1)
+      expect(
+        (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(swap)).rows,
+      ).toEqual([{ id: 99, itemId: 1 }])
+      expect(
+        (await sql`SELECT id, "itemId" FROM public.children_pre_reset ORDER BY id`.execute(swap))
+          .rows,
+      ).toEqual([{ id: 1, itemId: 1 }])
+      expect(
+        (await sql`SELECT id, value FROM public.items ORDER BY id`.execute(swap)).rows,
+      ).toEqual([{ id: 1, value: 'seed' }])
+    } finally {
+      allowSwap.resolve()
+      await Promise.allSettled(
+        [swapping, resetting].filter((pending): pending is Promise<void> => pending !== undefined),
+      )
+      const swap = context.swap
+      if (swap) {
+        await Promise.allSettled([
+          sql`DROP TABLE IF EXISTS public.children`.execute(swap),
+          sql`DROP TABLE IF EXISTS public.children_pre_reset`.execute(swap),
+        ])
+      }
+      await context.close()
+    }
+  },
+  // Poll deadline below is 5s after provisioning; stay ahead of Bun's 5s default.
+  15_000,
+)
