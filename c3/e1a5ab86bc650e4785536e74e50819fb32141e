@@ -1,0 +1,89 @@
+src/testing/isolation.ts
+  s_92577ae741f711::t_401a5ab02a578b 39,45-48,89-90,92,94-96,98-103,106,109,126-128,133
+src/testing/suite.ts
+  s_92577ae741f711::t_ced5be0e69d436 6,63,139,142-151,191,193,196,204,207-208,211,215,225,229,234,241,301,304-305
+website/content/docs/reference/api.mdx
+  s_92577ae741f711::t_0b01efd8fd431d 70
+test/schema/diff.test.ts
+  s_92577ae741f711::t_64246904fa3806 171,180-184
+  s_92577ae741f711::t_6b7381e1b16d24 5,198-199,201
+  s_92577ae741f711::t_1cd06ae7992c6c 190-193
+  s_92577ae741f711::t_030f85b7863793 174-176,194-197,208-218
+  s_92577ae741f711::t_eb60b66f6c1a0d 172-173,177-179,185-189,200,202-207,219-221
+test/testing/suite.test.ts
+  s_92577ae741f711::t_72f56ee309346c 5,243-251,261-345
+  s_92577ae741f711::t_4fb15178bdd822 252-256,260
+  s_92577ae741f711::t_4e8d55f0910f3f 257-259
+  s_92577ae741f711::t_49762872db5524 346
+test/testing/mock.test.ts
+  s_92577ae741f711::t_2c21764f964b97 37-38,50-55
+  s_92577ae741f711::t_401a5ab02a578b 39-49
+test/integration/testing/isolation.test.ts
+  s_92577ae741f711::t_2c21764f964b97 108-110,232-250,349,353,392-440
+  s_92577ae741f711::t_327338b63b7203 350-352,370-372
+  s_92577ae741f711::t_0d357c477a8d55 388
+  s_92577ae741f711::t_ef1057f186633f 389-391
+src/schema/diff/comparison.ts
+  s_92577ae741f711::t_2ed3854380a562 18-25
+test/integration/testing/bootstrap.test.ts
+  s_92577ae741f711::t_1cd06ae7992c6c 161-167
+  s_92577ae741f711::t_eb60b66f6c1a0d 125-128,130-142,146,150-152,170-179,191-192
+  s_92577ae741f711::t_a9ae4c74733622 143-145,147-149,180-190
+  s_92577ae741f711::t_6b7381e1b16d24 129
+  s_92577ae741f711::t_e3cd4f78f48a1c 153-160,168-169
+test/integration/testing/pglite-backend.test.ts
+  s_92577ae741f711::t_47e1a21e8bc48a 44-47,51-61,123-125,128,130-136,196-202
+  s_92577ae741f711::t_030f85b7863793 126-127,129,246
+  s_92577ae741f711::t_50147c8aed0110 1-2,4,36-43,48-50,111,114-122,137-147,150,155-159,162-163,168,193-195,203-206,227-245
+  s_92577ae741f711::t_d00dc72ee376e9 247-249
+test/integration/testing/native-suite.test.ts
+  s_92577ae741f711::t_2c21764f964b97 205
+test/integration/testing/native-backends.test.ts
+  s_92577ae741f711::t_5e8daae4dc3d4b 184
+src/testing/backends/pglite.ts
+  s_92577ae741f711::t_47e1a21e8bc48a 30-34
+  s_92577ae741f711::t_ced5be0e69d436 2,19
+website/content/docs/guides/testing.mdx
+  s_92577ae741f711::t_29dce8892635f9 212,214,220,230-245,251
+  s_92577ae741f711::t_0b01efd8fd431d 108-109,116-120,128,146-150,173,184-188,198,258
+src/testing/backends/errors.ts
+  s_92577ae741f711::t_ced5be0e69d436 1-9
+test/integration/testing/sqlite.test.ts
+  s_92577ae741f711::t_ef1057f186633f 179-181
+  s_92577ae741f711::t_0d357c477a8d55 143,172-178,182-187,189
+  s_92577ae741f711::t_7b114cd9c63d89 188,190
+  s_92577ae741f711::t_04f986fc76aa95 191-196
+src/schema/diff.ts
+  s_92577ae741f711::t_e3cd4f78f48a1c 138-148
+  s_92577ae741f711::t_6b7381e1b16d24 149-157
+  s_92577ae741f711::t_0ed3dea602328b 19-20,135,137,266,330,400,469,555,706,735
+  s_92577ae741f711::t_9dd47db56b4ca2 136
+src/testing/backends/sqlite.ts
+  s_92577ae741f711::t_ced5be0e69d436 4,37-39,45
+  s_92577ae741f711::t_4fb15178bdd822 40-44
+src/testing/backends/native.ts
+  s_92577ae741f711::t_4fb15178bdd822 92-96
+  s_92577ae741f711::t_ced5be0e69d436 2
+src/testing/bootstrap.ts
+  s_92577ae741f711::t_e8ece002547c79 2,78-80,82,103-110,145
+src/testing/mock.ts
+  s_92577ae741f711::t_31b739026a4350 164,167
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  s_92577ae741f711::t_60b4bbc3e61c31 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c3e1a5ab86bc650e4785536e74e50819fb32141e",
+  "prompts": {},
+  "sessions": {
+    "s_92577ae741f711": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26187-6c75-7ba1-a6a5-287385f78269",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
