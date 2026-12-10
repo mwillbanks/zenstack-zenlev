@@ -124,7 +124,7 @@ bun run intent list
 bun run intent load '@mwillbanks/zenstack-zenlev#zenlev-setup'
 ```
 
-Use a Zenlev release that includes `skills/`. Intent loads guidance from the installed version. The eight skills cover setup, database linting, migration authoring, multi-tenancy, deployment planning, schema diffing, plugin authoring, and recovery. [Agent Skills installation and allowlist examples](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/agent-skills)
+Use a Zenlev release that includes `skills/`. Intent loads guidance from the installed version. The nine skills cover setup, database linting, migration authoring, multi-tenancy, deployment planning, schema diffing, plugin authoring, recovery, and testing. Use `zenlev-testing` to build test databases from ZModel or migrations, or to use typed mocks without a database. [ZenStack testing guide](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/testing). [Agent Skills installation and allowlist examples](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/agent-skills)
 
 ## Moving from Prisma Migrate
 

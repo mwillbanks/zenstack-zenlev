@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ### Added
 
+- Add typed ZenStack mocks and isolated SQLite, PGlite, PostgreSQL, and MySQL test suites that bootstrap from ZModel or replay Zenlev migrations.
 - Ship the multi-tenancy Agent Skill through TanStack Intent. It covers the better-auth adapter, RLS-backed tenant isolation with scoped clients, access-control policies, and an RLS configuration checker.
 - Implement Dynamic Models allowing standalone and delegated runtime models through Zenlev's programmatic migration engine.
 
