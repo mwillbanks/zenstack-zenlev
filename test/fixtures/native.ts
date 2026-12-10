@@ -107,15 +107,30 @@ export function createNativeProvisioner(
   async function close(): Promise<void> {
     if (closed) return
     closed = true
-    const results = await Promise.allSettled([
-      ...targets.map(async (target) => {
+    // Sequential: disposeTarget queries through the admin pool, so destroying
+    // that pool concurrently can strand the DROP (and vice versa). Each step
+    // still runs when an earlier one fails; the first failure is rethrown.
+    const failures: unknown[] = []
+    for (const target of targets) {
+      try {
         await target.release()
-        if (!target.dropped) await target.disposeTarget()
-      }),
-      admin.destroy(),
-    ])
-    const failure = results.find((result) => result.status === 'rejected')
-    if (failure) throw (failure as PromiseRejectedResult).reason
+      } catch (error) {
+        failures.push(error)
+      }
+      if (!target.dropped) {
+        try {
+          await target.disposeTarget()
+        } catch (error) {
+          failures.push(error)
+        }
+      }
+    }
+    try {
+      await admin.destroy()
+    } catch (error) {
+      failures.push(error)
+    }
+    if (failures.length) throw failures[0]
   }
 
   return { admin, targets, provision, close }
