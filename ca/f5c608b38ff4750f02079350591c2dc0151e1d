@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_782dfba9e7e2ac::t_05e5b1fa2dd6d4 9-12
+website/content/docs/releases/index.mdx
+  s_782dfba9e7e2ac::t_d4efdab9e12551 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "caf5c608b38ff4750f02079350591c2dc0151e1d",
+  "prompts": {},
+  "sessions": {
+    "s_782dfba9e7e2ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26166-ff21-71f1-b0e0-2730e125db6c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
