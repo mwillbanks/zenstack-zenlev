@@ -1,0 +1,66 @@
+website/content/docs/reference/api.mdx
+  s_92577ae741f711::t_2b46625ee84e0a 68
+test/config.test.ts
+  s_92577ae741f711::t_596b6277b12496 4,172-206
+  s_92577ae741f711::t_7b0484a94e1577 207
+test/integration/testing/bootstrap.test.ts
+  s_92577ae741f711::t_2b46625ee84e0a 300
+src/testing/bootstrap.ts
+  s_92577ae741f711::t_e2226eaf1b7fe2 35-36
+test/testing/suite.test.ts
+  s_92577ae741f711::t_3178bc129a475a 31-33,146-147,151,172-175,177-189
+  s_92577ae741f711::t_67c7157329a974 164-171,176
+  s_92577ae741f711::t_2ee228fedd5aa6 190
+src/dynamic/service.ts
+  s_92577ae741f711::t_de40a2ec1edcdb 50,219-227
+src/dynamic/schema.ts
+  s_92577ae741f711::t_de40a2ec1edcdb 109,112-113,117-130
+src/testing/backends/postgresql.ts
+  s_92577ae741f711::t_79ffa031b9ee0b 23-45,94-113,115-118,122
+  s_92577ae741f711::t_5f3d7a236548c7 87,91
+  s_92577ae741f711::t_f8b9fc214b0aa0 47,51,53,55,57,59,61,63,65,67,69,71,73,75,77,79,81,83,114
+  s_92577ae741f711::t_f0c92c62746f9a 46,48-50,52,54,56,58,60,62,64,66,68,70,72,74,76,78,80,82,84-86,88-90,92-93
+  s_92577ae741f711::t_f36c0ed14f6d1e 12-22,119-120
+test/integration/dynamic-models.test.ts
+  s_92577ae741f711::t_2b46625ee84e0a 1674-1677,1679-1681
+test/integration/testing/native-backends.test.ts
+  s_92577ae741f711::t_79ffa031b9ee0b 207,291-303
+  s_92577ae741f711::t_2b46625ee84e0a 32-34
+  s_92577ae741f711::t_5f3d7a236548c7 274-278
+  s_92577ae741f711::t_f0c92c62746f9a 279,287-290
+  s_92577ae741f711::t_f36c0ed14f6d1e 280-286,340-343
+  s_92577ae741f711::t_6ad07e035f89ef 215-273,333-339,344-355
+  s_92577ae741f711::t_2e1a2167e21a4a 356
+CHANGELOG.md
+  s_92577ae741f711::t_5e41b7228423a5 11
+src/config.ts
+  s_92577ae741f711::t_598e854c8f5786 228-231
+src/testing/backends/pglite.ts
+  s_92577ae741f711::t_89b0f1986d461e 8-12
+src/testing/suite.ts
+  s_92577ae741f711::t_cab4b80a924fbd 166
+test/integration/testing/native-suite.test.ts
+  s_92577ae741f711::t_e03944a1b084c3 151-153
+test/integration/testing/sqlite.test.ts
+  s_92577ae741f711::t_36f9966d09079b 99,112,115-122
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  s_92577ae741f711::t_7adb3c1e59ef70 58-60
+website/content/docs/guides/testing.mdx
+  s_92577ae741f711::t_f159acff680b95 73-74,241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e72fa93b5677211d30b73455cae99182a2b697eb",
+  "prompts": {},
+  "sessions": {
+    "s_92577ae741f711": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26187-6c75-7ba1-a6a5-287385f78269",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
