@@ -1,0 +1,22 @@
+test/zenstack/organization-scope.test.ts
+  h_0d88d2d82561a7 172-187,191-195
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/better-auth-setup.md
+  h_0d88d2d82561a7 107-122
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/policies.md
+  h_0d88d2d82561a7 25-27,33,42-44,57-59
+website/content/docs/guides/_skills/zenlev-multi-tenancy/references/rls-and-fallback.md
+  h_0d88d2d82561a7 118-120,171-186,188-193,195,223,252-256
+website/content/docs/guides/_skills/zenlev-multi-tenancy/scripts/check-rls.ts
+  h_0d88d2d82561a7 114,121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc4633d1d23988ab815a568e1d6ce9047e79a922",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
