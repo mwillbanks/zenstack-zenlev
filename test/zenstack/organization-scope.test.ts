@@ -100,7 +100,7 @@ describe('withOrganizationScope scoped HOF', () => {
   })
 
   test('forces organizationId onto create and createMany, and the tenant filter onto bulk mutations', async () => {
-    const scoped = fixture.client.$use(Hof.withOrganizationScope(schema, 'org-a'))
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
 
     const created = await scoped.todo.create({ data: { id: 1, title: 'one' } })
     expect(created.organizationId).toBe('org-a')
@@ -124,7 +124,7 @@ describe('withOrganizationScope scoped HOF', () => {
   })
 
   test('rejects a tenant change and a nested tenant-bearing write on create', async () => {
-    const scoped = fixture.client.$use(Hof.withOrganizationScope(schema, 'org-a'))
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
 
     await expectThrow(
       scoped.todo.create({ data: { id: 1, title: 'one', organizationId: 'org-b' } }),
@@ -132,13 +132,19 @@ describe('withOrganizationScope scoped HOF', () => {
     )
 
     await expectThrow(
-      scoped.todo.create({ data: { id: 1, title: 'one', todo: { create: { title: 'child' } } } }),
+      scoped.todo.create({
+        data: {
+          id: 1,
+          title: 'one',
+          todo: { connectOrCreate: { where: { id: 1 }, create: { title: 'child' } } },
+        },
+      }),
       'nested tenant-bearing write',
     )
   })
 
   test('rejects unique-keyed operations instead of silently passing them through', async () => {
-    const scoped = fixture.client.$use(Hof.withOrganizationScope(schema, 'org-a'))
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
 
     await expectThrow(scoped.todo.findUnique({ where: { id: 1 } }), 'findUnique is not supported')
     await expectThrow(
@@ -149,7 +155,7 @@ describe('withOrganizationScope scoped HOF', () => {
   })
 
   test('rejects a tenant change in bulk update data', async () => {
-    const scoped = fixture.client.$use(Hof.withOrganizationScope(schema, 'org-a'))
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
     await scoped.todo.create({ data: { id: 1, title: 'one' } })
 
     await expectThrow(
@@ -158,8 +164,23 @@ describe('withOrganizationScope scoped HOF', () => {
     )
   })
 
+  test('rejects a missing organization scope', () => {
+    expect(() => Hof.withOrganizationScope(undefined, ['Todo'])).toThrow('organizationId')
+    expect(() => Hof.withOrganizationScope('', ['Todo'])).toThrow('organizationId')
+  })
+
+  test('rejects relation includes on unscoped models', async () => {
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
+    // The test schema has no relation, so the include is cast — the HOF must still
+    // reject the query before the ORM sees it.
+    await expectThrow(
+      scoped.account.findMany({ include: { todos: true } } as never),
+      'not a tenant-bearing model',
+    )
+  })
+
   test('leaves non-tenant models untouched', async () => {
-    const scoped = fixture.client.$use(Hof.withOrganizationScope(schema, 'org-a'))
+    const scoped = fixture.client.$use(Hof.withOrganizationScope('org-a', ['Todo']))
     const created = await scoped.account.create({ data: { id: 1, label: 'plain' } })
     expect(created.label).toBe('plain')
   })

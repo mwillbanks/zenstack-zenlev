@@ -132,9 +132,7 @@ async function main(): Promise<void> {
         }
         const [first, second] = rule
         if (typeof first !== 'string') {
-          throw new Error(
-            'zenlev/postgres/rls rule must be ["severity", options] with exactly two entries.',
-          )
+          throw new Error('zenlev/postgres/rls severity must be a string.')
         }
         severity = first
         if (!isObject(second)) {

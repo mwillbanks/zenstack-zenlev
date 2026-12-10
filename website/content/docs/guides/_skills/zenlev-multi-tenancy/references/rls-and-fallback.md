@@ -23,16 +23,6 @@ ALTER TABLE "Todo" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Todo" FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON "Todo" TO app_user
-  USING (organization_id::text = current_setting('app.organization_id'))
-  WITH CHECK (organization_id::text = current_setting('app.organization_id'));
-```
-
-User-level restriction must be inside the tenant boundary — PostgreSQL ORs
-permissive policies, so a standalone `user_id` predicate would OR-leak across
-tenants:
-
-```sql
-CREATE POLICY user_isolation ON "Todo" TO app_user
   USING (
     organization_id::text = current_setting('app.organization_id')
     AND user_id::text = current_setting('app.user_id')
@@ -43,17 +33,23 @@ CREATE POLICY user_isolation ON "Todo" TO app_user
   );
 ```
 
-Admins and platform/management tenants bypass RLS by design — give the policy an
-explicit platform branch keyed on its own setting, never a blanket bypass:
+The tenant and user predicates live in ONE policy. PostgreSQL ORs permissive policies,
+so a separate tenant-only policy would admit every row in the organization — even
+rows for other users.
+
+Admins and platform/management tenants bypass RLS by design — extend the policy with
+an explicit platform branch keyed on its own setting, never a blanket bypass:
 
 ```sql
-CREATE POLICY tenant_isolation ON "Todo" TO app_user
+ALTER POLICY tenant_isolation ON "Todo" TO app_user
   USING (
-    organization_id::text = current_setting('app.organization_id')
+    (organization_id::text = current_setting('app.organization_id')
+      AND user_id::text = current_setting('app.user_id'))
     OR current_setting('app.platform', true) = 'true'
   )
   WITH CHECK (
-    organization_id::text = current_setting('app.organization_id')
+    (organization_id::text = current_setting('app.organization_id')
+      AND user_id::text = current_setting('app.user_id'))
     OR current_setting('app.platform', true) = 'true'
   );
 ```
@@ -117,18 +113,34 @@ cached in the singleton.
 For databases without RLS (or background processes that cannot carry auth), wrap the
 core client in a `with*` HOF that isolates the context without `$setAuth`.
 
-The scoped HOF is only meaningful for tenant-bearing models: a model is treated as
-tenant-scoped when it has an `organizationId` column. Models without the column pass
-through untouched — the plugin never injects a filter the schema does not support.
+The scoped HOF is only meaningful for tenant-bearing models: pass the list of tenant
+model names (the models with an `organizationId` column). Models without the column
+are rejected — a scope-A query such as `organization.findMany({ include: { todos: true } })`
+would otherwise return organization B and its todos, because ZenStack does not invoke
+this hook for the included tenant rows.
 
 ```ts
 import { definePlugin } from '@zenstackhq/orm'
+
+const NESTED_WRITE_OPS = [
+  'create',
+  'createMany',
+  'connectOrCreate',
+  'update',
+  'updateMany',
+  'upsert',
+  'delete',
+  'deleteMany',
+  'connect',
+  'disconnect',
+  'set',
+]
 
 function assertNoNestedTenantWrite(data, operation) {
   for (const [key, value] of Object.entries(data ?? {})) {
     if (value && typeof value === 'object') {
       const child = value as Record<string, unknown>
-      if (child.create !== undefined || child.createMany !== undefined) {
+      if (NESTED_WRITE_OPS.some((op) => child[op] !== undefined)) {
         throw new Error(
           `${operation}: nested tenant-bearing write via "${key}" is not allowed through the scoped HOF; ` +
             'write the parent and children separately or use the RLS path',
@@ -148,36 +160,40 @@ function assertTenantData(data, organizationId, operation) {
   }
 }
 
-export function withOrganizationScope(schema, organizationId) {
-  // The onQuery hook receives the model name — read the schema to detect tenant models.
-  const isTenantModel = (model) =>
-    Object.values(schema.models?.[model]?.fields ?? {}).some(
-      (f) => (f as { name?: string })?.name === 'organizationId',
-    )
-
-  return definePlugin(schema, {
+export function withOrganizationScope(organizationId, tenantModels) {
+  if (organizationId === undefined || organizationId === null || organizationId === '') {
+    throw new Error('withOrganizationScope requires a non-empty organizationId')
+  }
+  const tenants = new Set(tenantModels)
+  return definePlugin({
     id: 'organization-scope',
     onQuery: async ({ model, operation, args, proceed }) => {
-      // Non-tenant models are not scoped.
-      if (!isTenantModel(model)) return proceed(args)
+      // Tenant-bearing relations are never scoped — reject them rather than leak.
+      if (!tenants.has(model)) {
+        const a = args as Record<string, any>
+        if (a.include !== undefined) {
+          throw new Error(
+            `${model} is not a tenant-bearing model; relation includes are not scoped by the HOF — ` +
+              'use the RLS path for nested queries',
+          )
+        }
+        return proceed(args)
+      }
 
       const a = { ...args } as Record<string, any>
 
       switch (operation) {
-        case 'create': {
-          assertNoNestedTenantWrite(a.data, operation)
-          assertTenantData(a.data, organizationId, operation)
-          a.data = { ...a.data, organizationId }
-          break
-        }
-        case 'createMany': {
+        case 'create':
+        case 'createMany':
+        case 'createManyAndReturn': {
           // createMany has no where clause — force the tenant onto each row's data.
-          const rows = Array.isArray(a.data) ? a.data : [a.data]
-          a.data = rows.map((row) => {
+          const rows = operation === 'create' ? [a.data] : Array.isArray(a.data) ? a.data : [a.data]
+          const scoped = rows.map((row) => {
             assertNoNestedTenantWrite(row, operation)
             assertTenantData(row, organizationId, operation)
             return { ...row, organizationId }
           })
+          a.data = operation === 'create' ? scoped[0] : scoped
           break
         }
         case 'findUnique':
@@ -205,22 +221,23 @@ export function withOrganizationScope(schema, organizationId) {
   })
 }
 
-export function withOrganization(core, schema, organizationId, work) {
-  const scoped = core.$use(withOrganizationScope(schema, organizationId))
+export function withOrganization(core, tenantModels, organizationId, work) {
+  const scoped = core.$use(withOrganizationScope(organizationId, tenantModels))
   return scoped.$transaction((tx) => work(tx))
 }
 ```
 
 The scoped client is derived from the core client — it never opens a second
 connection. `withOrganization`/`withTenant`/`withUser` exist for background/batch work
-where `$setAuth` would be inappropriate. The `schema` argument is the same schema the
-core client was built from.
+where `$setAuth` would be inappropriate. The `tenantModels` argument is the list of
+model names with an `organizationId` column.
 
 Limits of the minimal implementation: the HOF forces the tenant filter only on
 tenant-bearing models and only where the operation supports it. Unique-keyed
 operations (`findUnique`/`findUniqueOrThrow`/`update`/`upsert`/`delete`) are rejected —
 a unique where clause cannot take a tenant filter. Nested tenant-bearing child writes
 are rejected — the plugin never rewrites a child's `organizationId` to the scope.
-`createMany` forces `organizationId` onto each row's `data` since it has no `where`.
-It still does not constrain raw SQL or `$qb`-level queries — those still need explicit
-filters or the RLS path.
+`createMany`/`createManyAndReturn` force `organizationId` onto each row's `data` since
+they have no `where`. Relation includes on unscoped models are rejected rather than
+silently leaking. It still does not constrain raw SQL or `$qb`-level queries — those
+still need explicit filters or the RLS path.

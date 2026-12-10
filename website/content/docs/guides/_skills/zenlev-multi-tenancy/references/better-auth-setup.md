@@ -7,7 +7,7 @@ Use the ZenStack adapter so better-auth talks to the same ORM the app uses:
 ```ts
 import { betterAuth } from 'better-auth'
 import { zenstackAdapter } from '@zenstackhq/better-auth'
-import { db } from './db' // the core client — better-auth writes to its own tables, not tenant data
+import { db } from './db' // the core client — the adapter bypasses policies; better-auth enforces its own membership checks
 
 export const auth = betterAuth({
   database: zenstackAdapter(db, { provider: 'postgresql' }),
@@ -100,14 +100,15 @@ export async function userContextFromRequest(headers: Headers) {
     }
   }
 
-  // Pass the captured organizationId explicitly so org id and role come from
-  // the same organization — reading the active organization again would race
-  // a concurrent active-organization switch.
-  const org = await auth.api.getFullOrganization({
+  // Pass the captured organizationId explicitly so the role comes from the same
+  // organization — reading the active organization again would race a concurrent
+  // active-organization switch. getActiveMemberRole returns the caller's role
+  // directly, without the membershipLimit slice getFullOrganization can truncate.
+  const roleData = await auth.api.getActiveMemberRole({
     query: { organizationId },
     headers,
   })
-  const organizationRole = org?.members.find((m) => m.userId === session.userId)?.role ?? null
+  const organizationRole = roleData?.role ?? null
 
   return {
     userId: session.userId,
@@ -118,12 +119,18 @@ export async function userContextFromRequest(headers: Headers) {
 
 // Per request: build the auth-scoped client from the session — never cache it.
 // Build it from the policy-enabled client so Access Policies enforce scoping.
+// For RLS-backed work, run it through $withRLSScope so the transaction-local RLS
+// context is set — a plain $setAuth client never sets it.
 export async function authenticatedDb(headers: Headers) {
   const userContext = await userContextFromRequest(headers)
   if (!userContext) return null
   const policy = withPolicy() // core + PolicyPlugin (+ RLS plugin), kept in the singleton
   return policy.$setAuth(userContext)
 }
+
+// For RLS-backed work, run tenant queries through $withRLSScope — a plain
+// $setAuth client never sets the transaction-local RLS context. Use the
+// withTenantRequest wrapper from references/rls-and-fallback.md.
 ```
 
 `authenticatedDb` builds the request client from `withPolicy()` — the policy-enabled

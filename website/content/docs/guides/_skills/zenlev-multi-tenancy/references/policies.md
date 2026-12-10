@@ -34,6 +34,8 @@ model Todo {
 
   @@deny ('all', auth().organizationId == null || organizationId == null || auth().organizationId != organizationId)
   @@allow ('all', auth().userId == ownerId || auth().organizationRole == 'owner' || auth().organizationRole == 'admin')
+  @@allow ('post-update', auth().organizationId == organizationId && before().organizationId == organizationId)
+  @@deny ('post-update', before().organizationId != organizationId)
 }
 ```
 
@@ -45,8 +47,13 @@ The null checks are required:
 organizationId` evaluates to NULL for such a row, which would not deny it. The
   explicit check closes the gap.
 
-The `@default(auth().organizationId)` also yields NULL for an org-less request — the
-denial above is the only correct outcome there.
+The post-update rules are not optional: without a post-update check, an authorized
+user can update an A row's `organizationId` to B and the row silently transfers
+tenants. Include the post-update allow/deny pair with the model example.
+
+The `@default(auth().organizationId)` is a `DEFAULT_EXPRESSION` — Zenlev's diff
+migration workflow reports it and requires an explicit migration for it. Document
+that step in the migration plan rather than expecting the generated diff to cover it.
 
 ## Querying
 
@@ -57,9 +64,10 @@ the `sql` tag) bypasses access control entirely — never use it for tenant data
 ## Post-update rules
 
 Conditions that must hold after an update — use `before()` for the pre-update entity.
-A deny-only post-update rule is not enough: when any post-update rule exists, at
-least one `@@allow` must evaluate true for the update to succeed. `@@allow ('all', ...)`
-does **not** satisfy the post-update check — add an explicit post-update allow:
+The plugin starts a post-update check as allowed (`true`) and then applies the
+`@@deny` rules — a deny-only post-update rule blocks matching rows and lets the rest
+through. Add an explicit `@@allow ('post-update', ...)` when you need a positive
+post-update condition, for example to require the tenant to stay fixed:
 
 ```
 @@allow ('post-update', auth().organizationId == organizationId && before().organizationId == organizationId)
@@ -68,7 +76,8 @@ does **not** satisfy the post-update check — add an explicit post-update allow
 
 With a nullable `auth().organizationId`, `auth().organizationId == organizationId` is
 FALSE for an org-less request, so the allow never fires there — the update is denied,
-which is correct.
+which is correct. Note that the `zenlev/zenstack/policies` lint rule's `postUpdate: true`
+requires an explicit post-update policy — an `all` allow does not satisfy it.
 
 ## Field-level policies
 
