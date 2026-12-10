@@ -138,19 +138,49 @@ export function createZenStackMock<const S extends SchemaDef>(options: {
     }
   }
 
+  // Members probed by JS/tooling (thenables, JSON, inspection) read as absent
+  // instead of throwing; unsupported $-members stay strict (see tests).
+  const probeMembers = new Set(['toJSON', 'catch', 'finally', 'inspect'])
+  const operationNames = [...operations] as string[]
+
   function delegateProxy(delegate: string): object {
     let proxy = delegateProxies.get(delegate)
     if (proxy) return proxy
-    proxy = new Proxy(Object.create(null) as object, {
-      get(_target, operation) {
-        if (typeof operation !== 'string' || operation === 'then') return undefined
-        return async (args: unknown) => {
+    const operationFns = new Map<string, (args: unknown) => Promise<unknown>>()
+    function operationFn(operation: string): (args: unknown) => Promise<unknown> {
+      let fn = operationFns.get(operation)
+      if (!fn) {
+        fn = async (args: unknown) => {
           const target = state(delegate, operation)
           target.calls.push({ args })
           if (!target.script) {
             throw new Error('Unconfigured mock operation: ' + delegate + '.' + operation)
           }
           return target.script(args)
+        }
+        operationFns.set(operation, fn)
+      }
+      return fn
+    }
+    proxy = new Proxy(Object.create(null) as object, {
+      get(_target, operation) {
+        if (typeof operation !== 'string' || operation === 'then' || probeMembers.has(operation))
+          return undefined
+        return operationFn(operation)
+      },
+      has(_target, operation) {
+        return typeof operation === 'string' && supported.has(operation)
+      },
+      ownKeys() {
+        return [...operationNames]
+      },
+      getOwnPropertyDescriptor(_target, operation) {
+        if (typeof operation !== 'string' || !supported.has(operation)) return undefined
+        return {
+          value: operationFn(operation),
+          writable: true,
+          enumerable: true,
+          configurable: true,
         }
       },
     })
@@ -159,24 +189,46 @@ export function createZenStackMock<const S extends SchemaDef>(options: {
   }
 
   function clientProxy(transaction: boolean): ClientContract<S> {
+    const transactionFn = async (run: unknown) => {
+      if (!transactions || transaction) {
+        throw new Error('Mock callback transaction is not enabled')
+      }
+      if (typeof run !== 'function') {
+        throw new TypeError('Mock transactions require a callback')
+      }
+      return run(clientProxy(true) as ZenStackTransactionClient<ClientContract<S>>)
+    }
+    function clientMember(member: string): unknown {
+      if (member === '$schema') return options.schema
+      if (delegates.has(member)) return delegateProxy(member)
+      if (member === 'then' || probeMembers.has(member)) return undefined
+      if (member === '$transaction') return transactionFn
+      throw new Error('Unsupported mock client member: ' + member)
+    }
     return new Proxy(Object.create(null) as object, {
       get(_target, member) {
         if (typeof member !== 'string') return undefined
-        if (member === '$schema') return options.schema
-        if (delegates.has(member)) return delegateProxy(member)
-        if (member === 'then') return undefined
-        if (member === '$transaction') {
-          return async (run: unknown) => {
-            if (!transactions || transaction) {
-              throw new Error('Mock callback transaction is not enabled')
-            }
-            if (typeof run !== 'function') {
-              throw new TypeError('Mock transactions require a callback')
-            }
-            return run(clientProxy(true) as ZenStackTransactionClient<ClientContract<S>>)
-          }
+        return clientMember(member)
+      },
+      has(_target, member) {
+        return (
+          typeof member === 'string' &&
+          (member === '$schema' || member === '$transaction' || delegates.has(member))
+        )
+      },
+      ownKeys() {
+        return ['$schema', '$transaction', ...delegates.keys()]
+      },
+      getOwnPropertyDescriptor(_target, member) {
+        if (typeof member !== 'string') return undefined
+        if (member !== '$schema' && member !== '$transaction' && !delegates.has(member))
+          return undefined
+        return {
+          value: clientMember(member),
+          writable: true,
+          enumerable: true,
+          configurable: true,
         }
-        throw new Error('Unsupported mock client member: ' + member)
       },
     }) as ClientContract<S>
   }

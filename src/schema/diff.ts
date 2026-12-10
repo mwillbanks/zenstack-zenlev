@@ -8,7 +8,7 @@ import type {
   SchemaTable,
 } from './model'
 import type { Warning } from '../types'
-import { tableNameKey } from './catalog/shared'
+import { columnNameKey, tableNameKey } from './catalog/shared'
 import {
   key,
   compare,
@@ -131,21 +131,29 @@ export function buildChangeSet(
       name: fk.targetTable,
       ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
     })
-  const managedTables = new Map([...preserved, ...ownedTables].map((table) => [key(table), table]))
+  const managedTables = new Map(
+    [...preserved, ...ownedTables].map((table) => [physicalKey(table), table]),
+  )
   const oldPhysicalTables = new Map(
     [...oldTables.values()].map((table) => [physicalKey(table), table]),
   )
-  const newPhysicalTables = new Set<string>()
-  for (const table of newTables.values()) {
-    const physical = physicalKey(table)
-    if (newPhysicalTables.has(physical))
-      blockers.push({
-        code: 'DUPLICATE_TABLE',
-        table: key(table),
-        message: 'Multiple desired tables resolve to the same physical identity.',
-      })
-    newPhysicalTables.add(physical)
+  const detectDuplicates = (tables: Iterable<SchemaTable>, message: string) => {
+    const seen = new Set<string>()
+    for (const table of tables) {
+      const physical = physicalKey(table)
+      if (seen.has(physical)) blockers.push({ code: 'DUPLICATE_TABLE', table: key(table), message })
+      seen.add(physical)
+    }
+    return seen
   }
+  detectDuplicates(
+    oldTables.values(),
+    'Multiple existing tables resolve to the same physical identity.',
+  )
+  const newPhysicalTables = detectDuplicates(
+    newTables.values(),
+    'Multiple desired tables resolve to the same physical identity.',
+  )
   const foreignSignature = (fk: SchemaForeignKey) =>
     foreignIdentity({
       ...fk,
@@ -156,16 +164,16 @@ export function buildChangeSet(
   const indexSignature = (index: SchemaIndex) =>
     indexIdentity({ ...index, columns: index.columns.map(columnKey) })
   const staticIdentities = new Set([...oldTables.values(), ...newTables.values()].map(physicalKey))
-  for (const [name, table] of managedTables) {
+  for (const table of managedTables.values()) {
     if (staticIdentities.has(physicalKey(table))) {
       blockers.push({
         code: 'MANAGED_TABLE_OWNERSHIP',
-        table: name,
+        table: key(table),
         message: 'A dynamic registry owns this table. Change it through the dynamic models API.',
       })
     }
   }
-  const columnKey = (name: string) => tableNameKey(dialect, name)
+  const columnKey = (name: string) => columnNameKey(dialect, name)
   const includesColumn = (columns: readonly string[], name: string) =>
     columns.some((column) => columnKey(column) === columnKey(name))
   const sameColumns = (left: readonly string[], right: readonly string[]) =>
@@ -333,26 +341,19 @@ export function buildChangeSet(
         let builder: CreateTableBuilder<string, string> = tableSchema(db, table).createTable(
           table.name,
         )
+        const isInlinePk = (column: SchemaColumn) =>
+          dialect === 'sqlite' &&
+          column.autoIncrement &&
+          table.primaryKey.length === 1 &&
+          columnKey(table.primaryKey[0]!) === columnKey(column.name)
         for (const column of table.columns) {
-          const inline =
-            dialect === 'sqlite' &&
-            column.autoIncrement &&
-            table.primaryKey.length === 1 &&
-            table.primaryKey[0] === column.name
           builder = builder.addColumn(
             column.name,
             typeExpression(column),
-            configureColumn(column, inline),
+            configureColumn(column, isInlinePk(column)),
           )
         }
-        const inlinePrimary =
-          dialect === 'sqlite' &&
-          table.columns.some(
-            (column) =>
-              column.autoIncrement &&
-              table.primaryKey.length === 1 &&
-              table.primaryKey[0] === column.name,
-          )
+        const inlinePrimary = table.columns.some(isInlinePk)
         if (table.primaryKey.length && !inlinePrimary) {
           builder = builder.addPrimaryKeyConstraint(
             table.primaryKeyName ?? constraint(table, 'pk', table.primaryKey),

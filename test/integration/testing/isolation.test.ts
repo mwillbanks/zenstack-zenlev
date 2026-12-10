@@ -1,17 +1,14 @@
 import { expect, test } from 'bun:test'
-import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ZenStackClient } from '@zenstackhq/orm'
 import { PolicyPlugin } from '@zenstackhq/plugin-policy'
-import { Kysely, MysqlDialect, PostgresDialect, sql } from 'kysely'
-import { createPool } from 'mysql2'
-import { Pool } from 'pg'
+import { sql } from 'kysely'
 import { compileDynamicSchema } from '../../../src/dynamic/schema'
 import type { ZenStackClientLike } from '../../../src/database'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
 import { createTestIsolation } from '../../../src/testing/isolation'
-import type { ProvisionedMysql } from '../../../src/testing/backends/mysql'
+import { createNativeProvisioner } from '../../fixtures/native'
 
 const endpoints = {
   postgresql: process.env.ZENLEV_TEST_POSTGRES_URL,
@@ -19,40 +16,13 @@ const endpoints = {
 }
 type Backend = 'sqlite' | 'pglite' | 'postgresql' | 'mysql'
 
-async function provisioner(backend: 'postgresql' | 'mysql') {
-  const input = endpoints[backend]!
-  const admin = new Kysely<unknown>({
-    dialect:
-      backend === 'postgresql'
-        ? new PostgresDialect({ pool: new Pool({ connectionString: input }) })
-        : new MysqlDialect({ pool: createPool({ uri: input }) }),
+function provisioner(backend: 'postgresql' | 'mysql') {
+  const native = createNativeProvisioner(backend, endpoints[backend]!, {
+    prefix: 'zenlev_isolation_',
   })
   return {
-    async provision(): Promise<ProvisionedMysql> {
-      const name = 'zenlev_isolation_' + randomUUID().replaceAll('-', '')
-      await sql`CREATE DATABASE ${sql.id(name)}`.execute(admin)
-      const url = new URL(input)
-      url.pathname = '/' + name
-      const pool =
-        backend === 'postgresql'
-          ? new Pool({ connectionString: url.href })
-          : createPool({ uri: url.href })
-      return {
-        databaseName: name,
-        dialect:
-          backend === 'postgresql'
-            ? new PostgresDialect({ pool: pool as Pool })
-            : new MysqlDialect({ pool: pool as ReturnType<typeof createPool> }),
-        async release() {
-          if (backend === 'postgresql') await (pool as Pool).end()
-          else await (pool as ReturnType<typeof createPool>).promise().end()
-        },
-        async disposeTarget() {
-          await sql`DROP DATABASE ${sql.id(name)}`.execute(admin)
-        },
-      }
-    },
-    close: () => admin.destroy(),
+    provision: native.provision,
+    close: native.close,
   }
 }
 
@@ -184,7 +154,7 @@ for (const backend of ['sqlite', 'pglite', 'postgresql', 'mysql'] as const) {
             expect(await client.item!.count()).toBe(2)
             await expect(
               Promise.resolve(client.item!.create({ data: { value: 'blocked' } })),
-            ).rejects.toThrow()
+            ).rejects.toThrow('rejected by access policies')
             return value
           }),
         ).toBe(value)
@@ -264,7 +234,9 @@ for (const backend of ['pglite', 'postgresql'] as const) {
         const before = await sql`SELECT * FROM history.ledger`.execute(client.$qbRaw)
         const lock = await sql`SELECT * FROM history.guard`.execute(client.$qbRaw)
         await client.item!.create({ data: { value: 'added' } })
-        await expect(sql`SELECT 1`.execute(client.$qb)).rejects.toThrow()
+        await expect(sql`SELECT 1`.execute(client.$qb)).rejects.toThrow(
+          'non-CRUD queries are not allowed',
+        )
         await database.reset({
           tables: [
             { schema: 'public', name: 'children' },
@@ -289,7 +261,7 @@ for (const backend of ['pglite', 'postgresql'] as const) {
         }
         await expect(
           database.reset({ tables: [{ schema: 'public', name: 'items' }] }),
-        ).rejects.toThrow()
+        ).rejects.toThrow('cannot truncate a table referenced in a foreign key constraint')
         expect(await client.item!.count()).toBe(2)
       } finally {
         await context.close()
@@ -374,7 +346,7 @@ test('reset preserves application seed policies and validates explicit table nam
 
     await expect(
       database.reset({ tables: [{ schema: 'public', name: 'items"; DROP TABLE items; --' }] }),
-    ).rejects.toThrow()
+    ).rejects.toThrow('does not exist')
     context.denySeed()
     await expect(
       database.reset({
@@ -383,7 +355,7 @@ test('reset preserves application seed policies and validates explicit table nam
           { schema: 'public', name: 'children' },
         ],
       }),
-    ).rejects.toThrow()
+    ).rejects.toThrow('rejected by access policies')
     expect(await database.client.item!.findMany()).toEqual([{ id: 1, value: 'seed' }])
     await sql`DROP TABLE public.ledger`.execute(database.client.$qbRaw)
     await expect(
@@ -438,6 +410,39 @@ test('reset only truncates table identities validated before entering the transa
       await Promise.allSettled([resetting])
       await isolation.close()
     }
+  } finally {
+    await context.close()
+  }
+})
+
+test('reset snapshots table identities synchronously before returning', async () => {
+  const context = await fixture('pglite')
+  try {
+    const database = await context.suite.open()
+    const physical = database.client
+    await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(physical.$qbRaw)
+    const before = await sql`SELECT * FROM history.ledger`.execute(physical.$qbRaw)
+    expect(before.rows).toHaveLength(1)
+    const target = { schema: 'public', name: 'children' }
+    const tables = [target]
+    const resetting = database.reset({ tables })
+    // Same tick, before any await: mutate the entry and the array itself. The
+    // reset must still truncate the originally passed children table only.
+    target.schema = 'history'
+    target.name = 'ledger'
+    tables[0] = { schema: 'public', name: 'items' }
+    tables.push({ schema: 'history', name: 'ledger' })
+    await resetting
+    expect((await sql`SELECT * FROM children`.execute(physical.$qbRaw)).rows).toEqual([])
+    expect((await sql`SELECT * FROM history.ledger`.execute(physical.$qbRaw)).rows).toEqual(
+      before.rows,
+    )
+    // Reseeding appended a second row; had the pushed `items` entry been
+    // honored, items would have been truncated and reseeded to just id 1.
+    expect(await physical.item!.findMany({ orderBy: { id: 'asc' } })).toEqual([
+      { id: 1, value: 'seed' },
+      { id: 2, value: 'seed' },
+    ])
   } finally {
     await context.close()
   }

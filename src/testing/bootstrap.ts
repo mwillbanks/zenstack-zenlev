@@ -76,12 +76,16 @@ export async function bootstrapTestDatabase(
   client: ZenStackClientLike,
   bootstrap: TestBootstrap,
 ): Promise<string | void> {
+  // Capture before any await: the command callback below runs after awaits and
+  // must not re-read (potentially mutated) bootstrap fields.
+  const mode = bootstrap.mode
+  const parityZmodel = bootstrap.mode === 'migrations' ? bootstrap.parityZmodel : undefined
   const config = explicitConfig(client, bootstrap)
   const service = await createResolvedCommandService(config)
   try {
     return await service.run(
       async (context) => {
-        if (bootstrap.mode === 'schema') {
+        if (mode === 'schema') {
           const result = await push(context, { dropMissingTables: 'skip', excludeViews: false })
           if (result.status === 'blocked' && !result.error && result.changes.blockers.length) {
             throw new Error(
@@ -101,6 +105,14 @@ export async function bootstrapTestDatabase(
           return
         }
         let ledgerSchema: string | undefined
+        // Fail-closed capture: apply() runs on its own root/transaction sessions
+        // and exposes no transaction-scoped client here, so current_schema() is
+        // read on $qbRaw before apply(). With pooled PostgreSQL sessions, that
+        // session's search_path may differ from the session apply() ultimately
+        // uses; the captured schema is only used to protect ledger tables
+        // during reset, and a mismatch surfaces as unresolved protected tables
+        // (an error) rather than truncating a wrong table. Capturing inside
+        // apply()'s session would require restructuring that boundary.
         if (client.$schema.provider.type === 'postgresql' && config.store?.location === 'table') {
           const { rows } = await sql<{ name: string | null }>`
             SELECT pg_catalog.current_schema() AS name
@@ -121,10 +133,10 @@ export async function bootstrapTestDatabase(
               ].join('; '),
           )
         }
-        if (bootstrap.parityZmodel !== undefined) {
+        if (parityZmodel !== undefined) {
           const inspection = await inspectModelParity(
             context,
-            resolve(context.env.cwd, bootstrap.parityZmodel),
+            resolve(context.env.cwd, parityZmodel),
           )
           if (inspection.unsupported.length) {
             throw new Error(
@@ -144,7 +156,7 @@ export async function bootstrapTestDatabase(
         }
         return ledgerSchema
       },
-      { name: 'test bootstrap', args: [], options: { mode: bootstrap.mode } },
+      { name: 'test bootstrap', args: [], options: { mode } },
     )
   } finally {
     // This configuration borrows the caller's client and cannot enable telemetry exporters.

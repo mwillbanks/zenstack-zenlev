@@ -39,9 +39,9 @@ Mocks script generated operations. They do not emulate filters, relational queri
 
 ## MySQL specifics
 
-Use real MySQL. Supply a fresh selected test database with `databaseName`; the harness checks the selected database and its visible catalog before bootstrap. The provisioning account must be able to see all objects in that database. The migration ledger stays in that database. MySQL DDL may commit implicitly, so discard an owned target after failed setup. See the [`mysql-memory-server` package](https://www.npmjs.com/package/mysql-memory-server) for a server that downloads and runs a real MySQL binary.
+Use real MySQL with a fresh selected database (`databaseName`) and a provisioning account that can see all of its objects. Discard an owned target after failed setup instead of assuming rollback removed DDL. Use [`mysql-memory-server`](https://www.npmjs.com/package/mysql-memory-server) or a caller-managed server/container, but only with a dedicated database and test-scoped credentials.
 
-`mysql-memory-server` is an optional consumer-side fixture for real MySQL. It may download a MySQL binary on first use. The provisioner must release the pool before stopping its owned server. On preflight rejection the harness releases the pool but does not call `disposeTarget()`. Track and dispose only resources the provisioner created. A caller-managed server or container is also valid; provision and dispose a dedicated database and use test-scoped credentials. Zenlev does not provision production infrastructure.
+Release the pool before stopping an owned server, and dispose only resources the provisioner created. See the [testing guide](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/testing) for provisioner lifecycle details.
 
 ## Mock workflow
 
@@ -51,13 +51,13 @@ Use real MySQL. Supply a fresh selected test database with `databaseName`; the h
 4. Reset the mock between tests. Unconfigured operations should remain loud failures.
 5. Do not use mocked responses to claim database, query, policy, migration, or transaction behavior.
 
-Callback transaction stubs provide no atomicity or rollback. Do not treat them as database tests.
+Callback transaction stubs provide no atomicity or rollback. Call `mock.enableTransaction()` before using `$transaction` callback stubs, and read recorded history with `mock.calls(delegate, operation)`. Do not treat them as database tests.
 
 ## Isolation and proof
 
-Prefer fresh databases. Use `database.withRollback(callback)` only when code uses its scoped transaction client and does not start conflicting top-level transactions. Use `database.reset({ tables: [{ schema, name }] })` only for PostgreSQL, with explicit test-owned tables; it protects Zenlev ledger tables, uses `RESTRICT`, rejects unlisted foreign-key dependents, and atomically reruns the application seed. It requires serial tests and never cascades. MySQL DDL may commit implicitly; use fresh targets for DDL.
+Prefer fresh databases. Use `database.withRollback(callback)` only when code uses its scoped transaction client and does not start conflicting top-level transactions. Use `database.reset({ tables: [{ schema, name }] })` only for PostgreSQL (including PGlite), in serial tests, with explicit test-owned tables. Use fresh MySQL targets for DDL. See the [testing guide](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/testing) for scoped-client and reset semantics.
 
-PGlite and in-memory SQLite each use one connection per database. Inside a transaction callback, use only its scoped client and scoped `$qb`, including in application helpers. Awaiting a root-client, root Kysely, or `$qbRaw` query there deadlocks on the transaction's connection. Use a separate database when the test needs an independent connection.
+Inside a transaction callback, use only the scoped client and its scoped `$qb`, including in application helpers. Use a separate database when the test needs an independent connection.
 
 For each database test, assert the resulting state and the denial path where applicable. Keep native server and process tests bounded, and close every client, pool, and owned target in teardown. Use fixed time and deferred gates in unit tests; do not add real sleeps to make simulated behavior pass.
 

@@ -19,6 +19,17 @@ export function tableNameKey(dialect: Dialect, name: string): string {
   return dialect === 'sqlite' ? name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : name
 }
 
+export function columnNameKey(dialect: Dialect, name: string): string {
+  return dialect === 'mysql' ? name.toLowerCase() : tableNameKey(dialect, name)
+}
+
+export function sameTableName(dialect: Dialect, a: TableName, b: TableName): boolean {
+  return (
+    tableNameKey(dialect, a.name) === tableNameKey(dialect, b.name) &&
+    (a.namespace === undefined || a.namespace === b.namespace)
+  )
+}
+
 export async function fetch<RowType>(
   db: Catalog,
   statement: RawBuilder<RowType>,

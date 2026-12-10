@@ -19,7 +19,12 @@ export function physicalType(type: string, dialect: Dialect): string {
     dialect === 'mysql' && /^\s*(?:enum|set)\s*\(/i.test(type)
       ? type
           .replace(/'(?:''|\\.|[^'\\])*'|[^']+/g, (part) =>
-            part.startsWith("'") ? part : part.toLowerCase().replace(/\s+/g, ' '),
+            part.startsWith("'")
+              ? part
+              : part
+                  .toLowerCase()
+                  .replace(/\s+/g, ' ')
+                  .replace(/\s*,\s*/g, ','),
           )
           .trim()
       : type.toLowerCase().replace(/\s+/g, ' ').trim()

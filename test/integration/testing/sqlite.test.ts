@@ -75,12 +75,12 @@ test('uses the generated schema, policies, seeds, and independent databases', as
       Promise.resolve(
         first.client.child!.create({ data: { id: 2, parentId: 1, value: 'blocked' } }),
       ),
-    ).rejects.toThrow()
+    ).rejects.toThrow('rejected by access policies')
     await expect(
       Promise.resolve(
         first.client.child!.create({ data: { id: 3, parentId: 999, value: 'allowed' } }),
       ),
-    ).rejects.toThrow()
+    ).rejects.toThrow('FOREIGN KEY constraint failed')
     const { rows } = await sql<{ foreign_keys: number }>`PRAGMA foreign_keys`.execute(
       first.client.$qbRaw,
     )
@@ -116,9 +116,12 @@ test('streams bound SQLite rows and closes its physical database once', async ()
   } finally {
     try {
       await db.destroy()
-      await backend.close()
     } finally {
-      close.mockRestore()
+      try {
+        await backend.close()
+      } finally {
+        close.mockRestore()
+      }
     }
   }
 })

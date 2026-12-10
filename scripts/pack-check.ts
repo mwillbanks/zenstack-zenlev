@@ -44,6 +44,22 @@ const expectedSkillFiles: Record<string, string[]> = {
   'zenlev-testing': ['SKILL.md'],
 }
 
+// Internal declarations reachable from dist/testing.d.ts, pinned so a build
+// that drops one fails here instead of breaking consumer typechecks.
+const expectedTestingDeclarations = [
+  'dist/testing/backends/errors.d.ts',
+  'dist/testing/backends/mysql.d.ts',
+  'dist/testing/backends/native.d.ts',
+  'dist/testing/backends/pglite.d.ts',
+  'dist/testing/backends/postgresql.d.ts',
+  'dist/testing/backends/sqlite.d.ts',
+  'dist/testing/bootstrap.d.ts',
+  'dist/testing/isolation.d.ts',
+  'dist/testing/mock.d.ts',
+  'dist/testing/suite.d.ts',
+  'dist/testing/types.d.ts',
+]
+
 function publishedSkillEntries(): string[] {
   const entries: string[] = []
   for (const name of skillNames) {
@@ -117,6 +133,7 @@ try {
     'dist/cli.js',
     'dist/testing.js',
     'dist/testing.d.ts',
+    ...expectedTestingDeclarations,
     'README.md',
     'LICENSE',
     ...expected,
@@ -647,6 +664,30 @@ try {
 `,
   )
   await Bun.write(
+    resolve(consumer, 'native-provision-consumer.ts'),
+    `
+import type { Dialect } from 'kysely'
+import type { ProvisionedDatabase, ProvisionedMysql } from '@mwillbanks/zenstack-zenlev/testing'
+declare const dialect: Dialect
+declare const stopTarget: () => Promise<unknown>
+const postgres: ProvisionedDatabase = {
+  dialect,
+  release: async () => {},
+  disposeTarget: async () => {
+    await stopTarget()
+  },
+}
+const mysql: ProvisionedMysql = {
+  ...postgres,
+  databaseName: 'zenlev_test',
+  disposeTarget: async () => {
+    await stopTarget()
+  },
+}
+export { mysql, postgres }
+`,
+  )
+  await Bun.write(
     resolve(consumer, 'harness-tsconfig.json'),
     JSON.stringify({
       compilerOptions: {
@@ -659,7 +700,7 @@ try {
         lib: ['ES2023'],
         types: ['bun'],
       },
-      files: ['harness-consumer.ts'],
+      files: ['harness-consumer.ts', 'native-provision-consumer.ts'],
     }),
   )
   const harnessCheck = Bun.spawn(

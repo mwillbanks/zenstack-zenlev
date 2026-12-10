@@ -168,6 +168,33 @@ test('does not make clients or delegates thenable and rejects unsupported surfac
   ).rejects.toThrow('Unsupported mock operation: user.imaginary')
 })
 
+test('exposes stable traps for membership, enumeration, probes, and identities', () => {
+  const mock = createZenStackMock({ schema })
+  // `in` trap: known delegates/members present, unknown names absent.
+  expect('user' in mock.client).toBe(true)
+  expect('post' in mock.client).toBe(true)
+  expect('$transaction' in mock.client).toBe(true)
+  expect('nope' in mock.client).toBe(false)
+  expect('findUnique' in mock.client.user).toBe(true)
+  expect('imaginary' in mock.client.user).toBe(false)
+  // Enumeration: client keys include the delegates; delegate keys include operations.
+  expect(Object.keys(mock.client)).toEqual(expect.arrayContaining(['user', 'post']))
+  expect(Object.keys(mock.client.user)).toEqual(
+    expect.arrayContaining(['findUnique', 'findMany', 'create', 'count']),
+  )
+  // Probe members read as absent instead of throwing (strict $connect stays covered above).
+  const client = mock.client as unknown as Record<string, unknown>
+  const delegate = mock.client.user as unknown as Record<string, unknown>
+  expect(client.toJSON).toBeUndefined()
+  expect(delegate.toJSON).toBeUndefined()
+  expect(client.then).toBeUndefined()
+  expect(delegate.then).toBeUndefined()
+  // Operation and $transaction function identities are stable across accesses.
+  expect(mock.client.user.findUnique).toBe(mock.client.user.findUnique)
+  expect(mock.client.user.count).toBe(mock.client.user.count)
+  expect(mock.client.$transaction).toBe(mock.client.$transaction)
+})
+
 // This function is typechecked, never executed. Projections must retain ZenStack inference.
 async function typeContract() {
   const mock = createZenStackMock({ schema })

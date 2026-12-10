@@ -105,20 +105,26 @@ test('close waits for an in-flight open and refuses late opens', async () => {
   }
   const suite = createTestSuite(options, runtime)
   const opened = suite.open()
-  await entered.promise
   const failedOpen = opened.catch((error: unknown) => error)
   let settled = false
-  const close = suite.close().then(() => {
-    settled = true
-  })
-  await Promise.resolve()
-  expect(settled).toBe(false)
-  await expect(suite.open()).rejects.toThrow('closing')
-  release.resolve()
-  expect(await failedOpen).toMatchObject({ message: expect.stringContaining('closing') })
-  await close
-  expect(events.filter((event) => event === 'dispose test')).toHaveLength(1)
-  expect(events.filter((event) => event === 'close backend')).toHaveLength(1)
+  let close: Promise<void> | undefined
+  try {
+    await Promise.race([entered.promise, opened])
+    close = suite.close().then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    await expect(suite.open()).rejects.toThrow('closing')
+    release.resolve()
+    expect(await failedOpen).toMatchObject({ message: expect.stringContaining('closing') })
+    await close
+    expect(events.filter((event) => event === 'dispose test')).toHaveLength(1)
+    expect(events.filter((event) => event === 'close backend')).toHaveLength(1)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([failedOpen, close, suite.close()])
+  }
 })
 
 test('setup and cleanup failures remain available and resources close once', async () => {
@@ -230,14 +236,22 @@ test('close racing an open retains a failing handle cleanup', async () => {
   })
   const suite = createTestSuite(options, runtime)
   const opening = suite.open()
-  await entered.promise
   const failure = opening.catch((error: unknown) => error)
-  const closing = suite.close()
-  release.resolve()
-  expect(await failure).toMatchObject({ cause: cleanup })
-  await expect(closing).rejects.toBe(cleanup)
-  expect(events.filter((event) => event === 'dispose test')).toHaveLength(1)
-  expect(events.filter((event) => event === 'close backend')).toHaveLength(1)
+  let closing: Promise<void> | undefined
+  try {
+    await Promise.race([entered.promise, opening])
+    closing = suite.close()
+    const closingResult = closing.catch((error: unknown) => error)
+    release.resolve()
+    expect(await failure).toMatchObject({ cause: cleanup })
+    await expect(closing).rejects.toBe(cleanup)
+    expect(await closingResult).toBe(cleanup)
+    expect(events.filter((event) => event === 'dispose test')).toHaveLength(1)
+    expect(events.filter((event) => event === 'close backend')).toHaveLength(1)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([failure, closing])
+  }
 })
 
 test.each([false, true])(
@@ -267,12 +281,22 @@ test.each([false, true])(
         },
       },
     )
-    const opening = suite.open().catch((error: unknown) => error)
-    await entered.promise
-    const closing = suite.close().catch((error: unknown) => error)
-    release.resolve()
-    expect(await opening).toMatchObject({ errors: [primary, cleanup] })
-    expect(await closing).toBe(cleanup)
+    const opened = suite.open()
+    const opening = opened.catch((error: unknown) => error)
+    let closing: Promise<unknown> | undefined
+    try {
+      await Promise.race([entered.promise, opened])
+      closing = suite.close().catch((error: unknown) => error)
+      release.resolve()
+      const failure = await opening
+      expect(failure).toMatchObject({ errors: [primary, cleanup] })
+      expect(failure).toBeInstanceOf(TestBackendSetupError)
+      expect((failure as TestBackendSetupError).cleanupErrors).toEqual([cleanup])
+      expect(await closing).toBe(cleanup)
+    } finally {
+      release.resolve()
+      await Promise.allSettled([opening, closing])
+    }
   },
 )
 
@@ -289,12 +313,19 @@ test('close ignores a clean backend initialization rejection', async () => {
       throw primary
     },
   })
-  const opening = suite.open().catch((error: unknown) => error)
-  await entered.promise
-  const closing = suite.close()
-  release.resolve()
-  expect(await opening).toMatchObject({ cause: primary })
-  await closing
+  const opened = suite.open()
+  const opening = opened.catch((error: unknown) => error)
+  let closing: Promise<void> | undefined
+  try {
+    await Promise.race([entered.promise, opened])
+    closing = suite.close()
+    release.resolve()
+    expect(await opening).toMatchObject({ cause: primary })
+    await closing
+  } finally {
+    release.resolve()
+    await Promise.allSettled([opening, closing])
+  }
 })
 
 test('close retains a handle cleanup failure that settles while another open is pending', async () => {
@@ -330,18 +361,28 @@ test('close retains a handle cleanup failure that settles while another open is 
   }
   const suite = createTestSuite(options, runtime)
   const first = await suite.open()
-  const opening = suite.open().catch((error: unknown) => error)
-  await secondSeed.promise
-  const firstClosing = first.close().catch((error: unknown) => error)
-  await backendClosing.promise
-  const closing = suite.close().catch((error: unknown) => error)
-  finishClose.resolve()
-  expect(await firstClosing).toBe(cleanup)
-  finishSeed.resolve()
-  expect(await opening).toMatchObject({ message: expect.stringContaining('closing') })
-  expect(await closing).toBe(cleanup)
-  expect(events.filter((event) => event === 'close backend 1')).toHaveLength(1)
-  expect(events.filter((event) => event === 'close backend 2')).toHaveLength(1)
+  const opened = suite.open()
+  const opening = opened.catch((error: unknown) => error)
+  let firstClosing: Promise<unknown> | undefined
+  let closing: Promise<unknown> | undefined
+  try {
+    await Promise.race([secondSeed.promise, opened])
+    const firstClose = first.close()
+    firstClosing = firstClose.catch((error: unknown) => error)
+    await Promise.race([backendClosing.promise, firstClose])
+    closing = suite.close().catch((error: unknown) => error)
+    finishClose.resolve()
+    expect(await firstClosing).toBe(cleanup)
+    finishSeed.resolve()
+    expect(await opening).toMatchObject({ message: expect.stringContaining('closing') })
+    expect(await closing).toBe(cleanup)
+    expect(events.filter((event) => event === 'close backend 1')).toHaveLength(1)
+    expect(events.filter((event) => event === 'close backend 2')).toHaveLength(1)
+  } finally {
+    finishClose.resolve()
+    finishSeed.resolve()
+    await Promise.allSettled([opening, firstClosing, closing])
+  }
 })
 
 test('rejects unsupported JavaScript backend names before acquiring resources', () => {

@@ -19,6 +19,8 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
   let closing = false
   let leases = 0
   let idle: (() => void) | undefined
+  let draining: Promise<void> | undefined
+  const outstanding = new Set<DatabaseConnection>()
 
   function released() {
     leases -= 1
@@ -35,7 +37,9 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
           if (closing) throw new Error(label + ' test backend is closing')
           leases += 1
           try {
-            return await target.acquireConnection(...args)
+            const connection = await target.acquireConnection(...args)
+            outstanding.add(connection)
+            return connection
           } catch (error) {
             released()
             throw error
@@ -44,6 +48,7 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
       }
       if (key === 'releaseConnection') {
         return async (connection: DatabaseConnection) => {
+          if (!outstanding.delete(connection)) return
           try {
             await target.releaseConnection(connection)
           } finally {
@@ -63,12 +68,14 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
         return typeof member === 'function' ? member.bind(target) : member
       },
     }),
-    async drain() {
-      closing = true
-      if (leases > 0)
-        await new Promise<void>((resolve) => {
-          idle = resolve
-        })
+    drain() {
+      return (draining ??= (async () => {
+        closing = true
+        if (leases > 0)
+          await new Promise<void>((resolve) => {
+            idle = resolve
+          })
+      })())
     },
   }
 }
@@ -80,21 +87,38 @@ export async function openNative<T extends ProvisionedDatabase>(
 ): Promise<NativeBackend> {
   const target = await provision()
   let borrowed: ReturnType<typeof borrowTestDialect> | undefined
+  let db: Kysely<unknown> | undefined
   try {
     borrowed = borrowTestDialect(target.dialect, 'Native')
-    const db = new Kysely<unknown>({ dialect: borrowed.dialect })
+    db = new Kysely<unknown>({ dialect: borrowed.dialect })
     await inspect(db, target)
   } catch (error) {
+    const cleanupErrors: unknown[] = []
     try {
-      await borrowed?.drain()
-      await target.release()
-    } catch (cleanupError) {
+      try {
+        await borrowed?.drain()
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError)
+      }
+      try {
+        await target.release()
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError)
+      }
+    } finally {
+      try {
+        await db?.destroy()
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError)
+      }
+    }
+    if (cleanupErrors.length)
       throw new TestBackendSetupError(
         error,
-        cleanupError,
+        cleanupErrors[0],
         'Native test preflight and cleanup failed',
+        cleanupErrors,
       )
-    }
     throw error
   }
   const accepted = borrowed

@@ -40,8 +40,11 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
   readonly seed?: (client: ZenStackTransactionClient<Client>) => void | Promise<void>
 }): OwnedTestIsolation<Client> {
   const adapter = createZenStackAdapter(options.client)
-  const storeConfig =
-    options.bootstrap.mode === 'migrations' ? options.bootstrap.config.store : undefined
+  // Capture bootstrap inputs synchronously: reset() re-reads these after awaits
+  // in its transaction, and caller mutation must not redirect truncation/seed.
+  const bootstrapMode = options.bootstrap.mode
+  const seed = options.seed
+  const storeConfig = bootstrapMode === 'migrations' ? options.bootstrap.config.store : undefined
   const protectedTables = createStore(
     adapter,
     testStoreConfig(adapter.dialect, storeConfig),
@@ -83,13 +86,19 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
       })
     },
     reset(resetOptions) {
-      return exclusive(async () => {
+      // An active/closing scope rejects inside exclusive() before any work runs;
+      // check that first so overlap/closing take precedence over validation.
+      if (closing || active) return exclusive(async () => undefined as never)
+      // Snapshot and validate synchronously, before the deferred exclusive()
+      // runner can interleave with caller mutation of `tables` entries.
+      let tables: { schema: string; name: string }[]
+      try {
         if (adapter.dialect !== 'postgresql')
           throw new TypeError('Test table reset requires a PostgreSQL backend')
         const requested = resetOptions?.tables
         if (!Array.isArray(requested) || requested.length === 0)
           throw new TypeError('Test reset requires an explicit nonempty table list')
-        const tables: { schema: string; name: string }[] = []
+        tables = []
         const identities = new Set<string>()
         for (const table of requested) {
           const schema: unknown = table?.schema
@@ -108,6 +117,10 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           identities.add(identity)
           tables.push({ schema, name })
         }
+      } catch (error) {
+        return Promise.reject(error)
+      }
+      return exclusive(async () => {
         await adapter.transaction(async ({ client }) => {
           const { rows: settings } = await physicalQuery<{ max: number }>(
             client,
@@ -141,7 +154,7 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
               .filter((row) => row.index < protectedTables.length && row.oid !== null)
               .map((row) => row.oid),
           )
-          if (options.bootstrap.mode === 'migrations' && ledgerOids.size !== protectedTables.length)
+          if (bootstrapMode === 'migrations' && ledgerOids.size !== protectedTables.length)
             throw new TypeError('Test reset cannot resolve protected Zenlev ledger tables')
           if (
             resolved.some(
@@ -151,11 +164,36 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           )
             throw new TypeError('Test reset cannot truncate a Zenlev ledger table')
           const targets = tables.map((table) => sql`ONLY ${sql.id(table.schema, table.name)}`)
+          // Lock by qualified name, then re-resolve OIDs under the lock: a
+          // concurrent DDL swap between resolution and TRUNCATE (both by name)
+          // must not redirect the truncation to a different relation.
+          await physicalQuery(
+            client,
+            sql`LOCK TABLE ${sql.join(tables.map((table) => sql.id(table.schema, table.name)))} IN ACCESS EXCLUSIVE MODE`,
+          )
+          const { rows: reResolved } = await physicalQuery<{ index: number; oid: number | null }>(
+            client,
+            sql.join(
+              tables.map((table, offset) => {
+                const index = protectedTables.length + offset
+                const name = sql`pg_catalog.quote_ident(${table.schema}) || '.' || pg_catalog.quote_ident(${table.name})`
+                return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid`
+              }),
+              sql` UNION ALL `,
+            ),
+          )
+          const expectedOids = new Map(
+            resolved
+              .filter((row) => row.index >= protectedTables.length)
+              .map((row) => [row.index, row.oid]),
+          )
+          if (reResolved.some((row) => expectedOids.get(row.index) !== row.oid))
+            throw new TypeError('Test reset cannot truncate a table whose identity changed')
           await physicalQuery(
             client,
             sql`TRUNCATE TABLE ${sql.join(targets)} RESTART IDENTITY RESTRICT`,
           )
-          await options.seed?.(client)
+          await seed?.(client)
         })
       })
     },

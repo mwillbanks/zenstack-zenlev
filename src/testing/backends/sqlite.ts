@@ -50,7 +50,7 @@ export function openSqlite(): {
   return {
     dialect,
     close() {
-      return (closed ??= drain().then(() => database.close()))
+      return (closed ??= drain().finally(() => database.close()))
     },
   }
 }

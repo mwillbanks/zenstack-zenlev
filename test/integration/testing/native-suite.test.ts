@@ -1,84 +1,22 @@
-import { randomUUID } from 'node:crypto'
 import { expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ZenStackClient } from '@zenstackhq/orm'
-import { Kysely, MysqlDialect, PostgresDialect, sql } from 'kysely'
-import { createPool } from 'mysql2'
-import { Pool } from 'pg'
+import { sql } from 'kysely'
 import { compileDynamicSchema } from '../../../src/dynamic/schema'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
-import type { ProvisionedMysql } from '../../../src/testing/backends/mysql'
+import { createNativeProvisioner } from '../../fixtures/native'
 
 const urls = {
   postgresql: process.env.ZENLEV_TEST_POSTGRES_URL,
   mysql: process.env.ZENLEV_TEST_MYSQL_URL,
 }
 
-async function provisioner(kind: 'postgresql' | 'mysql') {
-  const input = urls[kind]!
-  const admin =
-    kind === 'postgresql'
-      ? new Kysely({
-          dialect: new PostgresDialect({ pool: new Pool({ connectionString: input }) }),
-        })
-      : new Kysely({ dialect: new MysqlDialect({ pool: createPool({ uri: input }) }) })
-  const targets: { name: string; released: boolean; dropped: boolean; release(): Promise<void> }[] =
-    []
-  return {
-    admin,
-    targets,
-    async provision(): Promise<ProvisionedMysql> {
-      const name = 'zenlev_suite_' + randomUUID().replaceAll('-', '')
-      await sql`CREATE DATABASE ${sql.id(name)}`.execute(admin)
-      const url = new URL(input)
-      url.pathname = '/' + name
-      const pool =
-        kind === 'postgresql'
-          ? new Pool({ connectionString: url.href, options: '-c search_path=public' })
-          : createPool({ uri: url.href })
-      const dialect =
-        kind === 'postgresql'
-          ? new PostgresDialect({ pool: pool as Pool })
-          : new MysqlDialect({ pool: pool as ReturnType<typeof createPool> })
-      const target = {
-        name,
-        released: false,
-        dropped: false,
-        async release() {
-          if (target.released) return
-          target.released = true
-          if (kind === 'postgresql') await (pool as Pool).end()
-          else
-            await new Promise<void>((resolve, reject) => {
-              ;(pool as ReturnType<typeof createPool>).end((error) =>
-                error ? reject(error) : resolve(),
-              )
-            })
-        },
-      }
-      targets.push(target)
-      return {
-        dialect,
-        databaseName: name,
-        release: target.release,
-        async disposeTarget() {
-          await sql`DROP DATABASE ${sql.id(name)}`.execute(admin)
-          target.dropped = true
-        },
-      }
-    },
-    async close() {
-      try {
-        for (const target of targets) {
-          await target.release()
-          if (!target.dropped) await sql`DROP DATABASE ${sql.id(target.name)}`.execute(admin)
-        }
-      } finally {
-        await admin.destroy()
-      }
-    },
-  }
+function provisioner(kind: 'postgresql' | 'mysql') {
+  return createNativeProvisioner(kind, urls[kind]!, {
+    prefix: 'zenlev_suite_',
+    postgresOptions: '-c search_path=public',
+  })
 }
 
 for (const kind of ['postgresql', 'mysql'] as const) {

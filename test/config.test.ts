@@ -141,6 +141,14 @@ test.each([
   [{ telemetry: { opentelemetry: { enabled: 'false' } } }, 'enabled must be a boolean'],
   [{ telemetry: { opentelemetry: { exporter: 'unknown' } } }, 'exporter must be console or otlp'],
   [[], 'must be an object'],
+  [{ store: { location: 'bogus' } }, 'store.location must be schema, database, or table'],
+  [{ store: { tableName: 123 } }, 'store.tableName must be a string'],
+  [{ client: 42 }, 'client must be an object'],
+  [{ createClient: 'x' }, 'createClient must be a function'],
+  [{ adapter: [] }, 'adapter must be an object'],
+  [{ namespaces: { prod: 'x' } }, 'namespaces.prod must be an object'],
+  [{ lint: { plugins: 'x' } }, 'lint.plugins must be an array'],
+  [{ lint: { catalog: 42 } }, 'lint.catalog must be an object'],
 ])('fails invalid configuration %j', async (config, message) => {
   await write('zenlev.config.json', config)
   await expect(loadProjectConfig({ cwd })).rejects.toThrow(message)
@@ -188,7 +196,9 @@ test.each([
 })
 
 test('normalizes explicit settings without discovering project configuration', async () => {
-  await write('zenlev.config.json', { env: 'production', store: { tableName: 'production' } })
+  // The on-disk config is invalid and not overridden below (hashing is unset
+  // in the explicit options), so merely reading/discovering it would throw.
+  await write('zenlev.config.json', { env: 'production', hashing: { algorithm: 'crc32' } })
   const normalized = normalizeProjectConfig({
     cwd,
     env: 'test',

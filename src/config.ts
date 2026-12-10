@@ -146,6 +146,53 @@ function validate(settings: Layer): void {
   if (settings.clientModule !== undefined && typeof settings.clientModule !== 'string') {
     throw new TypeError('clientModule must be a project module path')
   }
+  const store = object(settings.store ?? {}, 'store')
+  if (
+    store.location !== undefined &&
+    store.location !== 'schema' &&
+    store.location !== 'database' &&
+    store.location !== 'table'
+  ) {
+    throw new TypeError('store.location must be schema, database, or table')
+  }
+  for (const field of ['schemaName', 'databaseName', 'tableName', 'lockTableName'] as const) {
+    if (store[field] !== undefined && typeof store[field] !== 'string') {
+      throw new TypeError('store.' + field + ' must be a string')
+    }
+  }
+  const lint = object(settings.lint ?? {}, 'lint')
+  if (lint.plugins !== undefined && !Array.isArray(lint.plugins)) {
+    throw new TypeError('lint.plugins must be an array')
+  }
+  if (lint.catalog !== undefined) object(lint.catalog, 'lint.catalog')
+  const namespaces = object(settings.namespaces ?? {}, 'namespaces')
+  for (const [name, value] of Object.entries(namespaces)) {
+    const namespace = object(value, 'namespaces.' + name)
+    if (namespace.description !== undefined && typeof namespace.description !== 'string') {
+      throw new TypeError('namespaces.' + name + '.description must be a string')
+    }
+  }
+  if (
+    settings.client !== undefined &&
+    (settings.client === null ||
+      Array.isArray(settings.client) ||
+      (typeof settings.client !== 'object' &&
+        typeof settings.client !== 'function' &&
+        typeof settings.client !== 'string'))
+  ) {
+    throw new TypeError('client must be an object')
+  }
+  if (settings.createClient !== undefined && typeof settings.createClient !== 'function') {
+    throw new TypeError('createClient must be a function')
+  }
+  if (
+    settings.adapter !== undefined &&
+    (typeof settings.adapter !== 'object' ||
+      settings.adapter === null ||
+      Array.isArray(settings.adapter))
+  ) {
+    throw new TypeError('adapter must be an object')
+  }
   if (connectionKeys.filter((key) => settings[key] !== undefined).length > 1) {
     throw new TypeError('Configure one database adapter, client, or client factory')
   }

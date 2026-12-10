@@ -37,7 +37,9 @@ The real apply rebuilds its plan under the ledger lock. The preview is a review 
 
 ## Testing APIs
 
-Import the optional test helpers from `@mwillbanks/zenstack-zenlev/testing`. The generated ZenStack schema supplies model and operation types. Use the mock to script operations or the suite to run them against a real database engine.
+Import the optional test helpers from `@mwillbanks/zenstack-zenlev/testing`. The generated ZenStack schema supplies model and operation types. Use the mock to script operations or the suite to run them against a real database engine. Exported testing types are `MockCall`, `MockOperation`, `MockResponse`, `ZenStackMock`, `OwnedTestClient`, `TestDatabase`, `TestSuite`, `TestSuiteOptions`, `TestBootstrap`, `TestMigrationConfig`, `TestResetOptions`, `ProvisionedDatabase`, and `ProvisionedMysql`.
+
+The following example is schematic: `schema`, `fixture`, and `createOwnedClient` stand in for your generated schema, fixture data, and client factory.
 
 ```ts
 import { createZenStackMock, createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
@@ -65,9 +67,9 @@ try {
 
 `createZenStackTestSuite` derives a database from the generated schema using schema push or the real migration engine. Its `createClient` factory must return an owned client and `dispose()`; the helper keeps bootstrap and test clients on the same physical database. Each `open()` returns an isolated test client. Close every handle and the suite.
 
-SQLite and PGlite run in-process. PGlite can prepare a snapshot template and clone it for each open; register WASM-supported extensions explicitly. Do not share one PGlite instance across concurrent tests. Each database handle offers `withRollback(callback)` for a scoped transaction rollback. With PGlite or in-memory SQLite, do not await a query through the root client inside this callback. Use the scoped client and its `$qb` so the query can use the transaction's connection. PostgreSQL handles also expose `reset({ tables: [{ schema, name }] })`, which truncates only explicit application tables, protects the Zenlev ledger, uses `RESTRICT` so unlisted foreign-key dependents reject, and atomically reruns the application seed callback. For PostgreSQL RLS tests, create a non-bypass role and set it in each test; ORM policy tests do not require native RLS setup.
+SQLite and PGlite run in-process. Every database handle exposes `withRollback(callback)` and `reset({ tables: [{ schema, name }] })`; `reset()` rejects unless the provider is PostgreSQL, including PGlite. For PGlite, register extensions with the suite's `extensions?: Readonly<Record<string, object | URL>>` option. See the [testing guide](./guides/testing) for scoped-client rules, reset semantics, and RLS setup.
 
-Native PostgreSQL and MySQL backends require an explicit disposable target and never discover a production URL. A PostgreSQL provisioner returns its Kysely `dialect`, `release()`, and `disposeTarget()`. Set an explicit application `search_path` when connecting with the ledger role: Zenlev's default ledger schema is `zenlev`, so the default `$user, public` search path can resolve differently after ledger creation and the harness rejects it. For application objects in `public`, configure the connection with `options: '-c search_path=public'`. MySQL also requires `databaseName`; its target must be empty and select that exact database. Use a provisioning account that can see the complete target catalog. A provisioner can use optional `mysql-memory-server`, which starts real MySQL and may download a binary, or a user-managed server/container. If preflight rejects, the harness calls `release()` but leaves the target untouched. Track resources the provisioner created and dispose them in fixture teardown if the harness did not take ownership. MySQL DDL can commit implicitly, so rollback wrappers cannot isolate every schema operation. See the [testing guide](./guides/testing).
+Native PostgreSQL and MySQL backends require an explicit disposable target and never discover a production URL. A PostgreSQL provisioner returns a `ProvisionedDatabase` (`dialect`, `release()`, `disposeTarget()`); a MySQL provisioner returns a `ProvisionedMysql`, which also requires `databaseName`. See the [testing guide](./guides/testing) for `search_path` setup and for PostgreSQL and `mysql-memory-server` lifecycle details.
 
 ## Command methods
 

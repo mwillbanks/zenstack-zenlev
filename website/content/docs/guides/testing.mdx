@@ -164,6 +164,8 @@ test('enforces native RLS as the application role', async () => {
 })
 ```
 
+Keep `disposeTarget` an `async` wrapper around `container.stop()` rather than returning it directly, so its return type stays `Promise<void>`.
+
 The native PostgreSQL target must set an explicit application `search_path`. The example uses `public`; without it, a login role's same-named schema can resolve after Zenlev creates its default `zenlev` ledger schema. See the [PostgreSQL Testcontainers module](https://node.testcontainers.org/modules/postgresql/).
 
 ## Test MySQL behavior
@@ -276,7 +278,7 @@ mock
 expect(await loadUserLabel(mock.client, 'user-1')).toBe('Avery')
 ```
 
-Mock transactions are explicit callback stubs. They share scripted operations but provide no atomicity or rollback. Reset scripts and call history between tests, or create one mock per test. Do not use the mock to assert policy, query filtering, relational behavior, database defaults, or persistence.
+Mock transactions are explicit callback stubs. They share scripted operations but provide no atomicity or rollback. Call `mock.enableTransaction()` before using `$transaction` callback stubs, and read recorded history with `mock.calls(delegate, operation)`. Reset scripts and call history between tests, or create one mock per test. Do not use the mock to assert policy, query filtering, relational behavior, database defaults, or persistence.
 
 ## Choose an isolation strategy
 

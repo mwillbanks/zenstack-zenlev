@@ -184,6 +184,22 @@ test('SQLite physical table aliases stay equivalent while native server names re
   }
 })
 
+test('MySQL case-only column, primary key, and index differences are equivalent', () => {
+  const before = table('items', {
+    columns: [column('ID'), column('VALUE', { type: 'varchar(20)', nullable: true })],
+    primaryKey: ['ID'],
+    indexes: [{ name: 'VALUE_IDX', columns: ['VALUE'], unique: false }],
+  })
+  const after = table('items', {
+    columns: [column('id'), column('value', { type: 'varchar(20)', nullable: true })],
+    primaryKey: ['id'],
+    indexes: [{ name: 'value_idx', columns: ['value'], unique: false }],
+  })
+  const changes = diff(model('mysql', [before]), model('mysql', [after]))
+  expect(changes.operations).toEqual([])
+  expect(changes.blockers).toEqual([])
+})
+
 test.each(["enum('user','admin')", "enum('USER','Admin')", "enum('USER','AD  MIN')"])(
   'MySQL physical enum labels preserve literal case and spaces in %s',
   (liveType) => {
@@ -202,6 +218,15 @@ test.each(["enum('user','admin')", "enum('USER','Admin')", "enum('USER','AD  MIN
     expect(changes.warnings.map(({ code }) => code)).toContain('TYPE_NARROWING')
   },
 )
+
+test('MySQL physical enum type ignores spacing after commas', () => {
+  expect(physicalType("enum('USER', 'ADMIN')", 'mysql')).toBe(
+    physicalType("enum('USER','ADMIN')", 'mysql'),
+  )
+  expect(physicalType("enum('USER','ADMIN')", 'mysql')).toBe(
+    physicalType("enum('USER', 'ADMIN')", 'mysql'),
+  )
+})
 
 test('MySQL type keyword casing does not alter quoted enum or set literals', () => {
   for (const kind of ['enum', 'set']) {
@@ -294,6 +319,15 @@ test.each(['postgresql', 'mysql'] as const)(
 test.each(['app.items', 'items:archived'])('blocks ambiguous physical table names: %s', (name) => {
   const changes = diff(model(), model('sqlite', [table(name)]))
   expect(changes.blockers.map(({ code }) => code)).toEqual(['AMBIGUOUS_TABLE_NAME'])
+  expect(changes.operations).toEqual([])
+})
+
+test('blocks duplicate physical tables on the from side', () => {
+  const changes = diff(
+    model('sqlite', [table('ACCOUNT'), table('account')]),
+    model('sqlite', [table('account')]),
+  )
+  expect(changes.blockers.map(({ code }) => code)).toEqual(['DUPLICATE_TABLE'])
   expect(changes.operations).toEqual([])
 })
 

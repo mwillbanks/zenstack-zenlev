@@ -2,8 +2,13 @@
 export class TestBackendSetupError extends AggregateError {
   readonly cleanupErrors: readonly unknown[]
 
-  constructor(setupError: unknown, cleanupError: unknown, message: string) {
-    super([setupError, cleanupError], message)
-    this.cleanupErrors = [cleanupError]
+  constructor(
+    setupError: unknown,
+    cleanupError: unknown,
+    message: string,
+    cleanupErrors?: readonly unknown[],
+  ) {
+    super([setupError, ...(cleanupErrors ?? [cleanupError])], message)
+    this.cleanupErrors = cleanupErrors ?? [cleanupError]
   }
 }

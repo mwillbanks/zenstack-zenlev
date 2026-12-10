@@ -12,6 +12,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 - Ship the multi-tenancy Agent Skill through TanStack Intent. It covers the better-auth adapter, RLS-backed tenant isolation with scoped clients, access-control policies, and an RLS configuration checker.
 - Implement Dynamic Models allowing standalone and delegated runtime models through Zenlev's programmatic migration engine.
 
+### Fixed
+
+- Validate configuration values (store location and names, client and adapter shapes, lint and namespace fields) when settings are normalized instead of failing later inside migration execution.
+- Compare MySQL column and enum identities case-insensitively during schema parity checks, matching MySQL's column-name semantics, and report duplicate physical tables on the existing-schema side.
+- Harden test-suite shutdown and table reset: backend cleanup failures are preserved for both the opener and `suite.close()`, reset snapshots its table list synchronously and re-checks table identity under a lock before truncating.
+
 ## [0.4.3] - 2026-12-07
 
 ### Changed

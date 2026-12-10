@@ -6,8 +6,9 @@ import { database } from '../migrate/execution'
 import { prepareAuthoring, type CreateOptions } from '../migrate/inspection'
 import { authorMigration, type AuthorMigrationInput } from '../migrate/files'
 import { alignCatalogSchema, readCatalog } from './catalog'
-import { tableNameKey } from './catalog/shared'
+import { sameTableName } from './catalog/shared'
 import { buildChangeSet, type SchemaChangeSet, type SqlStatement } from './diff'
+import { key } from './diff/comparison'
 import { readStatementEvidence } from './diff/evidence'
 import {
   loadResolvedZModel,
@@ -174,11 +175,7 @@ async function schemaCatalog(
     selection === 'managed' ? preserved : selection === 'model' ? target.tables : undefined,
   )
   const managedTable = (table: SchemaModel['tables'][number]) =>
-    preserved.some(
-      ({ name, namespace }) =>
-        tableNameKey(target.dialect, name) === tableNameKey(target.dialect, table.name) &&
-        (namespace === undefined || namespace === table.namespace),
-    )
+    preserved.some((entry) => sameTableName(target.dialect, entry, table))
   return {
     live: { ...live, tables: live.tables.filter((table) => !managedTable(table)) },
     preservedTables: live.tables.filter(managedTable),
@@ -210,9 +207,7 @@ export async function inspectModelParity(context: CommandContext, schema: string
     'model',
   )
   const ownsEnum = (item: { readonly name: string; readonly namespace?: string }) =>
-    target.enums.some(
-      (candidate) => candidate.name === item.name && candidate.namespace === item.namespace,
-    )
+    target.enums.some((candidate) => key(candidate) === key(item))
   const changes = buildChangeSet({ ...live, enums: live.enums.filter(ownsEnum) }, target, {
     db: database(context).root.physical,
     excludeViews: true,

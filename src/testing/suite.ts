@@ -90,24 +90,28 @@ export async function createZenStackTestSuite<
   const S extends SchemaDef,
   Client extends ZenStackClientLike,
 >(options: TestSuiteOptions<S, Client>): Promise<TestSuite<Client>> {
+  const backend = options.backend
+  const provisionPostgres = options.backend === 'postgresql' ? options.provision : undefined
+  const provisionMysql = options.backend === 'mysql' ? options.provision : undefined
+  const extensions = options.backend === 'pglite' ? options.extensions : undefined
   return createTestSuite(options, {
     bootstrap: bootstrapTestDatabase,
     async openBackend(snapshot) {
-      if (options.backend === 'sqlite') {
+      if (backend === 'sqlite') {
         const { openSqlite } = await import('./backends/sqlite')
         return openSqlite()
       }
-      if (options.backend === 'postgresql') {
+      if (backend === 'postgresql') {
         const { openPostgres } = await import('./backends/postgresql')
-        return openPostgres(options.provision)
+        return openPostgres(provisionPostgres!)
       }
-      if (options.backend === 'mysql') {
+      if (backend === 'mysql') {
         const { openMysql } = await import('./backends/mysql')
-        return openMysql(options.provision)
+        return openMysql(provisionMysql!)
       }
       const { openPGlite } = await import('./backends/pglite')
       return openPGlite({
-        ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+        ...(extensions === undefined ? {} : { extensions }),
         ...(snapshot === undefined ? {} : { snapshot }),
       })
     },
@@ -123,13 +127,13 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     throw new TypeError('Unsupported test backend: ' + backendName)
   }
   const provider = options.backend === 'pglite' ? 'postgresql' : options.backend
-  testStoreConfig(
-    provider,
-    options.bootstrap.mode === 'migrations' ? options.bootstrap.config.store : undefined,
-  )
-  if (options.schema.provider.type !== provider) {
+  const { schema, bootstrap, beforeBootstrap, seed } = options
+  const createClientOption = options.createClient
+  const snapshotOption = options.backend === 'pglite' ? options.snapshot : undefined
+  testStoreConfig(provider, bootstrap.mode === 'migrations' ? bootstrap.config.store : undefined)
+  if (schema.provider.type !== provider) {
     throw new TypeError(
-      'Test backend ' + options.backend + ' does not match the generated schema provider',
+      'Test backend ' + backendName + ' does not match the generated schema provider',
     )
   }
   const handles = new Set<TestDatabase<Client>>()
@@ -159,8 +163,8 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     backend: OwnedTestBackend,
     purpose: 'bootstrap' | 'test',
   ): Promise<OwnedTestClient<Client> & { dispose(): Promise<void> }> {
-    const owned = await options.createClient({
-      schema: options.schema,
+    const owned = await createClientOption({
+      schema,
       dialect: backend.dialect,
       purpose,
     })
@@ -192,8 +196,8 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     const owned = await createClient(backend, 'bootstrap')
     let ledgerSchema: string | void
     try {
-      await options.beforeBootstrap?.(owned.client.$qbRaw as Kysely<unknown>)
-      ledgerSchema = await runtime.bootstrap(owned.client, options.bootstrap)
+      await beforeBootstrap?.(owned.client.$qbRaw as Kysely<unknown>)
+      ledgerSchema = await runtime.bootstrap(owned.client, bootstrap)
     } catch (error) {
       const failures = await disposeDuringOpen([owned.dispose])
       if (failures.length)
@@ -223,9 +227,7 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
 
   async function acquire(): Promise<TestDatabase<Client>> {
     const prepared =
-      options.backend === 'pglite' && options.snapshot
-        ? await (template ??= createTemplate())
-        : undefined
+      backendName === 'pglite' && snapshotOption ? await (template ??= createTemplate()) : undefined
     const backend = await openBackend(prepared?.snapshot)
     const closeBackend = once(() => backend.close())
     let owned: (OwnedTestClient<Client> & { dispose(): Promise<void> }) | undefined
@@ -233,13 +235,13 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
     try {
       const ledgerSchema = prepared ? prepared.ledgerSchema : await prepare(backend)
       owned = await createClient(backend, 'test')
-      await options.seed?.(owned.client as ZenStackTransactionClient<Client>)
+      await seed?.(owned.client as ZenStackTransactionClient<Client>)
       const dispose = owned.dispose
       const isolation = createTestIsolation({
         client: owned.client,
-        bootstrap: options.bootstrap,
+        bootstrap,
         ...(ledgerSchema === undefined ? {} : { ledgerSchema }),
-        ...(options.seed === undefined ? {} : { seed: options.seed }),
+        ...(seed === undefined ? {} : { seed }),
       })
       let handle: TestDatabase<Client>
       let drainIsolation: Promise<void> | undefined
@@ -281,9 +283,16 @@ export function createTestSuite<S extends SchemaDef, Client extends ZenStackClie
         .then(acquire)
         .catch((error: unknown) => {
           const message =
-            options.backend +
+            backendName +
             ' test database setup failed: ' +
             (error instanceof Error ? error.message : String(error))
+          if (error instanceof TestBackendSetupError)
+            throw new TestBackendSetupError(
+              error.errors[0],
+              error.cleanupErrors[0],
+              message,
+              error.cleanupErrors,
+            )
           if (error instanceof AggregateError)
             throw new AggregateError(error.errors, message, { cause: error })
           throw new Error(message, { cause: error })

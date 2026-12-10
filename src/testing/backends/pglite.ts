@@ -95,7 +95,7 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
     dialect,
     close() {
       closing = true
-      return (closed ??= pending.then(() => database.close()))
+      return (closed ??= pending.finally(() => database.close()))
     },
     async snapshot() {
       const release = await acquire()

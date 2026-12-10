@@ -12,67 +12,44 @@ import {
   type ProvisionedDatabase,
 } from '../../../src/testing/backends/native'
 import { createBunSqliteDialect } from '../../fixtures/sqlite'
+import { createNativeProvisioner } from '../../fixtures/native'
 
 const postgresUrl = process.env.ZENLEV_TEST_POSTGRES_URL
 const mysqlUrl = process.env.ZENLEV_TEST_MYSQL_URL
 
 async function fixture(kind: 'postgresql' | 'mysql', nonempty = false) {
-  const databaseName = 'zenlev_native_' + randomUUID().replaceAll('-', '')
   const input = kind === 'postgresql' ? postgresUrl! : mysqlUrl!
-  const url = new URL(input)
-  const admin =
-    kind === 'postgresql'
-      ? new Kysely({
-          dialect: new PostgresDialect({ pool: new Pool({ connectionString: input }) }),
-        })
-      : new Kysely({ dialect: new MysqlDialect({ pool: createPool({ uri: input }) }) })
-  await sql`CREATE DATABASE ${sql.id(databaseName)}`.execute(admin)
-  url.pathname = '/' + databaseName
-  const pool =
-    kind === 'postgresql'
-      ? new Pool({ connectionString: url.href, options: '-c search_path=public,pg_catalog' })
-      : createPool({ uri: url.href })
-  const dialect =
-    kind === 'postgresql'
-      ? new PostgresDialect({ pool: pool as Pool })
-      : new MysqlDialect({ pool: pool as ReturnType<typeof createPool> })
-  const probe = new Kysely({ dialect })
-  async function releasePool() {
-    if (kind === 'postgresql') await (pool as Pool).end()
-    else
-      await new Promise<void>((resolve, reject) => {
-        ;(pool as ReturnType<typeof createPool>).end((error) => (error ? reject(error) : resolve()))
-      })
-  }
-  let released = 0
-  let disposed = 0
-  let dropped = false
-  const target: ProvisionedDatabase & { databaseName: string } = {
-    dialect,
-    databaseName,
-    async release() {
-      released += 1
-      await releasePool()
-    },
-    async disposeTarget() {
-      disposed += 1
-      await sql`DROP DATABASE ${sql.id(databaseName)}`.execute(admin)
-      dropped = true
-    },
-  }
-  if (nonempty) {
-    await sql`CREATE TABLE sentinel (id INTEGER PRIMARY KEY)`.execute(probe)
-    await sql`INSERT INTO sentinel VALUES (7)`.execute(probe)
-  }
-  return {
-    target,
-    probe,
-    counts: () => ({ released, disposed }),
-    async cleanup() {
-      if (released === 0) await releasePool()
-      if (!dropped) await sql`DROP DATABASE ${sql.id(databaseName)}`.execute(admin)
-      await admin.destroy()
-    },
+  const provisioner = createNativeProvisioner(kind, input, {
+    prefix: 'zenlev_native_',
+    postgresOptions: '-c search_path=public,pg_catalog',
+  })
+  try {
+    const provisioned = await provisioner.provision()
+    const record = provisioner.targets[0]!
+    const target: ProvisionedDatabase & { databaseName: string } = {
+      dialect: provisioned.dialect,
+      databaseName: provisioned.databaseName,
+      release: provisioned.release,
+      disposeTarget: provisioned.disposeTarget,
+    }
+    const probe = new Kysely({ dialect: provisioned.dialect })
+    if (nonempty) {
+      await sql`CREATE TABLE sentinel (id INTEGER PRIMARY KEY)`.execute(probe)
+      await sql`INSERT INTO sentinel VALUES (7)`.execute(probe)
+    }
+    return {
+      target,
+      probe,
+      counts: () => ({ released: record.releaseCount, disposed: record.disposeCount }),
+      async cleanup() {
+        await provisioner.close()
+      },
+    }
+  } catch (error) {
+    // Provisioning failed after CREATE DATABASE: release the pool if one was
+    // created, drop the database, and destroy the admin connection.
+    await Promise.allSettled([provisioner.close()])
+    throw error
   }
 }
 
@@ -392,9 +369,15 @@ test.skipIf(!postgresUrl)('PostgreSQL preflight supports an ordinary database ow
     try {
       await backend?.close()
     } finally {
-      await current.cleanup()
-      if (roleCreated) await sql`DROP ROLE ${sql.id(role)}`.execute(admin)
-      await admin.destroy()
+      try {
+        await current.cleanup()
+      } finally {
+        try {
+          if (roleCreated) await sql`DROP ROLE ${sql.id(role)}`.execute(admin)
+        } finally {
+          await admin.destroy()
+        }
+      }
     }
   }
 })
@@ -428,24 +411,141 @@ test('native close drains a held lease and prevents a later acquisition', async 
     releaseEntered()
     await gate
   })
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
   try {
-    await entered
+    await Promise.race([entered, operation])
     const closing = backend.close()
+    // Flush pending microtasks/timers so a premature dispose would be visible.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(disposed).toBe(false)
     continueLease()
     await operation
     await closing
     expect(disposed).toBe(true)
     await expect(sql`SELECT 1`.execute(db)).rejects.toThrow('closing')
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
   } finally {
     continueLease()
-    try {
-      await operation
-    } finally {
-      await backend.close()
-      await db.destroy()
+    const results = await Promise.allSettled([operation, backend.close(), db.destroy()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
     }
   }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
+})
+
+async function stubNative() {
+  const raw = new Database(':memory:')
+  let disposed = false
+  let releases = 0
+  const backend = await openNative(
+    async () => ({
+      dialect: createBunSqliteDialect(raw),
+      async release() {
+        releases += 1
+        raw.close()
+      },
+      async disposeTarget() {
+        disposed = true
+      },
+    }),
+    async () => {},
+  )
+  return { backend, state: () => ({ disposed, releases }) }
+}
+
+test('native concurrent close calls drain only after the held lease ends', async () => {
+  const { backend, state } = await stubNative()
+  const db = new Kysely({ dialect: backend.dialect })
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const operation = db.connection().execute(async (connection) => {
+    await sql`SELECT 1`.execute(connection)
+    entered.resolve()
+    await gate.promise
+  })
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
+  try {
+    await Promise.race([entered.promise, operation])
+    const first = backend.close()
+    const second = backend.close()
+    expect(second).toBe(first)
+    let settled = 0
+    void Promise.all([first, second]).then(() => {
+      settled += 1
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state().disposed).toBe(false)
+    expect(settled).toBe(0)
+    gate.resolve()
+    await Promise.all([operation, first, second])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(settled).toBe(1)
+    expect(state()).toEqual({ disposed: true, releases: 1 })
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
+  } finally {
+    gate.resolve()
+    const results = await Promise.allSettled([operation, backend.close(), db.destroy()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
+    }
+  }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
+})
+
+test('native double releaseConnection does not consume a later lease', async () => {
+  const { backend, state } = await stubNative()
+  const driver = backend.dialect.createDriver()
+  let second: Awaited<ReturnType<typeof driver.acquireConnection>> | undefined
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
+  try {
+    const first = await driver.acquireConnection()
+    await driver.releaseConnection(first)
+    // Releasing the same connection again must be a no-op, not a lease decrement.
+    await driver.releaseConnection(first)
+    second = await driver.acquireConnection()
+    const closing = backend.close()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state().disposed).toBe(false)
+    await driver.releaseConnection(second)
+    await closing
+    expect(state().disposed).toBe(true)
+    expect(state().releases).toBe(1)
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
+  } finally {
+    const results = await Promise.allSettled([
+      ...(second ? [driver.releaseConnection(second)] : []),
+      backend.close(),
+    ])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
+    }
+  }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
 })
 
 for (const method of ['createDriver', 'createAdapter'] as const) {

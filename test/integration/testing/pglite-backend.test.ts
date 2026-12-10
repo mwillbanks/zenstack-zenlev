@@ -73,8 +73,11 @@ test('PGlite backend executes migration batches and preserves bound data and aff
     expect(batch.numAffectedRows).toBe(1n)
     await sql.raw('-- empty statement').execute(db)
   } finally {
-    await db.destroy()
-    await backend.close()
+    try {
+      await db.destroy()
+    } finally {
+      await backend.close()
+    }
   }
 })
 
@@ -101,8 +104,11 @@ test('PGlite backend retains transaction role and rolls back on failure', async 
     ).rejects.toBe(failure)
     expect((await sql`SELECT * FROM record`.execute(db)).rows).toEqual([])
   } finally {
-    await db.destroy()
-    await backend.close()
+    try {
+      await db.destroy()
+    } finally {
+      await backend.close()
+    }
   }
 })
 
@@ -145,6 +151,10 @@ test('PGlite backend leases serialize independent logical clients', async () => 
   const second = new Kysely({ dialect })
   let writer: Promise<void> | undefined
   let reader: Promise<unknown> | undefined
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
   try {
     await sql.raw('CREATE TABLE record(id integer)').execute(first)
     writer = first.transaction().execute(async (tx) => {
@@ -163,13 +173,21 @@ test('PGlite backend leases serialize independent logical clients', async () => 
     expect(events).toEqual(['writer committed', 'reader acquired'])
     await first.destroy()
     expect((await sql`SELECT * FROM record`.execute(second)).rows).toHaveLength(1)
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
   } finally {
     finish.resolve()
     await Promise.allSettled([writer, reader])
-    await first.destroy()
-    await second.destroy()
-    await backend.close()
+    const results = await Promise.allSettled([first.destroy(), second.destroy(), backend.close()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
+    }
   }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
 })
 
 test('PGlite snapshots clone schema and data without sharing later writes', async () => {
@@ -184,8 +202,11 @@ test('PGlite snapshots clone schema and data without sharing later writes', asyn
       .execute(original)
     dump = await template.snapshot()
   } finally {
-    await original.destroy()
-    await template.close()
+    try {
+      await original.destroy()
+    } finally {
+      await template.close()
+    }
   }
   const left = await openPGlite({ extensions: { citext }, snapshot: dump })
   const first = new Kysely({ dialect: left.dialect })
@@ -201,12 +222,18 @@ test('PGlite snapshots clone schema and data without sharing later writes', asyn
         (await sql`SELECT label FROM record WHERE label='original'`.execute(second)).rows,
       ).toHaveLength(1)
     } finally {
-      await second.destroy()
-      await right.close()
+      try {
+        await second.destroy()
+      } finally {
+        await right.close()
+      }
     }
   } finally {
-    await first.destroy()
-    await left.close()
+    try {
+      await first.destroy()
+    } finally {
+      await left.close()
+    }
   }
 })
 
