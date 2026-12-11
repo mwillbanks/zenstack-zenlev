@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Added
 
 - Add typed ZenStack mocks and isolated SQLite, PGlite, PostgreSQL, and MySQL test suites that bootstrap from ZModel or replay Zenlev migrations. Check native database catalogs before taking ownership of disposable targets.
