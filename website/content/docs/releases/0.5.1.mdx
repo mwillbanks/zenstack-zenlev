@@ -1,0 +1,9 @@
+---
+title: Zenlev 0.5.1
+description: Changes in Zenlev 0.5.1.
+---
+
+### Fixed
+
+- Keep ZModel and application lint fingerprints stable when unrelated declarations or queries change. Existing exact exceptions can still match their original source.
+- Analyze supported PostgreSQL constraint-only ALTER statements as changes to existing tables. Reuse index evidence and keep missing catalog facts separate from proven violations.
