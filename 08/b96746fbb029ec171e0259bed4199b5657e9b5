@@ -1,0 +1,14 @@
+test/integration/testing/pglite-backend.test.ts
+  h_0d88d2d82561a7 704-949
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "08b96746fbb029ec171e0259bed4199b5657e9b5",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
