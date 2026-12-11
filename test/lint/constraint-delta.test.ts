@@ -229,16 +229,26 @@ export async function up(db: unknown) { await sql\`DROP INDEX public."MixedCase"
   }
 })
 
-test('delegated partial indexes do not provide migration foreign-key coverage evidence', async () => {
-  const cwd = await mkdtemp(join(import.meta.dir, '.constraint-delegate-partial-index-'))
+test('unnamed modeled uniques are not trusted after a same-table constraint drop', async () => {
+  const cwd = await mkdtemp(join(import.meta.dir, '.constraint-unnamed-dropped-constraint-'))
   try {
     await Bun.write(
       join(cwd, 'schema.zmodel'),
-      '\ndatasource db { provider = "postgresql" }\nattribute @@indexWhere(predicate: String)\nattribute @@nullsNotDistinct()\nmodel Base {\n  id String @id\n  ownerId String @map("owner_id")\n  type String\n  @@delegate(type)\n  @@map("Item")\n  @@unique([ownerId])\n  @@nullsNotDistinct\n  @@indexWhere(predicate: "owner_id IS NOT NULL")\n}\nmodel Item extends Base {\n  \n}\n',
+      `
+datasource db { provider = "postgresql" }
+model Item {
+  id String @id
+  ownerId String @map("owner_id")
+  @@map("MixedCase")
+  @@unique([ownerId])
+}
+`,
     )
     await Bun.write(
-      join(cwd, 'migrations', 'm1_add_constraint.ts'),
-      'import { sql } from \'kysely\'\nexport async function up(db: unknown) { await sql`ALTER TABLE public."Item" ADD CONSTRAINT owner_fk FOREIGN KEY (owner_id) REFERENCES public.owners(id)`.execute(db) }\n',
+      join(cwd, 'migrations', 'm1_drop_unique_constraint.ts'),
+      "import { sql } from 'kysely'\nexport async function up(db: unknown) { await sql`" +
+        replacement.replace('DROP CONSTRAINT owner_fk,', 'DROP CONSTRAINT owner_unique,') +
+        '`.execute(db) }\n',
     )
 
     const result = await lintProject(
@@ -246,11 +256,48 @@ test('delegated partial indexes do not provide migration foreign-key coverage ev
       { maxWarnings: 0 },
     )
 
-    expect(result.status).toBe('failed')
-    expect(result.diagnostics).toEqual([])
-    expect(result.coverage.gaps.map((gap) => gap.ruleId)).toEqual(['zenlev/keys/foreign-key-index'])
+    expect(result).toMatchObject({
+      status: 'failed',
+      diagnostics: [],
+      coverage: { gaps: [{ ruleId: 'zenlev/keys/foreign-key-index' }] },
+    })
   } finally {
     await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('delegated partial indexes do not provide migration foreign-key coverage evidence', async () => {
+  const delegateAttributes = [
+    '@@delegate(type)\n  @@map("Item")\n  @@unique([ownerId])\n  @@nullsNotDistinct\n  @@indexWhere(predicate: "owner_id IS NOT NULL")',
+    '@@delegate(type)\n  @@unique([ownerId])\n  @@map("Item")\n  @@indexWhere(predicate: "owner_id IS NOT NULL")',
+  ]
+  for (const attributes of delegateAttributes) {
+    const cwd = await mkdtemp(join(import.meta.dir, '.constraint-delegate-partial-index-'))
+    try {
+      await Bun.write(
+        join(cwd, 'schema.zmodel'),
+        '\ndatasource db { provider = "postgresql" }\nattribute @@indexWhere(predicate: String)\nattribute @@nullsNotDistinct()\nmodel Base {\n  id String @id\n  ownerId String @map("owner_id")\n  type String\n  ' +
+          attributes +
+          '\n}\nmodel Item extends Base {\n  \n}\n',
+      )
+      await Bun.write(
+        join(cwd, 'migrations', 'm1_add_constraint.ts'),
+        'import { sql } from \'kysely\'\nexport async function up(db: unknown) { await sql`ALTER TABLE public."Item" ADD CONSTRAINT owner_fk FOREIGN KEY (owner_id) REFERENCES public.owners(id)`.execute(db) }\n',
+      )
+
+      const result = await lintProject(
+        { cwd, lint: { presets: [], rules: { 'zenlev/keys/foreign-key-index': 'error' } } },
+        { maxWarnings: 0 },
+      )
+
+      expect(result.status).toBe('failed')
+      expect(result.diagnostics).toEqual([])
+      expect(result.coverage.gaps.map((gap) => gap.ruleId)).toEqual([
+        'zenlev/keys/foreign-key-index',
+      ])
+    } finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
   }
 })
 

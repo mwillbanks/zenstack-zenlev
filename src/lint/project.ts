@@ -65,6 +65,11 @@ async function readOffline(
   )
   const addMigration = (input: LintInput) => {
     const tables = new Set(input.nodes.filter((node) => node.constraintOnly).map(tableIdentity))
+    const droppedConstraintTables = new Set(
+      input.nodes
+        .filter((node) => node.kind === 'constraint' && node.action === 'drop')
+        .map(tableIdentity),
+    )
     const droppedIndexes = new Set(
       input.nodes
         .filter(
@@ -92,7 +97,8 @@ async function readOffline(
       (node) =>
         tables.has(tableIdentity(node)) &&
         (node.nameKnown === false
-          ? unqualifiedDroppedIndexes.size === 0 &&
+          ? !droppedConstraintTables.has(tableIdentity(node)) &&
+            unqualifiedDroppedIndexes.size === 0 &&
             (node.schema === undefined
               ? droppedIndexSchemas.size === 0
               : !droppedIndexSchemas.has(node.schema))

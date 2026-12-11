@@ -148,6 +148,15 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
       if (name === '@@index' || name === '@@unique') {
         const indexName = literal(attribute, 'map') ?? literal(attribute, 'name')
         const physicalIndex = projectedTable?.indexes[projectedIndex++]
+        const following = declaration.attributes.slice(index + 1)
+        const nextIndex = following.findIndex(
+          (item) => item.decl.$refText === '@@index' || item.decl.$refText === '@@unique',
+        )
+        const partial =
+          physicalIndex?.predicate !== undefined ||
+          following
+            .slice(0, nextIndex < 0 ? undefined : nextIndex)
+            .some((item) => item.decl.$refText === '@@indexWhere')
         emit(attribute, {
           ...scope,
           kind: name === '@@unique' ? 'unique' : 'index',
@@ -156,12 +165,7 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
           explicit: indexName !== undefined,
           unique: name === '@@unique',
           columns: mapFields(references(arg(attribute, 'fields'))),
-          partial:
-            physicalIndex?.predicate !== undefined ||
-            declaration.attributes
-              .slice(index + 1)
-              .find((item) => item.decl.$refText !== '@@nullsNotDistinct')?.decl.$refText ===
-              '@@indexWhere',
+          partial,
         })
       }
       if (name === '@@allow' || name === '@@deny') {
