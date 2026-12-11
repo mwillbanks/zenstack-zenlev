@@ -1,0 +1,20 @@
+AGENTS.md
+  h_0d88d2d82561a7 54,64
+website/content/docs/guides/_skills/zenlev-migration-authoring/SKILL.md
+  h_0d88d2d82561a7 32
+website/content/docs/reference/lint-rules.mdx
+  h_0d88d2d82561a7 61
+website/content/docs/reference/rules/foreign-key-index.mdx
+  h_0d88d2d82561a7 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bfc15c2eead57a3d7a82ea2dd8958d66a14af92",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
