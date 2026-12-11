@@ -178,6 +178,27 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
             client,
             sql`LOCK TABLE ${sql.join(tables.map((table) => sql.id(table.schema, table.name)))} IN ACCESS EXCLUSIVE MODE`,
           )
+          // LOCK TABLE takes no schema lock, so between the re-check below and
+          // TRUNCATE a concurrent ALTER SCHEMA ... RENAME plus a replacement
+          // schema's same-named table could still redirect the by-name
+          // TRUNCATE. Locking the target namespaces' pg_catalog rows FOR UPDATE
+          // makes schema renames wait for the rest of this transaction, so no
+          // rename can redirect the TRUNCATE at any point after this; the
+          // (oid, ns) re-check still catches swaps completed before this lock.
+          // Only target schemas are locked: protected/ledger tables are never
+          // truncated by name here, so their schemas need no lock.
+          const schemas = [...new Set(tables.map((table) => table.schema))]
+          try {
+            await physicalQuery(
+              client,
+              sql`SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname IN (${sql.join(schemas.map((schema) => sql`${schema}`))}) ORDER BY n.oid FOR UPDATE`,
+            )
+          } catch (error) {
+            // Non-superusers cannot lock pg_catalog rows (42501), even as schema
+            // owners; proceed unlocked — the (oid, ns) re-check still catches
+            // swaps completed before it, retaining a residual post-check rename window.
+            if ((error as { code?: unknown }).code !== '42501') throw error
+          }
           const { rows: reResolved } = await physicalQuery<{
             index: number
             oid: number | null

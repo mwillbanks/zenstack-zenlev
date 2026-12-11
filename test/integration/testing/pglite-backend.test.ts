@@ -2,8 +2,17 @@ import { expect, spyOn, test } from 'bun:test'
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { Kysely, sql, type Dialect, type Driver } from 'kysely'
+import type { SchemaDef } from '@zenstackhq/schema'
+import type { ZenStackClientLike } from '../../../src/database'
 import { TestBackendSetupError } from '../../../src/testing/backends/errors'
 import { openPGlite } from '../../../src/testing/backends/pglite'
+import { createZenStackTestSuite } from '../../../src/testing/suite'
+
+const postgresqlSchema = {
+  provider: { type: 'postgresql' },
+  models: {},
+  plugins: {},
+} as const satisfies SchemaDef
 
 function deferred() {
   let resolve!: () => void
@@ -282,7 +291,7 @@ test('PGlite preserves failed initialization and physical cleanup errors', async
   }
 })
 
-test('PGlite real close failure after failed readiness is not a setup-and-cleanup aggregate', async () => {
+test('PGlite identical readiness and close failures report readiness once with a distinct cleanup error', async () => {
   const setup = new Error('extension failed')
   let database: PGlite | undefined
   let failure: unknown
@@ -301,15 +310,103 @@ test('PGlite real close failure after failed readiness is not a setup-and-cleanu
     failure = error
   }
   try {
-    expect(failure).toBeInstanceOf(Error)
-    expect(failure).not.toBeInstanceOf(TestBackendSetupError)
-    expect((failure as Error).message).toMatch(/cleanup could not run before readiness/)
-    expect((failure as { cause?: unknown }).cause).toBe(setup)
-    const cleanupErrors = (failure as { cleanupErrors?: readonly unknown[] }).cleanupErrors ?? []
-    expect(cleanupErrors).not.toContain(setup)
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors).toHaveLength(2)
+    expect(aggregate.errors.filter((error) => error === setup)).toHaveLength(1)
+    expect(aggregate.errors[0]).toBe(setup)
+    const incomplete = aggregate.errors[1]
+    expect(incomplete).not.toBe(setup)
+    expect((incomplete as Error).message).toMatch(/cleanup could not run before readiness/i)
+    expect((incomplete as { cause?: unknown }).cause).toBe(setup)
+    expect(aggregate.cleanupErrors).toEqual([incomplete])
+    expect(aggregate.cleanupErrors).not.toContain(setup)
+    expect(aggregate.message).toMatch(/cleanup could not run before readiness/i)
   } finally {
     if (database) await Promise.allSettled([database.close()])
   }
+})
+
+test('suite close racing a failed PGlite open rejects with the distinct incomplete-cleanup error', async () => {
+  const setup = new Error('extension failed')
+  const entered = deferred()
+  const gate = deferred()
+  let database: PGlite | undefined
+  const client: ZenStackClientLike = {
+    $schema: postgresqlSchema,
+    $qb: {} as Kysely<unknown>,
+    $qbRaw: {} as Kysely<unknown>,
+    async $transaction() {
+      throw new Error('The lifecycle fixture does not run transactions')
+    },
+  }
+  const suite = await createZenStackTestSuite({
+    schema: postgresqlSchema,
+    backend: 'pglite',
+    bootstrap: { mode: 'schema', zmodel: 'schema.zmodel' },
+    extensions: {
+      broken: {
+        setup: async (instance: PGlite) => {
+          database = instance
+          entered.resolve()
+          await gate.promise
+          throw setup
+        },
+      },
+    },
+    createClient() {
+      return {
+        client,
+        dispose() {},
+      }
+    },
+  })
+  const opened = suite.open()
+  const openingFailure = opened.catch((error: unknown) => error)
+  let closingFailure: Promise<unknown> | undefined
+  try {
+    await Promise.race([entered.promise, openingFailure])
+    expect(database).toBeDefined()
+    const closing = suite.close()
+    closingFailure = closing.catch((error: unknown) => error)
+    gate.resolve()
+    const failure = await openingFailure
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors[0]).toBe(setup)
+    expect(aggregate.errors.filter((error) => error === setup)).toHaveLength(1)
+    const incomplete = aggregate.errors[1]
+    expect(incomplete).not.toBe(setup)
+    expect((incomplete as Error).message).toMatch(/cleanup could not run/i)
+    expect(aggregate.cleanupErrors).toEqual([incomplete])
+    expect(await closingFailure).toBe(incomplete)
+    expect(await closingFailure).not.toBe(setup)
+  } finally {
+    gate.resolve()
+    entered.resolve()
+    await Promise.allSettled([openingFailure, closingFailure])
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+test('TestBackendSetupError replaces an identical cleanup error with a distinct synthesized error', () => {
+  const setup = new Error('setup failed')
+  const aggregate = new TestBackendSetupError(setup, setup, 'msg')
+  expect(aggregate.errors[0]).toBe(setup)
+  expect(aggregate.errors.filter((error) => error === setup)).toHaveLength(1)
+  expect(aggregate.errors[1]).not.toBe(setup)
+  expect((aggregate.errors[1] as Error).message).toBe(
+    'Backend cleanup could not run after setup failure',
+  )
+  expect((aggregate.errors[1] as { cause?: unknown }).cause).toBe(setup)
+  expect(aggregate.cleanupErrors).toEqual([aggregate.errors[1]])
+  expect(aggregate.cleanupErrors[0]).not.toBe(setup)
+
+  const withList = new TestBackendSetupError(setup, setup, 'msg', [setup])
+  expect(withList.errors.filter((error) => error === setup)).toHaveLength(1)
+  expect(withList.errors[1]).not.toBe(setup)
+  expect((withList.errors[1] as { cause?: unknown }).cause).toBe(setup)
+  expect(withList.cleanupErrors).toEqual([withList.errors[1]])
 })
 
 test('PGlite reports failed extension initialization without returning a backend', async () => {

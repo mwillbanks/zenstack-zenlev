@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ZenStackClient } from '@zenstackhq/orm'
 import { PolicyPlugin } from '@zenstackhq/plugin-policy'
-import { Kysely, sql } from 'kysely'
+import { Kysely, sql, type CompiledQuery, type DatabaseConnection, type Dialect } from 'kysely'
 import { compileDynamicSchema } from '../../../src/dynamic/schema'
 import type { ZenStackClientLike } from '../../../src/database'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
@@ -26,7 +26,98 @@ function provisioner(backend: 'postgresql' | 'mysql') {
   }
 }
 
-async function fixture(backend: Backend, tableLedger = false, withSeed = true) {
+/** Wrap a dialect so connections pause inside executeQuery when a TRUNCATE is submitted. */
+function truncateGatingDialect(
+  dialect: Dialect,
+  onTruncate: () => Promise<void>,
+  denyNamespaceLock = false,
+): Dialect {
+  const wrapped = new WeakMap<DatabaseConnection, DatabaseConnection>()
+  const rawOf = new WeakMap<DatabaseConnection, DatabaseConnection>()
+  function wrapConnection(real: DatabaseConnection): DatabaseConnection {
+    const existing = wrapped.get(real)
+    if (existing) return existing
+    const proxy = new Proxy(real, {
+      get(target, key) {
+        if (key === 'executeQuery') {
+          return async (
+            compiled: CompiledQuery,
+            options?: Parameters<DatabaseConnection['executeQuery']>[1],
+          ) => {
+            if (
+              denyNamespaceLock &&
+              compiled.sql.includes('pg_namespace') &&
+              compiled.sql.includes('FOR UPDATE')
+            )
+              throw Object.assign(new Error('permission denied for table pg_namespace'), {
+                code: '42501',
+              })
+            if (/^\s*TRUNCATE\b/i.test(compiled.sql)) await onTruncate()
+            return target.executeQuery(compiled, options)
+          }
+        }
+        if (key === 'streamQuery') {
+          return async function* (
+            compiled: CompiledQuery,
+            chunkSize: number,
+            options?: Parameters<DatabaseConnection['streamQuery']>[2],
+          ) {
+            if (/^\s*TRUNCATE\b/i.test(compiled.sql)) await onTruncate()
+            yield* target.streamQuery(compiled, chunkSize, options)
+          }
+        }
+        const member = Reflect.get(target, key, target) as unknown
+        return typeof member === 'function'
+          ? (member as (...args: never[]) => unknown).bind(target)
+          : member
+      },
+    }) as DatabaseConnection
+    wrapped.set(real, proxy)
+    rawOf.set(proxy, real)
+    return proxy
+  }
+  let wrappedDriver: ReturnType<Dialect['createDriver']> | undefined
+  return new Proxy(dialect, {
+    get(target, key) {
+      if (key === 'createDriver') {
+        return () => {
+          if (!wrappedDriver) {
+            const driver = target.createDriver()
+            wrappedDriver = new Proxy(driver, {
+              get(dtarget, dkey) {
+                if (dkey === 'acquireConnection') {
+                  return async (...args: Parameters<typeof driver.acquireConnection>) =>
+                    wrapConnection(await dtarget.acquireConnection(...args))
+                }
+                if (dkey === 'releaseConnection') {
+                  return async (connection: DatabaseConnection) =>
+                    dtarget.releaseConnection(rawOf.get(connection) ?? connection)
+                }
+                const member = Reflect.get(dtarget, dkey, dtarget) as unknown
+                return typeof member === 'function'
+                  ? (member as (...args: never[]) => unknown).bind(dtarget)
+                  : member
+              },
+            }) as typeof driver
+          }
+          return wrappedDriver
+        }
+      }
+      const member = Reflect.get(target, key, target) as unknown
+      return typeof member === 'function'
+        ? (member as (...args: never[]) => unknown).bind(target)
+        : member
+    },
+  }) as Dialect
+}
+
+async function fixture(
+  backend: Backend,
+  tableLedger = false,
+  withSeed = true,
+  gateTruncate = false,
+  denyNamespaceLock = false,
+) {
   const cwd = await mkdtemp(resolve(import.meta.dir, '.zenlev-isolation-'))
   const provider = backend === 'pglite' ? 'postgresql' : backend
   const native =
@@ -35,6 +126,14 @@ async function fixture(backend: Backend, tableLedger = false, withSeed = true) {
   let denySeed = false
   let seeds = 0
   let swapClient: Kysely<unknown> | undefined
+  const truncateEntered = Promise.withResolvers<void>()
+  const truncateRelease = Promise.withResolvers<void>()
+  const truncateGate = gateTruncate
+    ? {
+        entered: truncateEntered.promise,
+        release: () => truncateRelease.resolve(),
+      }
+    : undefined
   try {
     await Bun.write(
       resolve(cwd, 'schema.zmodel'),
@@ -94,7 +193,19 @@ export async function up(ctx) {
             : { mode: 'schema', cwd, zmodel: 'schema.zmodel' },
         createClient({ schema, dialect, purpose }) {
           const client = new ZenStackClient(schema, {
-            dialect,
+            dialect:
+              purpose === 'test' && (truncateGate || denyNamespaceLock)
+                ? truncateGatingDialect(
+                    dialect,
+                    truncateGate
+                      ? async () => {
+                          truncateEntered.resolve()
+                          await truncateRelease.promise
+                        }
+                      : async () => {},
+                    denyNamespaceLock,
+                  )
+                : dialect,
             ...(purpose === 'test' ? { plugins: [new PolicyPlugin()] } : {}),
           })
           // Borrowed-driver wrapper over the same pool for a second connection;
@@ -118,6 +229,7 @@ export async function up(ctx) {
       get swap() {
         return swapClient
       },
+      truncateGate,
       seeds: () => seeds,
       rejectSeed: () => {
         failSeed = true
@@ -611,11 +723,12 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
 
 // A schema swap preserves the table OID, so only comparing (tableOid, schemaOid)
 // pairs catches it. LOCK TABLE takes no lock on the schema itself (probe-verified),
-// so renaming both schemas under the held table lock is not blocked by reset.
+// so renaming both schemas while reset is queued on the held table lock (before it
+// can take the namespace lock) still completes and must be caught by the re-check.
 test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   'postgresql reset rejects when a concurrent schema swap changes the target namespace under its lock',
   async () => {
-    const context = await fixture('postgresql', false, false)
+    const context = await fixture('postgresql')
     const lockHeld = Promise.withResolvers<void>()
     const allowSwap = Promise.withResolvers<void>()
     let swapping: Promise<void> | undefined
@@ -624,8 +737,12 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
       const database = await context.suite.open()
       const swap = context.swap
       if (!swap) throw new Error('fixture did not expose a swap client')
-      await sql`INSERT INTO items (id, value) VALUES (1, 'x')`.execute(database.client.$qbRaw)
-      await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(database.client.$qbRaw)
+      const { rows: itemRows } = await sql<{ id: number }>`
+        SELECT id FROM public.items ORDER BY id LIMIT 1`.execute(swap)
+      const seededItemId = Number(itemRows[0]!.id)
+      await sql`INSERT INTO children (id, "itemId") VALUES (1, ${seededItemId})`.execute(
+        database.client.$qbRaw,
+      )
       await sql`CREATE SCHEMA swap_target`.execute(swap)
       const { rows: oidRows } = await sql<{ oid: number; schemaOid: number }>`
         SELECT 'public.children'::regclass::oid AS oid,
@@ -641,9 +758,10 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
         await sql`ALTER TABLE public.children SET SCHEMA swap_target`.execute(trx)
         await sql`ALTER SCHEMA public RENAME TO public_stolen`.execute(trx)
         await sql`ALTER SCHEMA swap_target RENAME TO public`.execute(trx)
-        await sql`INSERT INTO public.children VALUES (99, 1)`.execute(trx)
+        await sql`INSERT INTO public.children VALUES (99, ${seededItemId})`.execute(trx)
       })
       await Promise.race([lockHeld.promise, swapping])
+      const seedsBeforeReset = context.seeds()
       resetting = database.reset({ tables: [{ schema: 'public', name: 'children' }] })
       let resetError: unknown
       let resetSettled = false
@@ -684,12 +802,12 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
         swap,
       )
       expect(Number(swappedOidRows[0]!.schemaOid)).not.toBe(oldSchemaOid)
-      expect(context.seeds()).toBe(0)
+      expect(context.seeds()).toBe(seedsBeforeReset)
       expect(
         (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(swap)).rows,
       ).toEqual([
-        { id: 1, itemId: 1 },
-        { id: 99, itemId: 1 },
+        { id: 1, itemId: seededItemId },
+        { id: 99, itemId: seededItemId },
       ])
     } finally {
       allowSwap.resolve()
@@ -700,5 +818,94 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
     }
   },
   // Poll deadline below is 5s after provisioning; stay ahead of Bun's 5s default.
+  15_000,
+)
+
+// The local superuser fixture cannot produce a real 42501 on pg_namespace, so
+// the denyNamespaceLock fixture flag simulates least-privilege denial; reset
+// must fall back to proceeding without the namespace lock.
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'postgresql reset proceeds when the namespace lock is denied (42501)',
+  async () => {
+    const context = await fixture('postgresql', false, true, false, true)
+    try {
+      const database = await context.suite.open()
+      await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(database.client.$qbRaw)
+      await database.client.item!.create({ data: { value: 'added' } })
+      await database.reset({
+        tables: [
+          { schema: 'public', name: 'children' },
+          { schema: 'public', name: 'items' },
+        ],
+      })
+      expect(context.seeds()).toBe(2)
+      expect(await database.client.item!.findMany()).toEqual([{ id: 1, value: 'seed' }])
+      expect(
+        (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(context.swap!))
+          .rows,
+      ).toEqual([])
+    } finally {
+      await context.close()
+    }
+  },
+)
+
+// Pause reset immediately before its TRUNCATE executes (gate in the fixture's
+// test dialect): by then reset holds the namespace rows FOR UPDATE, so a
+// concurrent ALTER SCHEMA ... RENAME must block (lock_timeout) instead of
+// redirecting the by-name TRUNCATE to a replacement schema's table.
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'postgresql reset blocks a schema rename through its TRUNCATE',
+  async () => {
+    const context = await fixture('postgresql', false, true, true)
+    let resetting: Promise<void> | undefined
+    let renaming: Promise<void> | undefined
+    try {
+      const database = await context.suite.open()
+      const swap = context.swap
+      const gate = context.truncateGate
+      if (!swap) throw new Error('fixture did not expose a swap client')
+      if (!gate) throw new Error('fixture did not expose a truncate gate')
+      const { rows: itemRows } = await sql<{ id: number }>`
+        SELECT id FROM public.items ORDER BY id LIMIT 1`.execute(swap)
+      const seededItemId = Number(itemRows[0]!.id)
+      await sql`INSERT INTO children (id, "itemId") VALUES (1, ${seededItemId})`.execute(
+        database.client.$qbRaw,
+      )
+      resetting = database.reset({
+        tables: [
+          { schema: 'public', name: 'children' },
+          { schema: 'public', name: 'items' },
+        ],
+      })
+      await Promise.race([gate.entered, resetting])
+      renaming = swap.transaction().execute(async (trx) => {
+        await sql`SET LOCAL lock_timeout = '800ms'`.execute(trx)
+        await sql`ALTER SCHEMA public RENAME TO public_renamed`.execute(trx)
+      })
+      const renameError = await renaming.catch((caught: unknown) => caught)
+      expect(renameError).toBeInstanceOf(Error)
+      expect((renameError as Error).message).toContain('lock timeout')
+      gate.release()
+      await resetting
+      expect(await database.client.item!.findMany()).toEqual([{ id: seededItemId, value: 'seed' }])
+      expect(
+        (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(swap)).rows,
+      ).toEqual([])
+      // The namespace lock was released with reset's transaction, so the same
+      // rename now succeeds; the finally block renames it back best-effort.
+      await sql`ALTER SCHEMA public RENAME TO public_renamed`.execute(swap)
+    } finally {
+      context.truncateGate?.release()
+      await Promise.allSettled(
+        [resetting, renaming].filter((pending): pending is Promise<void> => pending !== undefined),
+      )
+      const swap = context.swap
+      if (swap) {
+        await Promise.allSettled([sql`ALTER SCHEMA public_renamed RENAME TO public`.execute(swap)])
+      }
+      await context.close()
+    }
+  },
   15_000,
 )

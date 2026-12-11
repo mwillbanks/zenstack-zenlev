@@ -8,7 +8,12 @@ export class TestBackendSetupError extends AggregateError {
     message: string,
     cleanupErrors?: readonly unknown[],
   ) {
-    super([setupError, ...(cleanupErrors ?? [cleanupError])], message)
-    this.cleanupErrors = cleanupErrors ?? [cleanupError]
+    const normalized = (cleanupErrors ?? [cleanupError]).map((entry) =>
+      entry === setupError
+        ? new Error('Backend cleanup could not run after setup failure', { cause: setupError })
+        : entry,
+    )
+    super([setupError, ...normalized], message)
+    this.cleanupErrors = normalized
   }
 }

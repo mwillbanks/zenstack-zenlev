@@ -66,15 +66,16 @@ function dialectOf(node: LintNode): Dialect | undefined {
     : undefined
 }
 
+export function tableMatchKey(node: LintNode, dialect?: Dialect): string {
+  const table = node.kind === 'table' || node.kind === 'view' ? node.name : node.table
+  if (table === undefined) return ''
+  const resolved = dialect ?? dialectOf(node)
+  return identity(node.schema, resolved === undefined ? table : tableNameKey(resolved, table))
+}
+
 export function sameTable(left: LintNode, right: LintNode): boolean {
   const dialect = dialectOf(left) ?? dialectOf(right)
-  const folded = (node: LintNode): string => {
-    const table = node.kind === 'table' || node.kind === 'view' ? node.name : node.table
-    return table === undefined
-      ? ''
-      : identity(node.schema, dialect === undefined ? table : tableNameKey(dialect, table))
-  }
-  return folded(left) === folded(right)
+  return tableMatchKey(left, dialect) === tableMatchKey(right, dialect)
 }
 
 export function sameColumn(node: LintNode, a: string, b: string): boolean {
@@ -85,10 +86,9 @@ export function sameColumn(node: LintNode, a: string, b: string): boolean {
 function activeNodes(context: LintRuleContext): readonly LintNode[] {
   const active = new Map<string, LintNode>()
   for (const node of context.nodes) {
-    const table = tableIdentity(node)
     if (node.kind === 'table' && node.action === 'drop') {
       for (const [key, previous] of active) {
-        if (tableIdentity(previous) === table) active.delete(key)
+        if (sameTable(previous, node)) active.delete(key)
       }
       continue
     }
@@ -168,13 +168,13 @@ export function defineTableRule(
     return {
       '*': (node) => {
         if (node.kind === 'table' && node.action === 'drop') return
-        const identity = tableIdentity(node)
-        if (!identity || checked.has(identity)) return
+        const key = tableMatchKey(node)
+        if (!key || checked.has(key)) return
         const table = context.nodes.find(
-          (candidate) => candidate.kind === 'table' && tableIdentity(candidate) === identity,
+          (candidate) => candidate.kind === 'table' && sameTable(candidate, node),
         )
         if (!table) return
-        checked.add(identity)
+        checked.add(key)
         visit({ ...table, ...(node.source ? { source: node.source } : {}) })
       },
     }
