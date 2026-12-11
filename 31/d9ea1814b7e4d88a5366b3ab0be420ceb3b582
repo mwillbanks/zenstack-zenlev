@@ -1,0 +1,30 @@
+src/lint/rules/shared.ts
+  h_0d88d2d82561a7 69-75,78,91,171-172,174,177
+src/testing/backends/errors.ts
+  h_0d88d2d82561a7 11-17
+src/testing/backends/pglite.ts
+  h_0d88d2d82561a7 30-38,40,70-73
+src/testing/isolation.ts
+  h_0d88d2d82561a7 181-201
+test/integration/testing/isolation.test.ts
+  h_0d88d2d82561a7 6,29-120,129-136,196-208,232,726-727,731,740-745,761,764,805,809-810,823-911
+test/integration/testing/pglite-backend.test.ts
+  h_0d88d2d82561a7 5-6,9-15,294,313-324,330-411
+test/lint/rules/keys.test.ts
+  h_0d88d2d82561a7 2,80-89,114-153
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  h_0d88d2d82561a7 37
+website/content/docs/guides/testing.mdx
+  h_0d88d2d82561a7 75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "31d9ea1814b7e4d88a5366b3ab0be420ceb3b582",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
