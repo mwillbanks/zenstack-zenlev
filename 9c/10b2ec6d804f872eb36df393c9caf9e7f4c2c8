@@ -1,0 +1,28 @@
+src/lint/indexes.ts
+  h_0d88d2d82561a7 2-3,6-50,57,62,67,72-82
+src/testing/backends/errors.ts
+  h_0d88d2d82561a7 1-5,17
+src/testing/backends/pglite.ts
+  h_0d88d2d82561a7 2,20-64,66-68,74-77,81,89,96,99-105,136-169,173,175-177,184,202-216
+src/testing/isolation.ts
+  h_0d88d2d82561a7 177,188-190,196,199-201,203-204
+test/integration/testing/isolation.test.ts
+  h_0d88d2d82561a7 6-14,34,39,119,132,134,194-198,220-224,250,252-258,826-828,832-833,835-862,864-898,900-913,916
+test/integration/testing/pglite-backend.test.ts
+  h_0d88d2d82561a7 7,425-703
+test/lint/indexes.test.ts
+  h_0d88d2d82561a7 1-96
+test/lint/rules/keys.test.ts
+  h_0d88d2d82561a7 2,138-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9c10b2ec6d804f872eb36df393c9caf9e7f4c2c8",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
