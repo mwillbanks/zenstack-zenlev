@@ -140,7 +140,7 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
     }
 
     const projectedTable = projected.tables.find(
-      (item) => item.name === table && item.namespace === schema,
+      (item) => item.model === declaration.name && item.name === table && item.namespace === schema,
     )
     let projectedIndex = 0
     for (const [index, attribute] of declaration.attributes.entries()) {
@@ -156,7 +156,12 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
           explicit: indexName !== undefined,
           unique: name === '@@unique',
           columns: mapFields(references(arg(attribute, 'fields'))),
-          partial: physicalIndex?.predicate !== undefined,
+          partial:
+            physicalIndex?.predicate !== undefined ||
+            declaration.attributes
+              .slice(index + 1)
+              .find((item) => item.decl.$refText !== '@@nullsNotDistinct')?.decl.$refText ===
+              '@@indexWhere',
         })
       }
       if (name === '@@allow' || name === '@@deny') {

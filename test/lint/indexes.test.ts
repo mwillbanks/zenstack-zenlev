@@ -29,6 +29,23 @@ test('sqlite index drops resolve across case', () => {
   expect(again[2]?.table).toBeUndefined()
 })
 
+test('postgresql drops do not resolve unknown modeled fallback names', () => {
+  const create = indexNode('orders', {
+    dialect: 'postgresql',
+    schema: 'public',
+    nameKnown: false,
+    table: 'orders',
+  })
+  const drop = indexNode('orders', {
+    action: 'drop',
+    table: undefined,
+    dialect: 'postgresql',
+    schema: 'public',
+  })
+
+  expect(resolveIndexDrops([create, drop], [])[1]?.table).toBeUndefined()
+})
+
 test('sqlite index drops resolve from the catalog without a dialect on the drop', () => {
   const catalog = indexNode('idx_child_customer', { origin: 'catalog' })
   const drop: LintNode = {
@@ -53,6 +70,26 @@ test('a case-variant sqlite table drop removes its indexes', () => {
   const indexDrop = indexNode('idx_child_customer', { action: 'drop', table: undefined })
   const resolved = resolveIndexDrops([create, tableDrop, indexDrop], [])
   expect(resolved[2]?.table).toBeUndefined()
+})
+
+test('postgresql qualified index drops conservatively resolve unknown-schema catalog indexes', () => {
+  const catalog = indexNode('owner_idx', {
+    origin: 'catalog',
+    dialect: 'postgresql',
+    schema: undefined,
+    nameKnown: true,
+  })
+  const drop = indexNode('owner_idx', {
+    action: 'drop',
+    table: undefined,
+    dialect: 'postgresql',
+    schema: 'public',
+  })
+
+  expect(resolveIndexDrops([drop], [catalog])[0]).toMatchObject({
+    table: 'CHILD',
+    identity: 'public.CHILD.owner_idx',
+  })
 })
 
 test('postgresql index drops stay case-sensitive', () => {

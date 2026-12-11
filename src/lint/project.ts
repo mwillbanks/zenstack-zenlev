@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { loadProjectConfig, type ResolvedProjectConfig } from '../config'
 import { listMigrationFiles } from '../migrate/files'
+import { identity } from '../identity'
 import type { ZenlevConfig } from '../types'
 import { readLiveLintCatalog } from './live'
 import { createLintRunner, lintOptions, type LintBatch } from './runner'
@@ -64,9 +65,40 @@ async function readOffline(
   )
   const addMigration = (input: LintInput) => {
     const tables = new Set(input.nodes.filter((node) => node.constraintOnly).map(tableIdentity))
+    const droppedIndexes = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema !== undefined,
+        )
+        .map((node) => identity(node.schema, node.name)),
+    )
+    const unqualifiedDroppedIndexes = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema === undefined,
+        )
+        .map((node) => node.name),
+    )
+    const droppedIndexSchemas = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema !== undefined,
+        )
+        .map((node) => node.schema),
+    )
     for (const node of input.nodes)
       if (node.kind === 'table' && node.action === 'create') tables.delete(tableIdentity(node))
-    const context = modeledIndexes.filter((node) => tables.has(tableIdentity(node)))
+    const context = modeledIndexes.filter(
+      (node) =>
+        tables.has(tableIdentity(node)) &&
+        (node.nameKnown === false
+          ? unqualifiedDroppedIndexes.size === 0 &&
+            (node.schema === undefined
+              ? droppedIndexSchemas.size === 0
+              : !droppedIndexSchemas.has(node.schema))
+          : !droppedIndexes.has(identity(node.schema, node.name)) &&
+            !unqualifiedDroppedIndexes.has(node.name)),
+    )
     batches.push(context.length ? { ...input, context } : input)
   }
   for (const path of files) {

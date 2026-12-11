@@ -34,11 +34,29 @@ function lookup(
   node: LintNode,
 ): { key: string; index: LintNode } | undefined {
   const direct = indexes.get(indexKey(node))
-  if (direct && matchesDropDialect(direct, node)) return { key: indexKey(node), index: direct }
+  if (direct && direct.nameKnown !== false && matchesDropDialect(direct, node))
+    return { key: indexKey(node), index: direct }
+  // A qualified drop may still match a catalog index whose schema is unknown.
+  if (node.schema !== undefined) {
+    for (const [key, index] of indexes) {
+      if (
+        index.schema !== undefined ||
+        index.nameKnown === false ||
+        !matchesDropDialect(index, node)
+      )
+        continue
+      const dialect = dialectOf(index) ?? dialectOf(node)
+      const sameName =
+        dialect === undefined
+          ? index.name === node.name
+          : tableNameKey(dialect, index.name) === tableNameKey(dialect, node.name)
+      if (sameName) return { key, index }
+    }
+  }
   // The drop may carry no dialect while the stored index is sqlite (or vice versa):
   // fold both names under sqlite rules, which is a no-op for exact matches already missed.
   for (const [key, index] of indexes) {
-    if (index.schema !== node.schema) continue
+    if (index.schema !== node.schema || index.nameKnown === false) continue
     if (!matchesDropDialect(index, node)) continue
     const dialect = dialectOf(index) ?? dialectOf(node)
     if (dialect !== 'sqlite') continue
@@ -54,7 +72,8 @@ export function resolveIndexDrops(
   catalog: readonly LintNode[],
 ): readonly LintNode[] {
   const indexes = new Map<string, LintNode>()
-  for (const node of catalog) if (node.kind === 'index') indexes.set(indexKey(node), node)
+  for (const node of catalog)
+    if (node.kind === 'index' && node.nameKnown !== false) indexes.set(indexKey(node), node)
 
   return nodes.map((node) => {
     if (node.kind === 'table' && node.action === 'drop') {

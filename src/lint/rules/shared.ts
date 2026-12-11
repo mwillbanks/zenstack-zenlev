@@ -128,6 +128,7 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
                     value !== undefined || (node.kind === 'column' && property === 'default'),
                 ),
               ),
+              ...(node.kind === 'table' && !node.constraintOnly ? { constraintOnly: false } : {}),
             }
           : node,
       )
