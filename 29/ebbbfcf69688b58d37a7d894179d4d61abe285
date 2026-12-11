@@ -1,0 +1,36 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 18
+src/schema/diff.ts
+  h_0d88d2d82561a7 210-212,220-222
+src/schema/diff/comparison.ts
+  h_0d88d2d82561a7 68-150,152-157
+src/schema/diff/evidence.ts
+  h_0d88d2d82561a7 111-112
+src/schema/diff/sql.ts
+  h_0d88d2d82561a7 20,121-125
+src/schema/model.ts
+  h_0d88d2d82561a7 61-62,386,391,395-428
+src/schema/postgresql/catalog.ts
+  h_0d88d2d82561a7 25,82-83,87,114,120,128-129,134,137-139,155-156
+test/schema/catalog.test.ts
+  h_0d88d2d82561a7 87,97-143
+test/schema/diff.test.ts
+  h_0d88d2d82561a7 6,560-628,639-666
+test/schema/model.test.ts
+  h_0d88d2d82561a7 151-235
+website/content/docs/dialects/postgresql.mdx
+  h_0d88d2d82561a7 26-41
+website/content/docs/guides/_skills/zenlev-schema-diff/SKILL.md
+  h_0d88d2d82561a7 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "29ebbbfcf69688b58d37a7d894179d4d61abe285",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
