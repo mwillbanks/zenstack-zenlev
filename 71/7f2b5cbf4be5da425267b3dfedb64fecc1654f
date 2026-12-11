@@ -1,0 +1,18 @@
+src/lint/project.ts
+  h_0d88d2d82561a7 60-63
+src/lint/source/statement.ts
+  h_0d88d2d82561a7 24,26-29
+test/lint/constraint-delta.test.ts
+  h_0d88d2d82561a7 95-151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "717f2b5cbf4be5da425267b3dfedb64fecc1654f",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
