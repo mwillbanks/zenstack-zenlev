@@ -1,0 +1,30 @@
+src/lint/postgresql/catalog.ts
+  h_0d88d2d82561a7 185
+src/lint/source/statement.ts
+  h_0d88d2d82561a7 262
+src/schema/diff/comparison.ts
+  h_0d88d2d82561a7 105-107,110-118,144-175,177-179,181,183
+src/schema/diff/sql.ts
+  h_0d88d2d82561a7 123-124
+test/integration/lint/postgresql.test.ts
+  h_0d88d2d82561a7 302
+test/lint/source/sql.test.ts
+  h_0d88d2d82561a7 177-188
+test/schema/diff.test.ts
+  h_0d88d2d82561a7 619-635,666-674
+website/content/docs/dialects/postgresql.mdx
+  h_0d88d2d82561a7 36
+website/content/docs/guides/_skills/zenlev-migration-authoring/SKILL.md
+  h_0d88d2d82561a7 32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc6fce97cc686875f8b342d0732f66b46dfec6f5",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
