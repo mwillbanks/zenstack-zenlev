@@ -1,0 +1,33 @@
+src/lint/rules/shared.ts
+  s_edef806fa5b7dd::t_95057957f71c44 2-3,63-68,70-82
+src/testing/backends/native.ts
+  s_f58b6f48577ea9::t_6fa4299c4c72dc 23,41,51-58
+src/testing/isolation.ts
+  s_f58b6f48577ea9::t_a7ddd9a480ead7 142-146,151,171-176,181-185,191,196,199-205
+test/integration/testing/isolation.test.ts
+  s_f58b6f48577ea9::t_6d1e08363f1902 29,75-110,112-113,115,611-704
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4ed35b05dfbde21acd9f7f76cdbfc58e39b03609",
+  "prompts": {},
+  "sessions": {
+    "s_edef806fa5b7dd": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "795c6c5c-3595-419c-8986-7e0e0460bd81",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_f58b6f48577ea9": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "c10d5848-7547-44af-8aa7-55b70134ece8",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
