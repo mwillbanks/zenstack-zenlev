@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { resolveIndexDrops } from '../../../src/lint/indexes'
 import type { LintNode } from '../../../src/lint/types'
 import { sameTable } from '../../../src/lint/rules/shared'
 import { inspect, node, table, primary, id, fk } from './fixtures'
@@ -132,6 +133,34 @@ test('a case-variant sqlite table drop invalidates the old foreign-key index', (
     }),
   ]
   expect(inspect('keys/foreign-key-index', nodes).reports).toHaveLength(1)
+})
+
+test('a case-variant sqlite index drop invalidates the old foreign-key index', () => {
+  const sqliteNode = (kind: string, name: string, extra: Partial<typeof table> = {}) =>
+    node(kind, name, { dialect: 'sqlite', schema: undefined, ...extra })
+  const nodes = resolveIndexDrops(
+    [
+      sqliteNode('table', 'Child'),
+      sqliteNode('foreign-key', 'fk_child_customer', {
+        table: 'Child',
+        columns: ['customer_id'],
+      }),
+      sqliteNode('index', 'idx_child_customer', {
+        table: 'Child',
+        columns: ['customer_id'],
+        identity: 'Child.idx_child_customer',
+      }),
+      sqliteNode('index', 'IDX_CHILD_CUSTOMER', { action: 'drop' }),
+      sqliteNode('table', 'child'),
+      sqliteNode('foreign-key', 'fk_child_customer_2', {
+        table: 'child',
+        columns: ['customer_id'],
+      }),
+    ],
+    [],
+  )
+  // Both the original key (its index was dropped) and the recreated key report.
+  expect(inspect('keys/foreign-key-index', nodes).reports).toHaveLength(2)
 })
 
 test('a case-variant postgresql table drop does not invalidate the old index', () => {

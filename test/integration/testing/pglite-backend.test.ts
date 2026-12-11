@@ -4,7 +4,7 @@ import { citext } from '@electric-sql/pglite/contrib/citext'
 import { Kysely, sql, type Dialect, type Driver } from 'kysely'
 import type { SchemaDef } from '@zenstackhq/schema'
 import type { ZenStackClientLike } from '../../../src/database'
-import { TestBackendSetupError } from '../../../src/testing/backends/errors'
+import { isSameRejection, TestBackendSetupError } from '../../../src/testing/backends/errors'
 import { openPGlite } from '../../../src/testing/backends/pglite'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
 
@@ -421,4 +421,283 @@ test('PGlite reports failed extension initialization without returning a backend
       },
     }),
   ).rejects.toThrow('PGlite')
+})
+
+function within<T>(promise: Promise<T>, ms = 3000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+test('PGlite runs every extension close hook and surfaces a throwing hook from backend close', async () => {
+  const events: string[] = []
+  const hookError = new Error('first close throws')
+  const backend = await openPGlite({
+    extensions: {
+      a: {
+        name: 'a',
+        setup: async () => ({
+          close: async () => {
+            events.push('a close')
+            throw hookError
+          },
+        }),
+      },
+      b: {
+        name: 'b',
+        setup: async () => ({
+          close: async () => {
+            events.push('b close')
+          },
+        }),
+      },
+    },
+  })
+  const closing = backend.close()
+  expect(backend.close()).toBe(closing)
+  await expect(closing).rejects.toBe(hookError)
+  expect(events).toEqual(['a close', 'b close'])
+})
+
+test('PGlite aggregates multiple extension close hook errors', async () => {
+  const first = new Error('first close')
+  const second = new Error('second close')
+  const backend = await openPGlite({
+    extensions: {
+      a: {
+        name: 'a',
+        setup: async () => ({
+          close: async () => {
+            throw first
+          },
+        }),
+      },
+      b: {
+        name: 'b',
+        setup: async () => ({
+          close: async () => {
+            throw second
+          },
+        }),
+      },
+    },
+  })
+  const failure = await backend.close().catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect((failure as AggregateError).errors).toEqual([first, second])
+})
+
+test('PGlite runs tracked extension closers once when a later extension fails to initialize', async () => {
+  const events: string[] = []
+  const setup = new Error('extension failed')
+  let database: PGlite | undefined
+  let failure: unknown
+  try {
+    await openPGlite({
+      extensions: {
+        a: {
+          name: 'a',
+          setup: async (instance: PGlite) => {
+            database = instance
+            return {
+              close: async () => {
+                events.push('a close')
+              },
+            }
+          },
+        },
+        broken: {
+          name: 'broken',
+          setup: async () => {
+            throw setup
+          },
+        },
+      },
+    })
+  } catch (error) {
+    failure = error
+  }
+  try {
+    expect(events).toEqual(['a close'])
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors[0]).toBe(setup)
+    const incomplete = aggregate.errors[1]
+    expect((incomplete as Error).message).toMatch(/cleanup could not run before readiness/i)
+    expect(aggregate.cleanupErrors).toEqual([incomplete])
+  } finally {
+    if (database) await Promise.allSettled([database.close()])
+    expect(events).toEqual(['a close'])
+  }
+})
+
+test('PGlite reports a throwing tracked extension closer during pre-ready cleanup', async () => {
+  const hookError = new Error('a close throws')
+  const setup = new Error('extension failed')
+  let database: PGlite | undefined
+  const failure = await openPGlite({
+    extensions: {
+      a: {
+        name: 'a',
+        setup: async (instance: PGlite) => {
+          database = instance
+          return {
+            close: async () => {
+              throw hookError
+            },
+          }
+        },
+      },
+      broken: {
+        name: 'broken',
+        setup: async () => {
+          throw setup
+        },
+      },
+    },
+  }).catch((error: unknown) => error)
+  try {
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors[0]).toBe(setup)
+    expect(aggregate.errors.filter((error) => error === hookError)).toHaveLength(1)
+    expect(aggregate.cleanupErrors).toContain(hookError)
+    expect(aggregate.cleanupErrors.filter((error) => error === setup)).toHaveLength(0)
+  } finally {
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+// PGlite blocks the JS thread inside pg_sleep, so an abort timer cannot fire
+// while a real sleep runs; gate the query at the driver instead so the abort
+// handler races a genuinely in-flight query.
+test('PGlite cancel-query abort does not deadlock the lease queue', async () => {
+  const backend = await openPGlite()
+  const gate = deferred()
+  const entered = deferred()
+  const dialect = new Proxy(backend.dialect, {
+    get(target, member) {
+      if (member !== 'createDriver') return Reflect.get(target, member, target)
+      return () => {
+        const driver = target.createDriver()
+        return new Proxy(driver, {
+          get(driverTarget, driverMember) {
+            if (driverMember === 'acquireConnection')
+              return async (...args: Parameters<Driver['acquireConnection']>) => {
+                const connection = await driverTarget.acquireConnection(...args)
+                return new Proxy(connection, {
+                  get(connectionTarget, connectionMember) {
+                    if (connectionMember === 'executeQuery')
+                      return async (...queryArgs: Parameters<typeof connection.executeQuery>) => {
+                        const [compiled] = queryArgs
+                        if (compiled.sql.includes('pg_sleep')) {
+                          entered.resolve()
+                          await gate.promise
+                        }
+                        return connectionTarget.executeQuery(...queryArgs)
+                      }
+                    const value: unknown = Reflect.get(
+                      connectionTarget,
+                      connectionMember,
+                      connectionTarget,
+                    )
+                    return typeof value === 'function' ? value.bind(connectionTarget) : value
+                  },
+                })
+              }
+            const value: unknown = Reflect.get(driverTarget, driverMember, driverTarget)
+            return typeof value === 'function' ? value.bind(driverTarget) : value
+          },
+        })
+      }
+    },
+  }) satisfies Dialect
+  const db = new Kysely({ dialect })
+  const reason = new DOMException('aborted', 'AbortError')
+  const controller = new AbortController()
+  const slow = sql
+    .raw('SELECT pg_sleep(0) AS x')
+    .execute(db, { signal: controller.signal, inflightQueryAbortStrategy: 'cancel query' })
+  const slowOutcome = slow.catch((error: unknown) => error)
+  try {
+    await within(Promise.race([entered.promise, slowOutcome]))
+    controller.abort(reason)
+    expect(await within(slowOutcome)).toBe(reason)
+    gate.resolve()
+    expect((await within(sql<{ v: number }>`SELECT 2 AS v`.execute(db))).rows).toEqual([{ v: 2 }])
+  } finally {
+    gate.resolve()
+    controller.abort(reason)
+    await within(Promise.allSettled([slowOutcome, db.destroy(), backend.close()]), 3000).catch(
+      () => {},
+    )
+  }
+})
+
+test('PGlite serializes bigint values inside plain objects bound as JSON', async () => {
+  const backend = await openPGlite()
+  const db = new Kysely({ dialect: backend.dialect })
+  try {
+    expect(
+      (await sql<{ v: unknown }>`SELECT ${{ n: 1n, list: [2n] }}::jsonb AS v`.execute(db)).rows,
+    ).toEqual([{ v: { n: '1', list: ['2'] } }])
+    expect((await sql<{ v: unknown }>`SELECT ${{ n: 1 }}::jsonb AS v`.execute(db)).rows).toEqual([
+      { v: { n: 1 } },
+    ])
+    expect(
+      (await sql<{ v: string }>`SELECT ${{ title: 'x' }}::text AS v`.execute(db)).rows,
+    ).toEqual([{ v: '{"title":"x"}' }])
+    const when = new Date('2026-12-10T00:00:00.000Z')
+    expect((await sql<{ v: unknown }>`SELECT ${{ when }}::jsonb AS v`.execute(db)).rows).toEqual([
+      { v: { when: when.toISOString() } },
+    ])
+  } finally {
+    try {
+      await db.destroy()
+    } finally {
+      await backend.close()
+    }
+  }
+})
+
+test('PGlite reports a NaN extension failure exactly once with a distinct cleanup error', async () => {
+  let database: PGlite | undefined
+  const failure = await openPGlite({
+    extensions: {
+      broken: {
+        setup: (instance: PGlite) => {
+          database = instance
+          throw NaN
+        },
+      },
+    },
+  }).catch((error: unknown) => error)
+  try {
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors.filter((error) => Number.isNaN(error))).toHaveLength(1)
+    expect(Number.isNaN(aggregate.errors[0])).toBe(true)
+    const incomplete = aggregate.errors[1]
+    expect(Number.isNaN(incomplete)).toBe(false)
+    expect((incomplete as Error).message).toMatch(/cleanup could not run before readiness/i)
+    expect(aggregate.cleanupErrors).toEqual([incomplete])
+    expect(aggregate.cleanupErrors.filter((error) => Number.isNaN(error))).toHaveLength(0)
+  } finally {
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+test('TestBackendSetupError dedupes a NaN setup rejection', () => {
+  expect(isSameRejection(NaN, NaN)).toBe(true)
+  expect(isSameRejection(NaN, 1)).toBe(false)
+  const aggregate = new TestBackendSetupError(NaN, NaN, 'msg')
+  expect(aggregate.errors.filter((error) => Number.isNaN(error))).toHaveLength(1)
+  expect(Number.isNaN(aggregate.errors[0])).toBe(true)
+  expect(aggregate.errors[1]).not.toBe(NaN)
+  expect(Number.isNaN((aggregate.errors[1] as { cause?: unknown }).cause)).toBe(true)
+  expect(aggregate.cleanupErrors).toEqual([aggregate.errors[1]])
 })

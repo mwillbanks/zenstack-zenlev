@@ -3,7 +3,15 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ZenStackClient } from '@zenstackhq/orm'
 import { PolicyPlugin } from '@zenstackhq/plugin-policy'
-import { Kysely, sql, type CompiledQuery, type DatabaseConnection, type Dialect } from 'kysely'
+import {
+  Kysely,
+  PostgresDialect,
+  sql,
+  type CompiledQuery,
+  type DatabaseConnection,
+  type Dialect,
+} from 'kysely'
+import { Pool } from 'pg'
 import { compileDynamicSchema } from '../../../src/dynamic/schema'
 import type { ZenStackClientLike } from '../../../src/database'
 import { createZenStackTestSuite } from '../../../src/testing/suite'
@@ -23,15 +31,12 @@ function provisioner(backend: 'postgresql' | 'mysql') {
   return {
     provision: native.provision,
     close: native.close,
+    targets: native.targets,
   }
 }
 
 /** Wrap a dialect so connections pause inside executeQuery when a TRUNCATE is submitted. */
-function truncateGatingDialect(
-  dialect: Dialect,
-  onTruncate: () => Promise<void>,
-  denyNamespaceLock = false,
-): Dialect {
+function truncateGatingDialect(dialect: Dialect, onTruncate: () => Promise<void>): Dialect {
   const wrapped = new WeakMap<DatabaseConnection, DatabaseConnection>()
   const rawOf = new WeakMap<DatabaseConnection, DatabaseConnection>()
   function wrapConnection(real: DatabaseConnection): DatabaseConnection {
@@ -44,14 +49,6 @@ function truncateGatingDialect(
             compiled: CompiledQuery,
             options?: Parameters<DatabaseConnection['executeQuery']>[1],
           ) => {
-            if (
-              denyNamespaceLock &&
-              compiled.sql.includes('pg_namespace') &&
-              compiled.sql.includes('FOR UPDATE')
-            )
-              throw Object.assign(new Error('permission denied for table pg_namespace'), {
-                code: '42501',
-              })
             if (/^\s*TRUNCATE\b/i.test(compiled.sql)) await onTruncate()
             return target.executeQuery(compiled, options)
           }
@@ -116,12 +113,10 @@ async function fixture(
   tableLedger = false,
   withSeed = true,
   gateTruncate = false,
-  denyNamespaceLock = false,
 ) {
   const cwd = await mkdtemp(resolve(import.meta.dir, '.zenlev-isolation-'))
   const provider = backend === 'pglite' ? 'postgresql' : backend
-  const native =
-    backend === 'postgresql' || backend === 'mysql' ? await provisioner(backend) : undefined
+  let native: ReturnType<typeof provisioner> | undefined
   let failSeed = false
   let denySeed = false
   let seeds = 0
@@ -134,7 +129,9 @@ async function fixture(
         release: () => truncateRelease.resolve(),
       }
     : undefined
+  let failed = false
   try {
+    native = backend === 'postgresql' || backend === 'mysql' ? provisioner(backend) : undefined
     await Bun.write(
       resolve(cwd, 'schema.zmodel'),
       `plugin policy { provider = "@zenstackhq/plugin-policy" }
@@ -194,17 +191,11 @@ export async function up(ctx) {
         createClient({ schema, dialect, purpose }) {
           const client = new ZenStackClient(schema, {
             dialect:
-              purpose === 'test' && (truncateGate || denyNamespaceLock)
-                ? truncateGatingDialect(
-                    dialect,
-                    truncateGate
-                      ? async () => {
-                          truncateEntered.resolve()
-                          await truncateRelease.promise
-                        }
-                      : async () => {},
-                    denyNamespaceLock,
-                  )
+              purpose === 'test' && truncateGate
+                ? truncateGatingDialect(dialect, async () => {
+                    truncateEntered.resolve()
+                    await truncateRelease.promise
+                  })
                 : dialect,
             ...(purpose === 'test' ? { plugins: [new PolicyPlugin()] } : {}),
           })
@@ -226,6 +217,11 @@ export async function up(ctx) {
     )
     return {
       suite,
+      schema,
+      cwd,
+      get databaseName() {
+        return native?.targets[0]?.name
+      },
       get swap() {
         return swapClient
       },
@@ -251,9 +247,15 @@ export async function up(ctx) {
       },
     }
   } catch (error) {
-    await native?.close()
-    await rm(cwd, { recursive: true, force: true })
+    failed = true
     throw error
+  } finally {
+    if (failed) {
+      await Promise.allSettled([
+        native?.close() ?? Promise.resolve(),
+        rm(cwd, { recursive: true, force: true }),
+      ])
+    }
   }
 }
 
@@ -821,33 +823,97 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   15_000,
 )
 
-// The local superuser fixture cannot produce a real 42501 on pg_namespace, so
-// the denyNamespaceLock fixture flag simulates least-privilege denial; reset
-// must fall back to proceeding without the namespace lock.
+// A non-superuser cannot lock pg_namespace rows FOR UPDATE (42501), and the
+// failed statement aborts the transaction (25P02) unless reset rolls back to
+// a savepoint first. Exercise that path with a real least-privilege role.
 test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
   'postgresql reset proceeds when the namespace lock is denied (42501)',
   async () => {
-    const context = await fixture('postgresql', false, true, false, true)
+    const context = await fixture('postgresql')
+    let roleClient: InstanceType<typeof ZenStackClient> | undefined
     try {
-      const database = await context.suite.open()
-      await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(database.client.$qbRaw)
-      await database.client.item!.create({ data: { value: 'added' } })
-      await database.reset({
-        tables: [
-          { schema: 'public', name: 'children' },
-          { schema: 'public', name: 'items' },
-        ],
+      await context.suite.open()
+      const swap = context.swap
+      const databaseName = context.databaseName
+      if (!swap) throw new Error('fixture did not expose a swap client')
+      if (!databaseName) throw new Error('fixture did not expose a database name')
+      await sql`DROP ROLE IF EXISTS zenlev_reset_probe`.execute(swap)
+      await sql`CREATE ROLE zenlev_reset_probe LOGIN PASSWORD 'zenlev_reset_probe'`.execute(swap)
+      await sql`GRANT CONNECT ON DATABASE ${sql.id(databaseName)} TO zenlev_reset_probe`.execute(
+        swap,
+      )
+      await sql`GRANT USAGE ON SCHEMA public, history TO zenlev_reset_probe`.execute(swap)
+      await sql`GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON public.items, public.children TO zenlev_reset_probe`.execute(
+        swap,
+      )
+      await sql`GRANT SELECT ON history.ledger, history.guard TO zenlev_reset_probe`.execute(swap)
+      await sql`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO zenlev_reset_probe`.execute(
+        swap,
+      )
+      // TRUNCATE RESTART IDENTITY requires owning the identity sequence, and
+      // a linked sequence's owner follows its table, so transfer items itself.
+      await sql`ALTER TABLE public.items OWNER TO zenlev_reset_probe`.execute(swap)
+      const roleUrl = new URL(endpoints.postgresql!)
+      roleUrl.username = 'zenlev_reset_probe'
+      roleUrl.password = 'zenlev_reset_probe'
+      roleUrl.pathname = '/' + databaseName
+      roleClient = new ZenStackClient(context.schema, {
+        dialect: new PostgresDialect({ pool: new Pool({ connectionString: roleUrl.href }) }),
+        plugins: [new PolicyPlugin()],
       })
-      expect(context.seeds()).toBe(2)
-      expect(await database.client.item!.findMany()).toEqual([{ id: 1, value: 'seed' }])
-      expect(
-        (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(context.swap!))
-          .rows,
-      ).toEqual([])
+      const isolation = createTestIsolation({
+        client: roleClient,
+        bootstrap: {
+          mode: 'migrations',
+          config: {
+            cwd: context.cwd,
+            store: { schemaName: 'history', tableName: 'ledger', lockTableName: 'guard' },
+          },
+        },
+        async seed(client) {
+          await client.item!.create({ data: { value: 'seed' } })
+        },
+      })
+      try {
+        const { rows: itemRows } = await sql<{ id: number }>`
+          SELECT id FROM public.items ORDER BY id LIMIT 1`.execute(swap)
+        const seededItemId = Number(itemRows[0]!.id)
+        await sql`INSERT INTO children (id, "itemId") VALUES (1, ${seededItemId})`.execute(
+          roleClient.$qbRaw,
+        )
+        await isolation.reset({
+          tables: [
+            { schema: 'public', name: 'children' },
+            { schema: 'public', name: 'items' },
+          ],
+        })
+        expect(
+          (await sql`SELECT id, value FROM public.items ORDER BY id`.execute(swap)).rows,
+        ).toEqual([{ id: 1, value: 'seed' }])
+        expect(
+          (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(swap)).rows,
+        ).toEqual([])
+      } finally {
+        await isolation.close()
+      }
     } finally {
-      await context.close()
+      await roleClient?.$disconnect()
+      try {
+        await context.close()
+      } finally {
+        // context.close() drops the provisioned database, releasing the role's
+        // ownership of public.items; drop the cluster-global role afterwards
+        // via a fresh one-off connection to the endpoint.
+        const pool = new Pool({ connectionString: endpoints.postgresql! })
+        try {
+          await Promise.allSettled([pool.query('DROP ROLE IF EXISTS zenlev_reset_probe')])
+        } finally {
+          await Promise.allSettled([pool.end()])
+        }
+      }
     }
   },
+  15_000,
 )
 
 // Pause reset immediately before its TRUNCATE executes (gate in the fixture's

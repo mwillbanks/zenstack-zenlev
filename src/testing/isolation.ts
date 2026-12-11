@@ -174,10 +174,7 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           // takes no lock on the schema, so a swap that preserves the table OID
           // but moves it under a different namespace (SET SCHEMA + renames)
           // must also be rejected by comparing the namespace identity.
-          await physicalQuery(
-            client,
-            sql`LOCK TABLE ${sql.join(tables.map((table) => sql.id(table.schema, table.name)))} IN ACCESS EXCLUSIVE MODE`,
-          )
+          await physicalQuery(client, sql`LOCK TABLE ${sql.join(targets)} IN ACCESS EXCLUSIVE MODE`)
           // LOCK TABLE takes no schema lock, so between the re-check below and
           // TRUNCATE a concurrent ALTER SCHEMA ... RENAME plus a replacement
           // schema's same-named table could still redirect the by-name
@@ -188,16 +185,23 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           // Only target schemas are locked: protected/ledger tables are never
           // truncated by name here, so their schemas need no lock.
           const schemas = [...new Set(tables.map((table) => table.schema))]
+          // Savepoint first: a failed FOR UPDATE (42501) aborts the transaction,
+          // so without rollback-to-savepoint every later statement fails 25P02.
+          await physicalQuery(client, sql`SAVEPOINT zenlev_reset_namespace_lock`)
           try {
             await physicalQuery(
               client,
               sql`SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname IN (${sql.join(schemas.map((schema) => sql`${schema}`))}) ORDER BY n.oid FOR UPDATE`,
             )
+            await physicalQuery(client, sql`RELEASE SAVEPOINT zenlev_reset_namespace_lock`)
           } catch (error) {
             // Non-superusers cannot lock pg_catalog rows (42501), even as schema
-            // owners; proceed unlocked — the (oid, ns) re-check still catches
-            // swaps completed before it, retaining a residual post-check rename window.
+            // owners; roll back to the savepoint and proceed unlocked — the
+            // (oid, ns) re-check still catches swaps completed before it,
+            // retaining a residual post-check rename window.
             if ((error as { code?: unknown }).code !== '42501') throw error
+            await physicalQuery(client, sql`ROLLBACK TO SAVEPOINT zenlev_reset_namespace_lock`)
+            await physicalQuery(client, sql`RELEASE SAVEPOINT zenlev_reset_namespace_lock`)
           }
           const { rows: reResolved } = await physicalQuery<{
             index: number
