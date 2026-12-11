@@ -1,0 +1,14 @@
+test/schema/diff.test.ts
+  h_0d88d2d82561a7 600,629-633
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc25d172ca08c7e9f12e1bde787cc08aebb5e4c8",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
