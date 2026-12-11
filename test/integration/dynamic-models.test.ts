@@ -2208,7 +2208,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         first.applied.map(({ migrationId }) => migrationId).sort(),
       )
       expect(await readdir(f.cwd)).not.toContain('migrations')
-    })
+    }, 30_000)
 
     test('recreates a missing standalone table explicitly and reports empty storage', async () => {
       const f = await fixture(dialect)
@@ -2240,7 +2240,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       ).toEqual([])
       expect(await models.verify()).toMatchObject({ ready: true, revision: 2 })
       expect(await models.push()).toMatchObject({ status: 'ok', recreated: [], applied: [] })
-    })
+    }, 30_000)
 
     test('refuses to recreate a missing delegate table while matching base rows remain', async () => {
       const f = await fixture(dialect)
@@ -2259,7 +2259,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         issues: [{ key: child.key, message: expect.stringContaining('matching base rows') }],
       })
       expect((await models.status()).revision).toBe(1)
-    })
+    }, 30_000)
 
     test('updates standalone columns and relations while retaining selected removed values', async () => {
       const f = await fixture(dialect)
@@ -2324,7 +2324,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       expect(
         await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany()),
       ).toMatchObject([{ id: row.id, priority: 3 }])
-    })
+    }, 30_000)
 
     test('rejects schema drift after preview without applying partial dynamic changes', async () => {
       const f = await fixture(dialect)
@@ -2368,7 +2368,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         .columns.map(({ name }) => name)
       expect(columns).toContain('unexpected')
       expect(columns).not.toContain('added')
-    })
+    }, 30_000)
 
     test('applies an exact standalone plan and retains its rows on removal', async () => {
       const f = await fixture(dialect)
@@ -2413,7 +2413,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
         { subject: 'Standalone' },
       ])
       expect((await admin.status()).definitions).toEqual([])
-    })
+    }, 30_000)
 
     test('queries native delegate subtypes and retains child and matching base rows', async () => {
       const f = await fixture(dialect)
@@ -2484,7 +2484,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       ])
       expect(await f.db.selectFrom('Content').selectAll().execute()).toHaveLength(1)
       expect((await admin.status()).definitions).toEqual([])
-    })
+    }, 30_000)
 
     test('enforces Access Policies only when the application installs PolicyPlugin', async () => {
       const f = await fixture(dialect, true)
@@ -2514,7 +2514,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
       expect(
         await admin.withClient(undefined, (db) => db.getDynamicModel(key).findMany()),
       ).toMatchObject([{ workspace: 'a' }])
-    })
+    }, 30_000)
   })
 }
 

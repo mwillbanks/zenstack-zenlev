@@ -139,10 +139,24 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
       })
     }
 
+    const projectedTable = projected.tables.find(
+      (item) => item.model === declaration.name && item.name === table && item.namespace === schema,
+    )
+    let projectedIndex = 0
     for (const [index, attribute] of declaration.attributes.entries()) {
       const name = attribute.decl.$refText
       if (name === '@@index' || name === '@@unique') {
         const indexName = literal(attribute, 'map') ?? literal(attribute, 'name')
+        const physicalIndex = projectedTable?.indexes[projectedIndex++]
+        const following = declaration.attributes.slice(index + 1)
+        const nextIndex = following.findIndex(
+          (item) => item.decl.$refText === '@@index' || item.decl.$refText === '@@unique',
+        )
+        const partial =
+          physicalIndex?.predicate !== undefined ||
+          following
+            .slice(0, nextIndex < 0 ? undefined : nextIndex)
+            .some((item) => item.decl.$refText === '@@indexWhere')
         emit(attribute, {
           ...scope,
           kind: name === '@@unique' ? 'unique' : 'index',
@@ -151,7 +165,7 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
           explicit: indexName !== undefined,
           unique: name === '@@unique',
           columns: mapFields(references(arg(attribute, 'fields'))),
-          partial: false,
+          partial,
         })
       }
       if (name === '@@allow' || name === '@@deny') {
@@ -220,9 +234,7 @@ export function inspectResolvedZModel(loaded: ResolvedZModel): LintInput {
                 ')'
               : mapped(target, target.name, true)
           : types[field.type.type ?? ''])
-      const projectedColumn = projected.tables
-        .find((item) => item.name === table && item.namespace === schema)
-        ?.columns.find((item) => item.name === name)
+      const projectedColumn = projectedTable?.columns.find((item) => item.name === name)
       const expression = arg(attr(field, '@default'), 'value')
       const invocation = expression?.$type === 'InvocationExpr' ? expression : undefined
       const generator = invocation?.function.$refText

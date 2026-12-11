@@ -33,6 +33,7 @@ const requiredCheck = defineTableRule(
       for (const name of missing) report(context, node, 'Add CHECK constraint ' + name + '.')
     },
   }),
+  true,
 )
 
 export const constraintsRules = {

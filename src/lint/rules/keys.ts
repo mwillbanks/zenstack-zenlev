@@ -100,7 +100,9 @@ const foreignIndex = defineTableRule(
                 sameColumn(candidate, candidate.columns[index], column),
             ),
         )
-        if (!covered) {
+        if (!covered && table.constraintOnly) {
+          context.gap('Foreign key index coverage requires the existing table indexes.', node)
+        } else if (!covered) {
           report(
             context,
             { ...node, source: node.source ?? table.source },
@@ -110,6 +112,7 @@ const foreignIndex = defineTableRule(
       }
     },
   }),
+  true,
 )
 
 export const keysRules = {

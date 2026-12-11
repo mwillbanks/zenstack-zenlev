@@ -831,6 +831,26 @@ model Item {
   expect(result.status).toBe('ok')
 })
 
+test('does not assign ignored models partial indexes to live models sharing a table', async () => {
+  for (const declarations of [
+    'model Ignored { id Int @id @@index([id]) @@indexWhere(predicate: "id > 0") @@map("shared") @@ignore } ' +
+      'model Live { id Int @id @@index([id]) @@map("shared") }',
+    'model Live { id Int @id @@index([id]) @@map("shared") } ' +
+      'model Ignored { id Int @id @@index([id]) @@indexWhere(predicate: "id > 0") @@map("shared") @@ignore }',
+  ]) {
+    await write(
+      'schema.zmodel',
+      datasource.replace('sqlite', 'postgresql') +
+        'attribute @@indexWhere(predicate: String) ' +
+        declarations,
+    )
+    const input = await readZModelLintInput({ cwd })
+    expect(input.nodes.filter((node) => node.kind === 'index')).toEqual([
+      expect.objectContaining({ name: 'shared', partial: false }),
+    ])
+  }
+})
+
 test('plain SQLite ZModel integer PK implies a rowid sequence', async () => {
   await write('schema.zmodel', datasource + 'model Item { id Int @id @@map("items") }')
   expect((await lintProject({ cwd })).diagnostics).toEqual([

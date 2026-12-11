@@ -70,7 +70,13 @@ export function constraintTemplate(node: LintNode, config: Record<string, unknow
 function caseRule(kind: string, fallback: Format): LintRule {
   return defineRule('Require the configured identifier case.', (context, config) => ({
     [kind](node) {
-      if (!selected(node, config) || node.action === 'drop' || node.action === 'call') return
+      if (
+        node.constraintOnly ||
+        !selected(node, config) ||
+        node.action === 'drop' ||
+        node.action === 'call'
+      )
+        return
       const format = text(config.format, fallback)
       const name = node.quoted ? node.name : (node.spelling ?? node.name)
       if (!hasFormat(name, format)) {
@@ -87,6 +93,7 @@ const identifier = defineRule('Configure physical identifier conventions.', (con
   return {
     '*': (node) => {
       if (
+        node.constraintOnly ||
         ['model', 'field', 'rls', 'zenstack-policy', 'anonymous-block'].includes(node.kind) ||
         !node.name ||
         node.nameKnown === false ||
@@ -143,7 +150,7 @@ const identifier = defineRule('Configure physical identifier conventions.', (con
 
 const tableNumber = defineRule('Require configured table inflection.', (context, config) => ({
   table(node) {
-    if (!selected(node, config) || node.action === 'drop') return
+    if (node.constraintOnly || !selected(node, config) || node.action === 'drop') return
     const form = text(config.form, 'plural')
     const expected = tableNumberName(node.name, config)
     if (node.name !== expected)

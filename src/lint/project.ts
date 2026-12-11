@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { loadProjectConfig, type ResolvedProjectConfig } from '../config'
 import { listMigrationFiles } from '../migrate/files'
+import { identity } from '../identity'
 import type { ZenlevConfig } from '../types'
 import { readLiveLintCatalog } from './live'
 import { createLintRunner, lintOptions, type LintBatch } from './runner'
+import { tableIdentity } from './rules/shared'
 import { parseSqlLintInput, readMigrationLintInputs } from './source'
 import type { LintConfig, LintInput, LintOptions, LintResult } from './types'
 import { readZModelLintInput } from './zmodel'
@@ -55,6 +57,56 @@ async function readOffline(
   const application = source.filter((path) => !migrationPaths.has(path))
   const files = await inputFiles(project.cwd, config.sql ?? [])
   const batches: LintBatch[] = [schema]
+  const modeledIndexes = schema.nodes.filter(
+    (node) =>
+      ['index', 'unique', 'primary-key'].includes(node.kind) &&
+      node.columns !== undefined &&
+      node.columnsKnown !== false,
+  )
+  const addMigration = (input: LintInput) => {
+    const tables = new Set(input.nodes.filter((node) => node.constraintOnly).map(tableIdentity))
+    const droppedConstraintTables = new Set(
+      input.nodes
+        .filter((node) => node.kind === 'constraint' && node.action === 'drop')
+        .map(tableIdentity),
+    )
+    const droppedIndexes = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema !== undefined,
+        )
+        .map((node) => identity(node.schema, node.name)),
+    )
+    const unqualifiedDroppedIndexes = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema === undefined,
+        )
+        .map((node) => node.name),
+    )
+    const droppedIndexSchemas = new Set(
+      input.nodes
+        .filter(
+          (node) => node.kind === 'index' && node.action === 'drop' && node.schema !== undefined,
+        )
+        .map((node) => node.schema),
+    )
+    for (const node of input.nodes)
+      if (node.kind === 'table' && node.action === 'create') tables.delete(tableIdentity(node))
+    const context = modeledIndexes.filter(
+      (node) =>
+        tables.has(tableIdentity(node)) &&
+        (node.nameKnown === false
+          ? !droppedConstraintTables.has(tableIdentity(node)) &&
+            unqualifiedDroppedIndexes.size === 0 &&
+            (node.schema === undefined
+              ? droppedIndexSchemas.size === 0
+              : !droppedIndexSchemas.has(node.schema))
+          : !droppedIndexes.has(identity(node.schema, node.name)) &&
+            !unqualifiedDroppedIndexes.has(node.name)),
+    )
+    batches.push(context.length ? { ...input, context } : input)
+  }
   for (const path of files) {
     const sql = await Bun.file(path).text()
     batches.push(
@@ -67,8 +119,8 @@ async function readOffline(
     )
   }
   for (const path of migrations) {
-    batches.push(await readMigrationLintInputs(path, dialect, ['up']))
-    batches.push(await readMigrationLintInputs(path, dialect, ['down']))
+    addMigration(await readMigrationLintInputs(path, dialect, ['up']))
+    addMigration(await readMigrationLintInputs(path, dialect, ['down']))
   }
   if (application.length > 0) {
     const { createApplicationLintReader } = await import('./source/application')
