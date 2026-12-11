@@ -1,0 +1,70 @@
+AGENTS.md
+  h_0d88d2d82561a7 54,64
+CHANGELOG.md
+  h_0d88d2d82561a7 20-22
+src/lint/mysql/catalog.ts
+  h_0d88d2d82561a7 141-142
+src/lint/postgresql/catalog.ts
+  h_0d88d2d82561a7 154-163,165,167,186-188
+src/lint/rules/naming.ts
+  h_0d88d2d82561a7 209-217
+src/lint/source/kysely.ts
+  h_0d88d2d82561a7 4,17-59,69-73,75-81,86,88,94-116,121-130,132-137,142,151,153-156
+src/lint/source/statement.ts
+  h_0d88d2d82561a7 5,251-266,273,275-285
+src/lint/sqlite/catalog.ts
+  h_0d88d2d82561a7 113
+src/lint/types.ts
+  h_0d88d2d82561a7 62-64
+src/schema/diff.ts
+  h_0d88d2d82561a7 241-243,251-253
+src/schema/diff/comparison.ts
+  h_0d88d2d82561a7 80-197,199-204
+src/schema/diff/evidence.ts
+  h_0d88d2d82561a7 116-117
+src/schema/diff/sql.ts
+  h_0d88d2d82561a7 20,121-125
+src/schema/model.ts
+  h_0d88d2d82561a7 61-62,386,391,395-428
+src/schema/postgresql/catalog.ts
+  h_0d88d2d82561a7 25,82-83,87,114,120,128-129,134,137-139,155-156
+test/integration/lint/mysql.test.ts
+  h_0d88d2d82561a7 29-30,107-122
+test/integration/lint/postgresql.test.ts
+  h_0d88d2d82561a7 146-148,303
+test/integration/lint/sqlite.test.ts
+  h_0d88d2d82561a7 99-104
+test/lint/rules/naming.test.ts
+  h_0d88d2d82561a7 110-126
+test/lint/source/migration.test.ts
+  h_0d88d2d82561a7 148,153-321,323,325-334,336-345
+test/lint/source/sql.test.ts
+  h_0d88d2d82561a7 149-205
+test/schema/catalog.test.ts
+  h_0d88d2d82561a7 87,97-143
+test/schema/diff.test.ts
+  h_0d88d2d82561a7 7,646-734,745-781
+test/schema/model.test.ts
+  h_0d88d2d82561a7 151-235
+website/content/docs/dialects/postgresql.mdx
+  h_0d88d2d82561a7 26-42
+website/content/docs/guides/_skills/zenlev-migration-authoring/SKILL.md
+  h_0d88d2d82561a7 32
+website/content/docs/guides/_skills/zenlev-schema-diff/SKILL.md
+  h_0d88d2d82561a7 26
+website/content/docs/reference/lint-rules.mdx
+  h_0d88d2d82561a7 61
+website/content/docs/reference/rules/foreign-key-index.mdx
+  h_0d88d2d82561a7 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e42145d51c210e7b2a7298a0e781d1325d3cf73d",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
