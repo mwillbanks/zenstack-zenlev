@@ -34,6 +34,8 @@ Replace older whole-file fingerprints on the unchanged source revision before yo
 
 Treat a coverage gap as unavailable evidence. Install a missing parser for SQL text or SQLite stored table definitions, replace opaque SQL with a static form where practical, or review the affected effect manually. SQLite catalog lint uses available metadata, including PRAGMA results. It attempts to parse each stored table definition that exists to recover facts metadata does not expose, such as named `CHECK` constraints, whether or not configured rules use those facts. Without the SQLite parser, report parse coverage gaps while continuing checks supported by available metadata. If a table has no stored definition, only rule-specific facts that depend on it are unavailable. Use application-role tests to verify tenant isolation in addition to catalog checks.
 
+A PostgreSQL migration that only changes constraints can use declared index evidence from ZModel. Check the pre-write or live catalog to verify physical coverage.
+
 ## Check application queries
 
 Set `lint.source` to explicit project-relative TypeScript and JavaScript globs. No application files are selected by default.

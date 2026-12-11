@@ -92,6 +92,20 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
       }
       continue
     }
+    if (node.kind === 'constraint' && node.action === 'drop') {
+      const matches = [...active].filter(([, previous]) => previous.identity === node.identity)
+      const backingIndex = matches.some(([, previous]) =>
+        ['primary-key', 'unique', 'exclusion'].includes(previous.kind),
+      )
+      for (const [key, previous] of matches) {
+        if (
+          ['primary-key', 'unique', 'foreign-key', 'check', 'exclusion'].includes(previous.kind) ||
+          (backingIndex && previous.kind === 'index')
+        )
+          active.delete(key)
+      }
+      continue
+    }
     const key = JSON.stringify([
       node.kind,
       node.identity ?? [node.schema, node.table, node.name, node.signature],
@@ -102,6 +116,7 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
     if (node.action === 'drop') active.delete(key)
     else {
       const previous = active.get(key)
+      if (node.constraintOnly && previous && !previous.constraintOnly) continue
       active.set(
         key,
         previous && (node.action === 'alter' || node.kind === 'rls')
@@ -161,6 +176,7 @@ export function defineRule(
 export function defineTableRule(
   description: string,
   create: (context: LintRuleContext, config: Options) => ReturnType<LintRule['create']>,
+  inspectConstraintOnly = false,
 ): LintRule {
   return defineRule(description, (context, config) => {
     const visit = create(context, config).table!
@@ -173,7 +189,7 @@ export function defineTableRule(
         const table = context.nodes.find(
           (candidate) => candidate.kind === 'table' && sameTable(candidate, node),
         )
-        if (!table) return
+        if (!table || (table.constraintOnly && !inspectConstraintOnly)) return
         checked.add(key)
         visit({ ...table, ...(node.source ? { source: node.source } : {}) })
       },

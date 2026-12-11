@@ -5,6 +5,7 @@ import { listMigrationFiles } from '../migrate/files'
 import type { ZenlevConfig } from '../types'
 import { readLiveLintCatalog } from './live'
 import { createLintRunner, lintOptions, type LintBatch } from './runner'
+import { tableIdentity } from './rules/shared'
 import { parseSqlLintInput, readMigrationLintInputs } from './source'
 import type { LintConfig, LintInput, LintOptions, LintResult } from './types'
 import { readZModelLintInput } from './zmodel'
@@ -55,6 +56,16 @@ async function readOffline(
   const application = source.filter((path) => !migrationPaths.has(path))
   const files = await inputFiles(project.cwd, config.sql ?? [])
   const batches: LintBatch[] = [schema]
+  const modeledIndexes = schema.nodes.filter(
+    (node) => ['index', 'unique', 'primary-key'].includes(node.kind) && node.nameKnown !== false,
+  )
+  const addMigration = (input: LintInput) => {
+    const tables = new Set(input.nodes.filter((node) => node.constraintOnly).map(tableIdentity))
+    for (const node of input.nodes)
+      if (node.kind === 'table' && node.action === 'create') tables.delete(tableIdentity(node))
+    const context = modeledIndexes.filter((node) => tables.has(tableIdentity(node)))
+    batches.push(context.length ? { ...input, context } : input)
+  }
   for (const path of files) {
     const sql = await Bun.file(path).text()
     batches.push(
@@ -67,8 +78,8 @@ async function readOffline(
     )
   }
   for (const path of migrations) {
-    batches.push(await readMigrationLintInputs(path, dialect, ['up']))
-    batches.push(await readMigrationLintInputs(path, dialect, ['down']))
+    addMigration(await readMigrationLintInputs(path, dialect, ['up']))
+    addMigration(await readMigrationLintInputs(path, dialect, ['down']))
   }
   if (application.length > 0) {
     const { createApplicationLintReader } = await import('./source/application')

@@ -47,6 +47,7 @@ export interface LintNode {
   readonly explicit?: boolean | undefined
   readonly nameKnown?: boolean | undefined
   readonly checksKnown?: boolean | undefined
+  readonly constraintOnly?: boolean | undefined
   readonly columns?: readonly string[] | undefined
   readonly type?: string | undefined
   readonly default?: string | undefined

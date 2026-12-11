@@ -2,7 +2,37 @@ import type { LintInput, LintNode, LintSource, LintGap } from '../types'
 import { identity } from '../../identity'
 import { tableDefinitions } from './definitions'
 import { extractQueryCalls } from './query'
-import { groups, identifier, keyword, position, sourceAt, words, type Token } from './tokens'
+import {
+  groups,
+  identifier,
+  keyword,
+  position,
+  sourceAt,
+  topLevel,
+  words,
+  type Token,
+} from './tokens'
+
+function constraintActions(tokens: readonly Token[]): readonly Token[][] | undefined {
+  const separators = new Set(topLevel(tokens).filter((token) => keyword(token, ',')))
+  const clauses: Token[][] = [[]]
+  for (const token of tokens) {
+    if (separators.has(token)) clauses.push([])
+    else clauses.at(-1)!.push(token)
+  }
+  return clauses.every((clause) => {
+    if (!keyword(clause[1], 'CONSTRAINT')) return false
+    if (keyword(clause[0], 'ADD')) {
+      if (keyword(clause[3], 'PRIMARY') || keyword(clause[3], 'UNIQUE'))
+        return position(topLevel(clause.slice(4)), 'USING') < 0
+      return ['CHECK', 'EXCLUDE', 'FOREIGN'].some((kind) => keyword(clause[3], kind))
+    }
+    const name = identifier(clause, keyword(clause[2], 'IF') ? 4 : 2)
+    return keyword(clause[0], 'DROP') && !!name && !keyword(clause[name.end], 'CASCADE')
+  })
+    ? clauses
+    : undefined
+}
 
 export function extractStatement(
   text: string,
@@ -94,7 +124,19 @@ export function extractStatement(
     kind = 'materialized-view'
   if (kind === 'event' && keyword(tokens[typeIndex + 1], 'TRIGGER')) kind = 'event-trigger'
   const replaced = keyword(tokens[1], 'OR') && keyword(tokens[2], 'REPLACE')
-  const node = make(kind, item, replaced ? { action: 'replace' } : {})
+  const constraints =
+    dialect === 'postgresql' && kind === 'table' && action === 'alter'
+      ? constraintActions(tokens.slice(item.end))
+      : undefined
+  const node = make(
+    kind,
+    item,
+    constraints
+      ? { constraintOnly: true, checksKnown: false }
+      : replaced
+        ? { action: 'replace' }
+        : {},
+  )
   if (kind === 'function' || kind === 'procedure') {
     const lang = position(tokens, 'LANGUAGE')
     const security = position(tokens, 'SECURITY')
@@ -212,6 +254,21 @@ export function extractStatement(
           make,
           gaps,
         )
+    }
+    if (constraints) {
+      for (const clause of constraints) {
+        if (keyword(clause[0], 'ADD')) extractDefinition(clause.slice(1))
+        else {
+          const name = identifier(clause, keyword(clause[2], 'IF') ? 4 : 2)!
+          make('constraint', name, {
+            action: 'drop',
+            schema: item.schema,
+            table: item.name,
+            identity: identity(item.schema, item.name, name.name),
+          })
+        }
+      }
+      return { nodes, gaps }
     }
     if (action === 'alter') {
       const row = position(tokens, 'ROW')
