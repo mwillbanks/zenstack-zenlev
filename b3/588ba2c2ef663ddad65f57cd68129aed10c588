@@ -1,0 +1,26 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 14-17
+src/lint/postgresql/catalog.ts
+  h_0d88d2d82561a7 154-161,163,183
+src/lint/source/kysely.ts
+  h_0d88d2d82561a7 4-12,25-63,73-74,94-99,115-116
+src/lint/source/statement.ts
+  h_0d88d2d82561a7 269-276
+src/lint/types.ts
+  h_0d88d2d82561a7 62
+test/lint/source/migration.test.ts
+  h_0d88d2d82561a7 148,153-180,182-235
+test/lint/source/sql.test.ts
+  h_0d88d2d82561a7 149-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b3588ba2c2ef663ddad65f57cd68129aed10c588",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
