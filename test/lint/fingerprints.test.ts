@@ -128,3 +128,30 @@ await db.$queryRaw("SELECT 2")
   expect(fingerprints(after)[0]).not.toBe(first!.fingerprint)
   expect(fingerprints(after)[1]).toBe(fingerprints(before)[2])
 })
+
+test.each([
+  ['non-null callee', (sql: string) => 'db.$queryRaw!(' + JSON.stringify(sql) + ')'],
+  ['cast tag', (sql: string) => '(db.$queryRaw as Callable)`' + sql + '`'],
+])('reopens a coverage exception when a %s changes its SQL', async (_name, invocation) => {
+  const lint: LintConfig = {
+    presets: [],
+    zmodel: false,
+    migrations: false,
+    source: ['application.ts'],
+  }
+  const check = async (sql: string, config = lint) => {
+    await Bun.write(
+      join(cwd, 'application.ts'),
+      "import db from 'unresolved-fixture'\n" + invocation(sql),
+    )
+    return lintProject({ cwd, lint: config })
+  }
+  const before = await check('SELECT 1')
+  expect(before.coverage.gaps).toHaveLength(1)
+  const { ruleId, fingerprint } = before.coverage.gaps[0]!
+  const exceptions = [{ ruleId, fingerprint, reason: 'Reviewed query text' }]
+  const after = await check('SELECT 2', { ...lint, exceptions })
+  expect(after.staleExceptions).toEqual(exceptions)
+  expect(after.coverage.gaps).toHaveLength(1)
+  expect(after.coverage.gaps[0]?.fingerprint).not.toBe(fingerprint)
+})

@@ -15,6 +15,7 @@ import {
   unknownValue,
   uncertainApplicationValue,
   unresolvedQueryMember,
+  unwrapApplicationExpression,
   type ApplicationScope,
   type ApplicationValue,
 } from './application-values'
@@ -478,7 +479,7 @@ async function readApplication(
         return
       }
       if (node.type === 'CallExpression' || node.type === 'NewExpression') {
-        if (node.callee.type === 'MemberExpression') invocations.set(node.callee, node)
+        invocations.set(unwrapApplicationExpression(node.callee), node)
         visit(node.callee, local)
         const callee = applicationValue(node.callee, local)
         if (
@@ -519,7 +520,7 @@ async function readApplication(
         return
       }
       if (node.type === 'TaggedTemplateExpression') {
-        if (node.tag.type === 'MemberExpression') invocations.set(node.tag, node)
+        invocations.set(unwrapApplicationExpression(node.tag), node)
         visit(node.tag, local)
         const tag = applicationValue(node.tag, local)
         if (tag?.kind === 'sql') emit(node, 'raw', 'sql')

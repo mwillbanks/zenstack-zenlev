@@ -307,18 +307,24 @@ export function applicationValue(
     return callee?.result
   }
   if (node.type === 'AwaitExpression') return applicationValue(node.argument, scope)
-  if (
+  const expression = unwrapApplicationExpression(node)
+  if (expression !== node) return applicationValue(expression, scope)
+  if (node.type === 'TSTypeAnnotation') return applicationValue(node.typeAnnotation, scope)
+  if (node.type === 'TSTypeReference') return applicationValue(node.typeName, scope)?.result
+  if (node.type === 'TSQualifiedName')
+    return applicationProperty(applicationValue(node.left, scope), node.right.name)
+}
+
+export function unwrapApplicationExpression(node: Node): Node {
+  while (
     node.type === 'ChainExpression' ||
     node.type === 'TSNonNullExpression' ||
     node.type === 'TSAsExpression' ||
     node.type === 'TSSatisfiesExpression' ||
     node.type === 'TSTypeAssertion'
   )
-    return applicationValue(node.expression, scope)
-  if (node.type === 'TSTypeAnnotation') return applicationValue(node.typeAnnotation, scope)
-  if (node.type === 'TSTypeReference') return applicationValue(node.typeName, scope)?.result
-  if (node.type === 'TSQualifiedName')
-    return applicationProperty(applicationValue(node.left, scope), node.right.name)
+    node = node.expression
+  return node
 }
 
 export function bindApplicationValue(
