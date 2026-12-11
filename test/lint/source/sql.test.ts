@@ -174,6 +174,18 @@ describe('SQL parser adapters', () => {
     expect(node(input, 'index', 'b_idx')).toMatchObject({ partial: false })
     expect(node(input, 'index', 'b_idx').indexType).toBeUndefined()
   })
+  test('keeps quoted collation names as index columns', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX c_idx ON app.links(a COLLATE "-", b);',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'c_idx')).toMatchObject({
+      columns: ['a', 'b'],
+      partial: false,
+    })
+    expect(node(input, 'index', 'c_idx').columnsKnown).toBeUndefined()
+  })
   test('omits expression keys from SQL index columns', async () => {
     const input = await parseSqlLintInput(
       'CREATE INDEX e_idx ON app.links(lower(label), right_id); CREATE INDEX f_idx ON app.links((lower(label)));',

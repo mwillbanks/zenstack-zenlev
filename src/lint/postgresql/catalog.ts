@@ -182,7 +182,7 @@ export async function postgres(
         ...node('postgresql', 'index', index.name, table.schema, table.name),
         columns: index.columns,
         unique: index.unique,
-        partial: index.partial || index.expression_keys,
+        partial: index.partial,
         ...(index.nulls_not_distinct ? { nullsNotDistinct: true } : {}),
         ...(index.index_type === 'btree' ? {} : { indexType: index.index_type }),
         ...(index.expression_keys ? { columnsKnown: false } : {}),

@@ -33,6 +33,7 @@ attribute @@indexWhere(predicate: String)
 model Membership {
   userId Int
   orgId Int
+  revokedAt DateTime? @map("revoked_at")
   @@unique([userId, orgId], map: "memberships_nnd") @@nullsNotDistinct
   @@unique([userId], map: "memberships_partial") @@indexWhere(predicate: "revoked_at IS NULL")
 }

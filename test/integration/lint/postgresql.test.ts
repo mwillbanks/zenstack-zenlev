@@ -299,7 +299,7 @@ model Order {
           kind: 'index',
           name: 'idx_children_expression',
           columns: [],
-          partial: true,
+          partial: false,
           columnsKnown: false,
         }),
       )

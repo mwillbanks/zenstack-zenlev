@@ -616,6 +616,23 @@ test('index identity includes nulls-not-distinct and normalized predicate', () =
       model('postgresql', [table('items', { indexes: [literalAfter] })]),
     ).operations.map((operation) => operation.kind),
   ).toContain('create-index')
+  const quoted = (predicate: string): SchemaIndex => ({
+    columns: ['id'],
+    unique: true,
+    predicate,
+  })
+  const ops = (from: SchemaIndex, to: SchemaIndex) =>
+    diff(
+      model('postgresql', [table('items', { indexes: [from] })]),
+      model('postgresql', [table('items', { indexes: [to] })]),
+    ).operations.map((operation) => operation.kind)
+  expect(ops(quoted('\"Status\" IS NULL'), quoted('\"status\" IS NULL'))).toContain('create-index')
+  expect(ops(quoted('\"status\" IS NULL'), quoted('status IS NULL'))).toEqual([])
+  expect(ops(quoted('status = $$ACTIVE$$'), quoted('status = $$active$$'))).toContain(
+    'create-index',
+  )
+  expect(ops(quoted('(a IS NULL) AND (b IS NULL)'), quoted('a IS NULL AND b IS NULL'))).toEqual([])
+  expect(ops(quoted('a AND (b OR c)'), quoted('(a AND b) OR c'))).toContain('create-index')
   const spaced: SchemaIndex = { ...before, predicate: 'id=1' }
   const unspaced: SchemaIndex = { ...before, predicate: 'id = 1' }
   expect(
@@ -646,6 +663,15 @@ test('generated names distinguish unnamed indexes by modifiers', () => {
     predicate: 'id IS NOT NULL',
   })
   expect(new Set([plain, nnd, partial]).size).toBe(3)
+  const hostTable = table('items')
+  expect(
+    indexName(hostTable, { columns: ['a', 'active'], unique: true }) ===
+      indexName(hostTable, {
+        columns: ['a'],
+        unique: true,
+        predicate: 'active',
+      }),
+  ).toBe(false)
 })
 
 test('recreates PostgreSQL unique constraints with nulls not distinct', () => {

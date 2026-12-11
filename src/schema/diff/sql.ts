@@ -120,7 +120,7 @@ export function foreignName(table: SchemaTable, fk: SchemaForeignKey): string {
 export function indexName(table: SchemaTable, index: SchemaIndex): string {
   if (index.name) return index.name
   const seed = [...index.columns]
-  if (index.nullsNotDistinct) seed.push('nulls-not-distinct')
-  if (index.predicate) seed.push(normalizePredicate(index.predicate))
+  if (index.nullsNotDistinct) seed.push('nullsNotDistinct:true')
+  if (index.predicate) seed.push('predicate:' + normalizePredicate(index.predicate))
   return constraint(table, index.unique ? 'unique' : 'index', seed)
 }

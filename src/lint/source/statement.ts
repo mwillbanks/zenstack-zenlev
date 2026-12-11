@@ -259,7 +259,7 @@ export function extractStatement(
     const expressionKey = (group: readonly Token[]) =>
       keyword(group[0], '(') ||
       (dialect !== 'mysql' && group[1] !== undefined && keyword(group[1], '(')) ||
-      group.slice(1).some((token) => operators.has(token.value))
+      group.slice(1).some((token) => !token.quoted && operators.has(token.value))
     const keyColumns = keyGroups
       .filter((group) => !expressionKey(group))
       .map((group) => group[0]!.value)

@@ -102,8 +102,19 @@ export function normalizePredicate(predicate: string | undefined): string {
         index++
       }
       index++
-      tokens.push(identifier.toLowerCase())
+      // Quoted identifiers are case-sensitive in PostgreSQL; only an already-lowercase
+      // name is equivalent to its unquoted form.
+      tokens.push(identifier === identifier.toLowerCase() ? identifier : '"' + identifier + '"')
       continue
+    }
+    if (char === '$') {
+      const opening = /^\$[A-Za-z_][\w]*\$|^\$\$/.exec(source.slice(index))?.[0]
+      const closing = opening ? source.indexOf(opening, index + opening.length) : -1
+      if (opening && closing >= 0) {
+        tokens.push(source.slice(index, closing + opening.length))
+        index = closing + opening.length
+        continue
+      }
     }
     if (char === '(' || char === ')' || char === ',') {
       tokens.push(char)
@@ -130,22 +141,46 @@ export function normalizePredicate(predicate: string | undefined): string {
       index++
     }
   }
-  let result = tokens
-  while (result.length > 1 && result[0] === '(' && result.at(-1) === ')') {
-    let depth = 0
-    let outer = true
-    for (let position = 0; position < result.length - 1; position++) {
-      if (result[position] === '(') depth++
-      else if (result[position] === ')') depth--
-      if (depth === 0) {
-        outer = false
-        break
+  const arithmetic = new Set(['+', '-', '*', '/', '%'])
+  const stripRedundant = (input: readonly string[]): string[] => {
+    const output: string[] = []
+    for (let position = 0; position < input.length; position++) {
+      if (input[position] !== '(') {
+        output.push(input[position]!)
+        continue
       }
+      let depth = 0
+      let close = -1
+      for (let scan = position; scan < input.length; scan++) {
+        if (input[scan] === '(') depth++
+        else if (input[scan] === ')') {
+          depth--
+          if (depth === 0) {
+            close = scan
+            break
+          }
+        }
+      }
+      if (close < 0) {
+        output.push(input[position]!)
+        continue
+      }
+      const inner = input.slice(position + 1, close)
+      let innerDepth = 0
+      let grouped = false
+      for (const token of inner) {
+        if (token === '(') innerDepth++
+        else if (token === ')') innerDepth--
+        else if (innerDepth === 0 && (token === 'and' || token === 'or' || arithmetic.has(token)))
+          grouped = true
+      }
+      if (grouped) output.push('(', ...stripRedundant(inner), ')')
+      else output.push(...stripRedundant(inner))
+      position = close
     }
-    if (!outer) break
-    result = result.slice(1, -1)
+    return output
   }
-  return result.join(' ')
+  return stripRedundant(tokens).join(' ')
 }
 
 export function indexSignature(index: SchemaIndex): string {
