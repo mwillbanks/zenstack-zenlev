@@ -701,3 +701,249 @@ test('TestBackendSetupError dedupes a NaN setup rejection', () => {
   expect(Number.isNaN((aggregate.errors[1] as { cause?: unknown }).cause)).toBe(true)
   expect(aggregate.cleanupErrors).toEqual([aggregate.errors[1]])
 })
+
+test('PGlite passes through extensions without a setup function and fails initialization', async () => {
+  const failure = await openPGlite({ extensions: { broken: {} } }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(TestBackendSetupError)
+  const aggregate = failure as TestBackendSetupError
+  expect(aggregate.errors[0]).toBeInstanceOf(Error)
+  expect((aggregate.errors[0] as Error).message).toMatch(/setup/)
+  expect(aggregate.message).toMatch(/PGlite initialization failed/)
+})
+
+test('PGlite reports pre-ready hook errors when physical close succeeds', async () => {
+  const hookError = new Error('a close throws')
+  const setupError = new Error('extension failed')
+  let database: PGlite | undefined
+  const close = spyOn(PGlite.prototype, 'close').mockResolvedValueOnce(undefined)
+  try {
+    const failure = await openPGlite({
+      extensions: {
+        a: {
+          name: 'a',
+          setup: async (instance: PGlite) => {
+            database = instance
+            return {
+              close: async () => {
+                throw hookError
+              },
+            }
+          },
+        },
+        broken: {
+          name: 'broken',
+          setup: async () => {
+            throw setupError
+          },
+        },
+      },
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(TestBackendSetupError)
+    const aggregate = failure as TestBackendSetupError
+    expect(aggregate.errors[0]).toBe(setupError)
+    expect(aggregate.cleanupErrors).toEqual([hookError])
+  } finally {
+    close.mockRestore()
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+test('PGlite plain initialization error when physical close succeeds without hook errors', async () => {
+  const setupError = new Error('extension failed')
+  let database: PGlite | undefined
+  const close = spyOn(PGlite.prototype, 'close').mockResolvedValueOnce(undefined)
+  try {
+    const failure = await openPGlite({
+      extensions: {
+        broken: {
+          setup: (instance: PGlite) => {
+            database = instance
+            throw setupError
+          },
+        },
+      },
+    }).catch((error: unknown) => error)
+    expect(failure).not.toBeInstanceOf(TestBackendSetupError)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('PGlite backend initialization failed')
+    expect((failure as { cause?: unknown }).cause).toBe(setupError)
+  } finally {
+    close.mockRestore()
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+test('PGlite acquire queued behind a lease rejects when backend starts closing', async () => {
+  const backend = await openPGlite()
+  const finish = deferred()
+  const entered = deferred()
+  const requested = deferred()
+  let acquisitions = 0
+  let gated = false
+  const dialect = new Proxy(backend.dialect, {
+    get(target, member) {
+      if (member !== 'createDriver') return Reflect.get(target, member, target)
+      return () => {
+        const driver = target.createDriver()
+        return new Proxy(driver, {
+          get(driverTarget, driverMember) {
+            if (driverMember === 'acquireConnection')
+              return async (...args: Parameters<Driver['acquireConnection']>) => {
+                const acquisition = driverTarget.acquireConnection(...args)
+                if (++acquisitions === 2) requested.resolve()
+                const connection = await acquisition
+                return new Proxy(connection, {
+                  get(connectionTarget, connectionMember) {
+                    if (connectionMember === 'executeQuery')
+                      return async (...queryArgs: Parameters<typeof connection.executeQuery>) => {
+                        const [compiled] = queryArgs
+                        if (compiled.sql.includes('gated_marker') && !gated) {
+                          gated = true
+                          entered.resolve()
+                          await finish.promise
+                        }
+                        return connectionTarget.executeQuery(...queryArgs)
+                      }
+                    const value: unknown = Reflect.get(
+                      connectionTarget,
+                      connectionMember,
+                      connectionTarget,
+                    )
+                    return typeof value === 'function' ? value.bind(connectionTarget) : value
+                  },
+                })
+              }
+            const value: unknown = Reflect.get(driverTarget, driverMember, driverTarget)
+            return typeof value === 'function' ? value.bind(driverTarget) : value
+          },
+        })
+      }
+    },
+  }) satisfies Dialect
+  const db = new Kysely({ dialect })
+  const pending: Array<Promise<unknown>> = []
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
+  try {
+    const first = sql.raw('SELECT 1 AS v /* gated_marker */').execute(db)
+    pending.push(first)
+    await Promise.race([entered.promise, first])
+    const second = sql<{ v: number }>`SELECT 2 AS v`.execute(db)
+    pending.push(second)
+    void second.catch(() => {})
+    await Promise.race([requested.promise, second])
+    const closing = backend.close()
+    finish.resolve()
+    expect((await first).rows).toEqual([{ v: 1 }])
+    await expect(second).rejects.toThrow('PGlite backend is closing')
+    await closing
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
+  } finally {
+    finish.resolve()
+    await Promise.allSettled(pending)
+    const results = await Promise.allSettled([db.destroy(), backend.close()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
+    }
+  }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
+})
+
+// Gate after delegating to the real connection so its queryId is set when the
+// abort fires; Kysely then runs the cancel-query control client for real.
+test('PGlite cancel-query abort during a real query exercises the control client without deadlock', async () => {
+  const backend = await openPGlite()
+  const gate = deferred()
+  const entered = deferred()
+  let gated = false
+  const dialect = new Proxy(backend.dialect, {
+    get(target, member) {
+      if (member !== 'createDriver') return Reflect.get(target, member, target)
+      return () => {
+        const driver = target.createDriver()
+        return new Proxy(driver, {
+          get(driverTarget, driverMember) {
+            if (driverMember === 'acquireConnection')
+              return async (...args: Parameters<Driver['acquireConnection']>) => {
+                const connection = await driverTarget.acquireConnection(...args)
+                return new Proxy(connection, {
+                  get(connectionTarget, connectionMember) {
+                    if (connectionMember === 'executeQuery')
+                      return async (...queryArgs: Parameters<typeof connection.executeQuery>) => {
+                        const [compiled] = queryArgs
+                        if (compiled.sql.includes('pg_sleep') && !gated) {
+                          gated = true
+                          const query = connectionTarget.executeQuery(...queryArgs)
+                          entered.resolve()
+                          await gate.promise
+                          return query
+                        }
+                        return connectionTarget.executeQuery(...queryArgs)
+                      }
+                    const value: unknown = Reflect.get(
+                      connectionTarget,
+                      connectionMember,
+                      connectionTarget,
+                    )
+                    return typeof value === 'function' ? value.bind(connectionTarget) : value
+                  },
+                })
+              }
+            const value: unknown = Reflect.get(driverTarget, driverMember, driverTarget)
+            return typeof value === 'function' ? value.bind(driverTarget) : value
+          },
+        })
+      }
+    },
+  }) satisfies Dialect
+  const db = new Kysely({ dialect })
+  const reason = new DOMException('aborted', 'AbortError')
+  const controller = new AbortController()
+  const slow = sql
+    .raw('SELECT pg_sleep(0.5) AS x')
+    .execute(db, { signal: controller.signal, inflightQueryAbortStrategy: 'cancel query' })
+  const slowOutcome = slow.catch((error: unknown) => error)
+  try {
+    await within(Promise.race([entered.promise, slowOutcome]))
+    controller.abort(reason)
+    expect(await within(slowOutcome)).toBe(reason)
+    gate.resolve()
+    expect((await within(sql<{ v: number }>`SELECT 2 AS v`.execute(db))).rows).toEqual([{ v: 2 }])
+  } finally {
+    gate.resolve()
+    controller.abort(reason)
+    await within(Promise.allSettled([slowOutcome, db.destroy(), backend.close()]), 3000).catch(
+      () => {},
+    )
+  }
+}, 15000)
+
+test('PGlite backend close rejects with the physical close error', async () => {
+  const physicalError = new Error('physical close failed')
+  let database: PGlite | undefined
+  const backend = await openPGlite({
+    extensions: {
+      a: {
+        name: 'a',
+        setup: async (instance: PGlite) => {
+          database = instance
+          return { close: async () => {} }
+        },
+      },
+    },
+  })
+  const close = spyOn(PGlite.prototype, 'close').mockRejectedValueOnce(physicalError)
+  try {
+    await expect(backend.close()).rejects.toBe(physicalError)
+  } finally {
+    close.mockRestore()
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
