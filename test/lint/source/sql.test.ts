@@ -146,6 +146,19 @@ describe('SQL parser adapters', () => {
     })
     expect(node(input, 'index')).toMatchObject({ unique: true, partial: true, schema: 'app' })
   })
+  test('reads nulls not distinct indexes', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE UNIQUE INDEX links_nnd_idx ON app.links(left_id,right_id) NULLS NOT DISTINCT;',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index')).toMatchObject({
+      unique: true,
+      partial: false,
+      nullsNotDistinct: true,
+      schema: 'app',
+    })
+  })
   test.each(['sqlite', 'postgresql'])(
     'keeps separate inline constraint names in %s',
     async (dialect) => {

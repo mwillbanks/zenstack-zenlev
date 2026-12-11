@@ -1,7 +1,15 @@
 import type { CallExpression, Node } from 'oxc-parser'
 import { identity } from '../../identity'
 import type { LintInput, LintSource } from '../types'
-import { chainOf, memberName, methodOf, qualified, staticString, strings } from './kysely/ast'
+import {
+  chainOf,
+  memberName,
+  methodOf,
+  qualified,
+  staticSql,
+  staticString,
+  strings,
+} from './kysely/ast'
 import { emit, type BuilderContext } from './kysely/context'
 import { readTable } from './kysely/table'
 
@@ -14,6 +22,45 @@ function orderedColumn(value: string | undefined): string | undefined {
   return column
 }
 
+function staticValue(value: Node | undefined, context: BuilderContext): boolean {
+  if (!value) return false
+  if (value.type === 'Literal')
+    return (
+      typeof value.value === 'string' ||
+      typeof value.value === 'number' ||
+      typeof value.value === 'boolean' ||
+      value.value === null
+    )
+  if (
+    value.type === 'UnaryExpression' &&
+    (value.operator === '-' || value.operator === '+') &&
+    value.argument.type === 'Literal' &&
+    typeof value.argument.value === 'number'
+  )
+    return true
+  return staticSql(value, context.isSql) !== undefined
+}
+
+function predicateKnown(call: CallExpression, context: BuilderContext): boolean {
+  if (call.arguments.length === 3) {
+    const lhs = call.arguments[0]
+    const reference =
+      lhs?.type === 'CallExpression' &&
+      memberName(lhs.callee) === 'ref' &&
+      lhs.callee.type === 'MemberExpression' &&
+      context.isSql(lhs.callee.object) &&
+      staticString(lhs.arguments[0]) !== undefined
+    return (
+      (staticString(lhs) !== undefined ||
+        reference ||
+        staticSql(lhs, context.isSql) !== undefined) &&
+      staticString(call.arguments[1]) !== undefined &&
+      staticValue(call.arguments[2], context)
+    )
+  }
+  return call.arguments.length === 1 && staticSql(call.arguments[0], context.isSql) !== undefined
+}
+
 function readIndex(
   calls: readonly CallExpression[],
   context: BuilderContext,
@@ -23,6 +70,8 @@ function readIndex(
   let target: string | undefined
   let columns: string[] | undefined
   let unique = false
+  let partial = false
+  let nullsNotDistinct = false
   let incomplete = false
   for (const call of calls) {
     const method = methodOf(call)
@@ -42,7 +91,12 @@ function readIndex(
         context.gap(call, 'Dynamic Kysely index column cannot be analyzed.')
       }
     } else if (method === 'unique') unique = true
-    else if (method !== 'ifNotExists') {
+    else if (method === 'nullsNotDistinct') nullsNotDistinct = true
+    else if (method === 'where') {
+      partial = true
+      if (!predicateKnown(call, context))
+        context.gap(call, 'Dynamic Kysely index predicate cannot be analyzed.')
+    } else if (method !== 'ifNotExists') {
       incomplete = true
       context.gap(call, 'Kysely index modifier is outside static analysis: ' + method)
     }
@@ -58,7 +112,8 @@ function readIndex(
     identity: identity(table.schema, table.name, name),
     columns,
     unique,
-    partial: false,
+    partial,
+    ...(nullsNotDistinct ? { nullsNotDistinct: true } : {}),
   })
 }
 

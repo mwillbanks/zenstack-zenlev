@@ -59,6 +59,7 @@ export interface LintNode {
   readonly security?: string | undefined
   readonly searchPath?: readonly string[] | undefined
   readonly partial?: boolean | undefined
+  readonly nullsNotDistinct?: boolean | undefined
   readonly command?: string | undefined
   readonly roles?: readonly string[] | undefined
   readonly using?: string | null | undefined

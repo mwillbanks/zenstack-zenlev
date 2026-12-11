@@ -145,17 +145,94 @@ describe('migration source inspection', () => {
     },
   )
 
-  test('retains modifiers through parentheses and omits incomplete index evidence', async () => {
+  test('retains modifiers through parentheses and emits partial index evidence', async () => {
     const input = await migration(
       "export async function up(ctx) { await ctx.db.schema.createTable('users').addColumn('id', 'integer', (c => ((c.primaryKey()).notNull()))).execute(); await ctx.db.schema.createIndex('partial_idx').on('users').column('id').where('id', '>', 1).execute(); }",
     )
     expect(node(input, 'column', 'id')).toMatchObject({ sequential: true, nullable: false })
-    expect(input.nodes.filter((item) => item.kind === 'index')).toEqual([])
-    expect(input.gaps).toContainEqual(
-      expect.objectContaining({
-        message: 'Kysely index modifier is outside static analysis: where',
-      }),
+    expect(node(input, 'index', 'partial_idx')).toMatchObject({
+      table: 'users',
+      columns: ['id'],
+      unique: false,
+      partial: true,
+    })
+    expect(input.gaps).toEqual([])
+  })
+
+  test('projects unique nulls-not-distinct builder indexes without a gap', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_x').on('items').columns(['a', 'b']).unique().nullsNotDistinct().execute(); }",
+      'postgresql',
     )
+    expect(input.gaps).toEqual([])
+    expect(node(input, 'index', 'idx_x')).toMatchObject({
+      table: 'items',
+      columns: ['a', 'b'],
+      unique: true,
+      partial: false,
+      nullsNotDistinct: true,
+    })
+  })
+
+  test('projects unique partial builder indexes without a gap', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_y').on('items').columns(['c']).unique().where('revoked_at', 'is', null).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(node(input, 'index', 'idx_y')).toMatchObject({
+      table: 'items',
+      columns: ['c'],
+      unique: true,
+      partial: true,
+    })
+  })
+
+  test('combines repeated where calls as one partial index', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_r').on('items').columns(['a']).where('a', '>', 1).where('b', 'is', null).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.nodes.filter((item) => item.kind === 'index')).toHaveLength(1)
+    expect(node(input, 'index', 'idx_r')).toMatchObject({ columns: ['a'], partial: true })
+  })
+
+  test('projects sql.ref and static sql predicates without gaps or phantom nodes', async () => {
+    const input = await migration(
+      "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.createIndex('idx_ref').on('items').columns(['a']).where(sql.ref('billed'), 'is not', true).execute(); await ctx.db.schema.createIndex('idx_sql').on('items').columns(['a']).where(sql`a > 1`).execute(); await ctx.db.schema.createIndex('idx_rhs').on('items').columns(['a']).where('a', '>', sql`now()`).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.nodes.filter((item) => item.kind === 'function')).toEqual([])
+    expect(node(input, 'index', 'idx_ref')).toMatchObject({ partial: true })
+    expect(node(input, 'index', 'idx_sql')).toMatchObject({ partial: true })
+    expect(node(input, 'index', 'idx_rhs')).toMatchObject({ partial: true })
+  })
+
+  test.each([
+    [
+      'callback predicate',
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_d').on('items').columns(['a']).where((eb) => eb('a', '>', 1)).execute(); }",
+    ],
+    [
+      'dynamic template predicate',
+      "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.createIndex('idx_d').on('items').columns(['a']).where(sql`a > ${ctx.value}`).execute(); }",
+    ],
+    [
+      'dynamic right-hand value',
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_d').on('items').columns(['a']).where('a', '>', ctx.value).execute(); }",
+    ],
+    [
+      'dynamic column',
+      "export async function up(ctx) { await ctx.db.schema.createIndex('idx_d').on('items').columns(['a']).where(ctx.column, 'is', null).execute(); }",
+    ],
+  ])('projects proven index evidence and gaps a %s predicate', async (label, body) => {
+    const input = await migration(body, 'postgresql')
+    expect(node(input, 'index', 'idx_d')).toMatchObject({ columns: ['a'], partial: true })
+    expect(input.gaps).toEqual([
+      expect.objectContaining({ message: 'Dynamic Kysely index predicate cannot be analyzed.' }),
+    ])
   })
 
   test('inspects static SQL fragments and warns for opaque value-position fragments', async () => {

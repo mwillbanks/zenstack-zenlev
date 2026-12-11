@@ -266,6 +266,14 @@ export function extractStatement(
       columns: columnList(tokens, target?.end ?? tokens.length),
       unique: position(tokens.slice(0, typeIndex), 'UNIQUE') >= 0,
       partial: position(tokens, 'WHERE') >= 0,
+      ...(tokens.some(
+        (token, index) =>
+          keyword(token, 'NULLS') &&
+          keyword(tokens[index + 1], 'NOT') &&
+          keyword(tokens[index + 2], 'DISTINCT'),
+      )
+        ? { nullsNotDistinct: true }
+        : {}),
     })
     if (action === 'drop' && dialect === 'postgresql') {
       let next = item.end
