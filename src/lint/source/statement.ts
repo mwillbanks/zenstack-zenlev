@@ -21,11 +21,12 @@ function constraintActions(tokens: readonly Token[]): readonly Token[][] | undef
     else clauses.at(-1)!.push(token)
   }
   return clauses.every((clause) => {
-    if (!keyword(clause[1], 'CONSTRAINT')) return false
+    if (!keyword(clause[1], 'CONSTRAINT') && !keyword(clause[0], 'ADD')) return false
     if (keyword(clause[0], 'ADD')) {
-      if (keyword(clause[3], 'PRIMARY') || keyword(clause[3], 'UNIQUE'))
-        return position(topLevel(clause.slice(4)), 'USING') < 0
-      return ['CHECK', 'EXCLUDE', 'FOREIGN'].some((kind) => keyword(clause[3], kind))
+      const constraintIndex = keyword(clause[1], 'CONSTRAINT') ? 3 : 1
+      if (keyword(clause[constraintIndex], 'PRIMARY') || keyword(clause[constraintIndex], 'UNIQUE'))
+        return position(topLevel(clause.slice(constraintIndex + 1)), 'USING') < 0
+      return ['CHECK', 'EXCLUDE', 'FOREIGN'].some((kind) => keyword(clause[constraintIndex], kind))
     }
     const name = identifier(clause, keyword(clause[2], 'IF') ? 4 : 2)
     return keyword(clause[0], 'DROP') && !!name && !keyword(clause[name.end], 'CASCADE')

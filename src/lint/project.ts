@@ -57,7 +57,10 @@ async function readOffline(
   const files = await inputFiles(project.cwd, config.sql ?? [])
   const batches: LintBatch[] = [schema]
   const modeledIndexes = schema.nodes.filter(
-    (node) => ['index', 'unique', 'primary-key'].includes(node.kind) && node.nameKnown !== false,
+    (node) =>
+      ['index', 'unique', 'primary-key'].includes(node.kind) &&
+      node.columns !== undefined &&
+      node.columnsKnown !== false,
   )
   const addMigration = (input: LintInput) => {
     const tables = new Set(input.nodes.filter((node) => node.constraintOnly).map(tableIdentity))

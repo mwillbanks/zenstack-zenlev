@@ -92,3 +92,60 @@ test('constraint replacement reports missing index evidence without inventing ta
   expect(result.diagnostics).toEqual([])
   expect(result.coverage.gaps.map((gap) => gap.ruleId)).toEqual(['zenlev/keys/foreign-key-index'])
 })
+
+test('unnamed PostgreSQL constraint additions are treated as constraint-only deltas', async () => {
+  const input = await parseSqlLintInput(
+    'ALTER TABLE public.orders ADD CHECK (amount > 0)',
+    'postgresql',
+    { path: '<fixture>', line: 1, column: 1 },
+  )
+
+  expect(input.nodes).toContainEqual(
+    expect.objectContaining({ kind: 'table', name: 'orders', constraintOnly: true }),
+  )
+  expect(input.nodes).toContainEqual(
+    expect.objectContaining({ kind: 'check', table: 'orders', generated: true }),
+  )
+})
+
+test('unnamed ZModel indexes provide migration foreign-key coverage evidence', async () => {
+  const cwd = await mkdtemp(join(import.meta.dir, '.constraint-index-context-'))
+  try {
+    await Bun.write(
+      join(cwd, 'schema.zmodel'),
+      `
+datasource db { provider = "postgresql" }
+model Item {
+  id String @id
+  ownerId String @map("owner_id")
+  @@map("MixedCase")
+  @@index([ownerId])
+}
+`,
+    )
+    await Bun.write(
+      join(cwd, 'migrations', 'm1_add_constraint.ts'),
+      "import { sql } from 'kysely'\nexport async function up(db: unknown) { await sql`" +
+        replacement.replace(
+          'DROP CONSTRAINT owner_fk,\n  ADD CONSTRAINT owner_fk',
+          'ADD CONSTRAINT owner_fk',
+        ) +
+        '`.execute(db) }\n',
+    )
+
+    const result = await lintProject(
+      {
+        cwd,
+        lint: {
+          presets: [],
+          rules: { 'zenlev/keys/foreign-key-index': 'error' },
+        },
+      },
+      { maxWarnings: 0 },
+    )
+
+    expect(result).toMatchObject({ status: 'ok', diagnostics: [], coverage: { gaps: [] } })
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
