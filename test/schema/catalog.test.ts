@@ -84,6 +84,7 @@ test('blocks PostgreSQL invalid or not-ready indexes', async () => {
     if (query.includes('FROM pg_catalog.pg_index')) {
       expect(query).toContain('NOT i.indisvalid')
       expect(query).toContain('NOT i.indisready')
+      expect(query).toContain('OR i.indnullsnotdistinct')
       return [{ name: 'failed_concurrent_index', is_unique: false, complex: true, columns: ['id'] }]
     }
     return []

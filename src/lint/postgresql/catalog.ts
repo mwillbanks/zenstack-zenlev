@@ -157,11 +157,14 @@ export async function postgres(
         unique: boolean
         partial: boolean
         nulls_not_distinct: boolean
+        index_type: string
+        expression_keys: boolean
         columns: string[]
       }>`
       SELECT i.indrelid::text AS oid, c.relname AS name, i.indisunique AS "unique",
-        i.indnullsnotdistinct AS nulls_not_distinct,
+        i.indnullsnotdistinct AS nulls_not_distinct, am.amname AS index_type,
         (i.indpred IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready OR am.amname <> 'btree') AS partial,
+        0 = ANY(i.indkey::smallint[]) AS expression_keys,
         ARRAY(SELECT a.attname::text FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(num, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
           WHERE k.ord <= i.indnkeyatts AND NOT EXISTS (
@@ -179,8 +182,10 @@ export async function postgres(
         ...node('postgresql', 'index', index.name, table.schema, table.name),
         columns: index.columns,
         unique: index.unique,
-        partial: index.partial,
+        partial: index.partial || index.expression_keys,
         ...(index.nulls_not_distinct ? { nullsNotDistinct: true } : {}),
+        ...(index.index_type === 'btree' ? {} : { indexType: index.index_type }),
+        ...(index.expression_keys ? { columnsKnown: false } : {}),
       })
     }
     const policies = await rows(

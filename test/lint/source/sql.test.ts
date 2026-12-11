@@ -159,6 +159,38 @@ describe('SQL parser adapters', () => {
       schema: 'app',
     })
   })
+  test('reads using() index types with non-btree indexes marked partial', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX h_idx ON app.links USING HASH (left_id); CREATE INDEX b_idx ON app.links USING BTREE (right_id);',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'h_idx')).toMatchObject({
+      unique: false,
+      partial: true,
+      indexType: 'hash',
+      schema: 'app',
+    })
+    expect(node(input, 'index', 'b_idx')).toMatchObject({ partial: false })
+    expect(node(input, 'index', 'b_idx').indexType).toBeUndefined()
+  })
+  test('omits expression keys from SQL index columns', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX e_idx ON app.links(lower(label), right_id); CREATE INDEX f_idx ON app.links((lower(label)));',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'e_idx')).toMatchObject({
+      columns: ['right_id'],
+      partial: true,
+      columnsKnown: false,
+    })
+    expect(node(input, 'index', 'f_idx')).toMatchObject({
+      columns: [],
+      partial: true,
+      columnsKnown: false,
+    })
+  })
   test.each(['sqlite', 'postgresql'])(
     'keeps separate inline constraint names in %s',
     async (dialect) => {

@@ -143,6 +143,9 @@ model Order {
           }),
         )
       }
+      expect(catalog.nodes).toContainEqual(
+        expect.objectContaining({ kind: 'index', name: 'idx_hash', indexType: 'hash' }),
+      )
       const result = await lintProject(
         {
           adapter,
@@ -296,7 +299,8 @@ model Order {
           kind: 'index',
           name: 'idx_children_expression',
           columns: [],
-          partial: false,
+          partial: true,
+          columnsKnown: false,
         }),
       )
       expect(result.nodes).toContainEqual(

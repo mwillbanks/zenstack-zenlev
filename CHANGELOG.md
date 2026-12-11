@@ -14,6 +14,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 ### Fixed
 
 - Analyze Kysely `createIndex().where()` and `.nullsNotDistinct()` builder chains as lint evidence instead of reporting them as unsupported. Partial indexes now carry `partial: true` so they stay visible to naming checks without satisfying foreign-key index coverage, and a dynamic predicate keeps the index node with a narrowed gap.
+- Analyze Kysely `createIndex().using()` and expression index columns as lint evidence: a non-B-tree `using()` records `indexType` and `partial: true`, and an expression column keeps the index node with only its named columns, `partial: true`, and `columnsKnown: false` so naming checks gap instead of inventing a name from incomplete columns. Neither shape can satisfy foreign-key index coverage; the same evidence is recorded for indexes read from SQL and live catalogs.
+- Treat live PostgreSQL `NULLS NOT DISTINCT` indexes as unsupported during schema introspection instead of reading them as plain unique indexes.
 
 ## [0.4.3] - 2026-12-07
 

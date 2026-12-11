@@ -60,6 +60,8 @@ export interface LintNode {
   readonly searchPath?: readonly string[] | undefined
   readonly partial?: boolean | undefined
   readonly nullsNotDistinct?: boolean | undefined
+  readonly indexType?: string | undefined
+  readonly columnsKnown?: boolean | undefined
   readonly command?: string | undefined
   readonly roles?: readonly string[] | undefined
   readonly using?: string | null | undefined

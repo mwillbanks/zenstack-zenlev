@@ -206,6 +206,15 @@ const constraintName = defineRule(
       if (configured === undefined) return
       if (!node.name || node.nameKnown === false)
         return context.gap('The final generated name is unavailable.', node)
+      if (
+        node.columnsKnown === false &&
+        typeof configured === 'string' &&
+        configured.includes('{columns}')
+      )
+        return context.gap(
+          'Index columns are incomplete, so the expected name cannot be established.',
+          node,
+        )
       const expected = constraintTemplate(node, config)
       if (node.name !== expected)
         report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
