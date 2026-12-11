@@ -1,0 +1,18 @@
+src/lint/source/application-values.ts
+  h_0d88d2d82561a7 310-319,326-327
+src/lint/source/application.ts
+  h_0d88d2d82561a7 18,482,523
+test/lint/fingerprints.test.ts
+  h_0d88d2d82561a7 131-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7d7feca51a5538bf31b1b74d132452d86b68f066",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

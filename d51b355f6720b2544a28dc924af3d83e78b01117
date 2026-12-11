@@ -1,0 +1,38 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 9-12
+src/lint/project.ts
+  h_0d88d2d82561a7 8,59-68,81-82
+src/lint/rules/constraints.ts
+  h_0d88d2d82561a7 36
+src/lint/rules/keys.ts
+  h_0d88d2d82561a7 103-105,115
+src/lint/rules/naming.ts
+  h_0d88d2d82561a7 73-79,96,153
+src/lint/rules/rls.ts
+  h_0d88d2d82561a7 25-30
+src/lint/rules/shared.ts
+  h_0d88d2d82561a7 95-108,119,179,192
+src/lint/source/statement.ts
+  h_0d88d2d82561a7 5-35,127-139,258-272
+src/lint/types.ts
+  h_0d88d2d82561a7 48
+src/lint/zmodel.ts
+  h_0d88d2d82561a7 141-144,149,158,227
+test/lint/constraint-delta.test.ts
+  h_0d88d2d82561a7 1-94
+website/content/docs/guides/_skills/zenlev-linting/SKILL.md
+  h_0d88d2d82561a7 35-36
+website/content/docs/guides/linting.mdx
+  h_0d88d2d82561a7 253-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d51b355f6720b2544a28dc924af3d83e78b01117",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

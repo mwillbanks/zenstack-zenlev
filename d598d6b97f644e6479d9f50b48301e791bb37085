@@ -1,0 +1,28 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 9-12
+src/lint/runner.ts
+  h_0d88d2d82561a7 125-149,420-424,429-431,469,482,487-489
+src/lint/source/application.ts
+  h_0d88d2d82561a7 216-234,481,522
+src/lint/types.ts
+  h_0d88d2d82561a7 11-12
+src/lint/zmodel.ts
+  h_0d88d2d82561a7 36
+test/lint/fingerprints.test.ts
+  h_0d88d2d82561a7 1-130
+website/content/docs/guides/_skills/zenlev-linting/SKILL.md
+  h_0d88d2d82561a7 33-34
+website/content/docs/guides/linting.mdx
+  h_0d88d2d82561a7 251-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d598d6b97f644e6479d9f50b48301e791bb37085",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
