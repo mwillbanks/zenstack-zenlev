@@ -248,6 +248,10 @@ In JSON output, copy the exact `ruleId` and either the `identity` or the top-lev
 
 Every coverage gap has a fingerprint, even without a source location or object identity. A gap without a source uses its rule ID, any object identity, and the exact message. Keep exceptions for these gaps environment-specific when the same gap can occur in several environments. A fingerprint tied to source content becomes stale when that content changes.
 
+For ZModel and application source, a finding fingerprint identifies the inspected declaration or expression. Unrelated edits and line shifts leave these fingerprints stable. Repeated identical expressions have separate fingerprints based on their order in the file.
+
+Older whole-file fingerprints still match the exact source revision and location that produced them. To migrate, run lint on that unchanged revision with the exact exceptions temporarily omitted. Match the reported rule, identity, message, and location to each reviewed entry. Replace the old key with the new top-level fingerprint and keep its reason. Review any unmatched or ambiguous entries before restoring the exception list.
+
 Scanner gaps use `zenlev/coverage`. A suppressed gap does not consume `--max-warnings`. An exception that matches nothing stays stale and still counts. Reports include suppressed counts and stale exceptions.
 
 Use rule errors for proven violations. Review coverage gaps before claiming full policy compliance. Exit code `0` means the configured checks passed. Exit code `1` means a policy error or warning budget failed. Exit code `2` means configuration, input, plugin, or audit execution failed.

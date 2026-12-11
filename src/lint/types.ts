@@ -8,6 +8,8 @@ export interface LintSource {
   readonly endLine?: number
   readonly endColumn?: number
   readonly fingerprint?: string
+  /** Hash of an independently inspected source fragment, when available. */
+  readonly localFingerprint?: string
 }
 
 export interface LintGap {

@@ -122,6 +122,31 @@ function fingerprint(
     .digest('hex')
 }
 
+function localFingerprint(
+  source: LintSource | undefined,
+  ruleId: string,
+  objectId: string,
+  message: string,
+  kind: string | undefined,
+  evidence?: Omit<LintNode, 'source'>,
+): string | undefined {
+  if (!source?.localFingerprint) return undefined
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'local-v1',
+        source.path,
+        source.localFingerprint,
+        ruleId,
+        objectId,
+        message,
+        kind,
+        evidence,
+      ]),
+    )
+    .digest('hex')
+}
+
 async function register(
   specifiers: LintConfig['plugins'],
   base: string,
@@ -392,12 +417,18 @@ async function evaluate(
           const source = node.source && relativeSource(cwd, node.source)
           const sourceHash = source ? await fileHash(source) : undefined
           const objectKind = batch.includeObjectKind ? node.kind : undefined
-          const key = source && fingerprint(source, id, objectId, sourceHash, undefined, objectKind)
+          const legacyKey =
+            source && fingerprint(source, id, objectId, sourceHash, undefined, objectKind)
+          const { source: _source, ...evidence } = node
+          const key =
+            localFingerprint(source, id, objectId, message, node.kind, evidence) ?? legacyKey
           const matching = exceptions.filter(
             (entry) =>
               entry.ruleId === id &&
               (entry.identity === undefined || entry.identity === objectId) &&
-              (entry.fingerprint === undefined || entry.fingerprint === key),
+              (entry.fingerprint === undefined ||
+                entry.fingerprint === key ||
+                entry.fingerprint === legacyKey),
           )
           if (matching.length) {
             suppressed += 1
@@ -435,7 +466,7 @@ async function evaluate(
     const { source, ruleId, message, objectKind } = gap
     const objectId = gap.identity ?? ''
     const sourceHash = source ? await fileHash(source) : undefined
-    const key = source
+    const legacyKey = source
       ? fingerprint(source, ruleId, objectId, sourceHash, message, objectKind)
       : createHash('sha256')
           .update(
@@ -448,11 +479,14 @@ async function evaluate(
             ]),
           )
           .digest('hex')
+    const key = localFingerprint(source, ruleId, objectId, message, objectKind) ?? legacyKey
     const matching = exceptions.filter(
       (entry) =>
         entry.ruleId === ruleId &&
         (entry.identity === undefined || entry.identity === objectId) &&
-        (entry.fingerprint === undefined || entry.fingerprint === key),
+        (entry.fingerprint === undefined ||
+          entry.fingerprint === key ||
+          entry.fingerprint === legacyKey),
     )
     if (matching.length) {
       suppressed += 1
