@@ -1,0 +1,20 @@
+src/lint/project.ts
+  h_0d88d2d82561a7 68-72,100-101
+src/lint/zmodel.ts
+  h_0d88d2d82561a7 151-159,168
+test/integration/dynamic-models.test.ts
+  h_0d88d2d82561a7 2211,2243,2262,2327,2371,2416,2487,2517
+test/lint/constraint-delta.test.ts
+  h_0d88d2d82561a7 232-233,237-245,248-251,259-263,269-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85d4b6adb90a227a028fa582df1cab54f4328266",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
