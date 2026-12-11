@@ -3,7 +3,7 @@ title: 'Foreign key index coverage'
 description: 'Require an index whose leading columns cover the foreign key in order.'
 ---
 
-A full index, unique constraint, or primary key can satisfy coverage. A partial index covers only some rows of the referencing table.
+A full index, unique constraint, or primary key can satisfy coverage. A partial index covers only some rows of the referencing table. Kysely builder indexes with `.where(...)`, a non-B-tree `.using(...)`, or expression keys are analyzed as partial evidence and likewise do not satisfy coverage; a `NULLS NOT DISTINCT` unique index or a B-tree index from any source does.
 
 Enable this opt-in rule under `lint.rules`.
 

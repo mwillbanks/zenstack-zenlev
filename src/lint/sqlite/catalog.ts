@@ -110,6 +110,7 @@ export async function sqlite(
           columns: keys.flatMap((key) => (key.name === null ? [] : [key.name])),
           unique: index.unique === 1,
           partial: index.partial === 1 || keys.some((key) => key.name === null),
+          ...(keys.some((key) => key.name === null) ? { columnsKnown: false } : {}),
           generated: index.origin !== 'c',
         })
       }

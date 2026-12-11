@@ -146,6 +146,63 @@ describe('SQL parser adapters', () => {
     })
     expect(node(input, 'index')).toMatchObject({ unique: true, partial: true, schema: 'app' })
   })
+  test('reads nulls not distinct indexes', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE UNIQUE INDEX links_nnd_idx ON app.links(left_id,right_id) NULLS NOT DISTINCT;',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index')).toMatchObject({
+      unique: true,
+      partial: false,
+      nullsNotDistinct: true,
+      schema: 'app',
+    })
+  })
+  test('reads using() index types with non-btree indexes marked partial', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX h_idx ON app.links USING HASH (left_id); CREATE INDEX b_idx ON app.links USING BTREE (right_id);',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'h_idx')).toMatchObject({
+      unique: false,
+      partial: true,
+      indexType: 'hash',
+      schema: 'app',
+    })
+    expect(node(input, 'index', 'b_idx')).toMatchObject({ partial: false })
+    expect(node(input, 'index', 'b_idx').indexType).toBeUndefined()
+  })
+  test('keeps quoted collation names as index columns', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX c_idx ON app.links(a COLLATE "-", b);',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'c_idx')).toMatchObject({
+      columns: ['a', 'b'],
+      partial: false,
+    })
+    expect(node(input, 'index', 'c_idx').columnsKnown).toBeUndefined()
+  })
+  test('omits expression keys from SQL index columns', async () => {
+    const input = await parseSqlLintInput(
+      'CREATE INDEX e_idx ON app.links(lower(label), right_id); CREATE INDEX f_idx ON app.links((lower(label)));',
+      'postgresql',
+      source,
+    )
+    expect(node(input, 'index', 'e_idx')).toMatchObject({
+      columns: ['right_id'],
+      partial: true,
+      columnsKnown: false,
+    })
+    expect(node(input, 'index', 'f_idx')).toMatchObject({
+      columns: [],
+      partial: true,
+      columnsKnown: false,
+    })
+  })
   test.each(['sqlite', 'postgresql'])(
     'keeps separate inline constraint names in %s',
     async (dialect) => {

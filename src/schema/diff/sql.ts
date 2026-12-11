@@ -17,7 +17,7 @@ import type {
   SchemaIndex,
   SchemaTable,
 } from '../model'
-import { comparableDefault, enumKey, key } from './comparison'
+import { comparableDefault, enumKey, key, normalizePredicate } from './comparison'
 
 export function constraint(table: SchemaTable, kind: string, columns: readonly string[]): string {
   const digest = createHash('sha256')
@@ -118,5 +118,9 @@ export function foreignName(table: SchemaTable, fk: SchemaForeignKey): string {
 }
 
 export function indexName(table: SchemaTable, index: SchemaIndex): string {
-  return index.name ?? constraint(table, index.unique ? 'unique' : 'index', index.columns)
+  if (index.name) return index.name
+  const seed = [...index.columns]
+  if (index.nullsNotDistinct) seed.push('nullsNotDistinct:true')
+  if (index.predicate) seed.push('predicate:' + normalizePredicate(index.predicate))
+  return constraint(table, index.unique ? 'unique' : 'index', seed)
 }

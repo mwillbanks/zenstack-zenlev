@@ -1,7 +1,7 @@
 import type { CallExpression, Node } from 'oxc-parser'
 import { identity } from '../../identity'
 import type { LintInput, LintSource } from '../types'
-import { chainOf, memberName, methodOf, qualified, staticString, strings } from './kysely/ast'
+import { chainOf, memberName, methodOf, qualified, staticSql, staticString } from './kysely/ast'
 import { emit, type BuilderContext } from './kysely/context'
 import { readTable } from './kysely/table'
 
@@ -14,6 +14,49 @@ function orderedColumn(value: string | undefined): string | undefined {
   return column
 }
 
+function staticValue(value: Node | undefined, context: BuilderContext): boolean {
+  if (!value) return false
+  if (value.type === 'Literal')
+    return (
+      typeof value.value === 'string' ||
+      typeof value.value === 'number' ||
+      typeof value.value === 'boolean' ||
+      value.value === null
+    )
+  if (
+    value.type === 'UnaryExpression' &&
+    (value.operator === '-' || value.operator === '+') &&
+    value.argument.type === 'Literal' &&
+    typeof value.argument.value === 'number'
+  )
+    return true
+  return staticSql(value, context.isSql) !== undefined
+}
+
+function referenceName(value: Node | undefined, context: BuilderContext): string | undefined {
+  if (
+    value?.type === 'CallExpression' &&
+    memberName(value.callee) === 'ref' &&
+    value.callee.type === 'MemberExpression' &&
+    context.isSql(value.callee.object)
+  )
+    return staticString(value.arguments[0])
+}
+
+function predicateKnown(call: CallExpression, context: BuilderContext): boolean {
+  if (call.arguments.length === 3) {
+    const lhs = call.arguments[0]
+    return (
+      (staticString(lhs) !== undefined ||
+        referenceName(lhs, context) !== undefined ||
+        staticSql(lhs, context.isSql) !== undefined) &&
+      staticString(call.arguments[1]) !== undefined &&
+      staticValue(call.arguments[2], context)
+    )
+  }
+  return call.arguments.length === 1 && staticSql(call.arguments[0], context.isSql) !== undefined
+}
+
 function readIndex(
   calls: readonly CallExpression[],
   context: BuilderContext,
@@ -23,31 +66,80 @@ function readIndex(
   let target: string | undefined
   let columns: string[] | undefined
   let unique = false
+  let partial = false
+  let nullsNotDistinct = false
+  let indexType: string | undefined
+  let usingPartial = false
+  let expressionColumn = false
   let incomplete = false
+  const namedColumn = (value: Node | undefined): string | undefined =>
+    orderedColumn(staticString(value) ?? referenceName(value, context))
+  const expressionGap = (node: Node) => {
+    partial = true
+    expressionColumn = true
+    context.gap(node, 'Kysely index expression column cannot be analyzed as a named column.')
+  }
   for (const call of calls) {
     const method = methodOf(call)
     if (method === 'on') target = staticString(call.arguments[0])
     else if (method === 'column') {
-      const column = orderedColumn(staticString(call.arguments[0]))
+      const column = namedColumn(call.arguments[0])
       if (column) (columns ??= []).push(column)
+      else if (staticSql(call.arguments[0], context.isSql) !== undefined) expressionGap(call)
       else {
         incomplete = true
         context.gap(call, 'Dynamic Kysely index column cannot be analyzed.')
       }
     } else if (method === 'columns') {
-      const values = strings(call.arguments[0])?.map(orderedColumn)
-      if (values?.every((value) => value !== undefined)) (columns ??= []).push(...values)
+      const elements =
+        call.arguments[0]?.type === 'ArrayExpression' ? call.arguments[0].elements : undefined
+      const classified = elements?.map((element) => {
+        const column = namedColumn(element ?? undefined)
+        if (column) return { column }
+        if (staticSql(element ?? undefined, context.isSql) !== undefined)
+          return { expression: element }
+        return {}
+      })
+      if (
+        classified &&
+        classified.every((item) => item.column !== undefined || item.expression !== undefined)
+      ) {
+        for (const item of classified) {
+          if (item.column) (columns ??= []).push(item.column)
+          else if (item.expression) expressionGap(item.expression)
+        }
+      } else {
+        incomplete = true
+        context.gap(call, 'Dynamic Kysely index column cannot be analyzed.')
+      }
+    } else if (method === 'expression') {
+      if (staticSql(call.arguments[0], context.isSql) !== undefined) expressionGap(call)
       else {
         incomplete = true
         context.gap(call, 'Dynamic Kysely index column cannot be analyzed.')
       }
+    } else if (method === 'using') {
+      const type = staticString(call.arguments[0])?.toLowerCase()
+      if (type) {
+        indexType = type === 'btree' ? undefined : type
+        usingPartial = indexType !== undefined
+      } else {
+        indexType = undefined
+        usingPartial = true
+        context.gap(call, 'Dynamic Kysely index type cannot be analyzed.')
+      }
     } else if (method === 'unique') unique = true
-    else if (method !== 'ifNotExists') {
+    else if (method === 'nullsNotDistinct') nullsNotDistinct = true
+    else if (method === 'where') {
+      partial = true
+      if (!predicateKnown(call, context))
+        context.gap(call, 'Dynamic Kysely index predicate cannot be analyzed.')
+    } else if (method !== 'ifNotExists') {
       incomplete = true
       context.gap(call, 'Kysely index modifier is outside static analysis: ' + method)
     }
   }
-  if (!target || !columns?.length || incomplete) {
+  if (!target || incomplete || (!columns?.length && !expressionColumn)) {
     if (!incomplete) context.gap(anchor, 'Kysely schema definition requires manual review.')
     return
   }
@@ -56,9 +148,12 @@ function readIndex(
     table: table.name,
     schema: table.schema,
     identity: identity(table.schema, table.name, name),
-    columns,
+    columns: columns ?? [],
     unique,
-    partial: false,
+    partial: partial || usingPartial,
+    ...(nullsNotDistinct ? { nullsNotDistinct: true } : {}),
+    ...(indexType ? { indexType } : {}),
+    ...(expressionColumn ? { columnsKnown: false } : {}),
   })
 }
 

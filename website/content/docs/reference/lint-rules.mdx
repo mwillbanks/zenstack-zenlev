@@ -58,7 +58,7 @@ Formats include `PascalCase`, `camelCase`, `snake_case`, `kebab-case`, and `UPPE
 
 ## Naming templates
 
-Naming templates accept `{name}`, `{schema}`, `{table}`, `{tableStem}`, `{columns}`, `{target}`, `{targetStem}`, `{targetColumns}`, and `{kind}`. Join templates accept `{left}` and `{right}`. Join order accepts `declared` or `lexical`. Key shape accepts `surrogate` or `composite`.
+Naming templates accept `{name}`, `{schema}`, `{table}`, `{tableStem}`, `{columns}`, `{target}`, `{targetStem}`, `{targetColumns}`, and `{kind}`. Join templates accept `{left}` and `{right}`. Join order accepts `declared` or `lexical`. Key shape accepts `surrogate` or `composite`. When an index's columns are incomplete because expression keys were omitted, a template using `{columns}` produces a coverage gap instead of a fabricated expected name; other templates and the explicit check still apply.
 
 The `objects/restricted` rule permits `drop` and `call` by default. Configure `actions` to target operations explicitly. PostgreSQL routine identities include argument signatures when resolved.
 
