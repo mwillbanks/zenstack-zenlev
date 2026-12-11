@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep ZModel and application lint fingerprints stable when unrelated declarations or queries change. Existing exact exceptions can still match their original source.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

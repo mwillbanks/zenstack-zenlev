@@ -33,6 +33,7 @@ function location(node: AstNode, fallback: string, hashes: WeakMap<object, strin
     column: (range?.start.character ?? 0) + 1,
     ...(range ? { endLine: range.end.line + 1, endColumn: range.end.character + 1 } : {}),
     ...(fingerprint ? { fingerprint } : {}),
+    ...(cst ? { localFingerprint: createHash('sha256').update(cst.text).digest('hex') } : {}),
   }
 }
 

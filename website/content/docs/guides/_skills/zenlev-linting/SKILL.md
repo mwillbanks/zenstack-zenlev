@@ -30,6 +30,8 @@ Use `lint.rules` for rule settings and `lint.overrides` for narrower scope. Cons
 
 Keep logical ZModel names and physical mappings consistent. Use `@@map` for tables and `@map` for columns. When the project needs an exception, copy the exact `ruleId` and either the `identity` or top-level `fingerprint` from the JSON finding or coverage gap. Add a reason. When you specify both selectors, both must match. Every coverage gap has a fingerprint, including gaps without source locations. Scanner gaps that are not tied to a rule use `zenlev/coverage`. Remove stale exceptions after review.
 
+Replace older whole-file fingerprints on the unchanged source revision before you edit related files. Follow the project's linting guide to match the reviewed diagnostics or gaps. Use the top-level fingerprint in the current report.
+
 Treat a coverage gap as unavailable evidence. Install a missing parser for SQL text or SQLite stored table definitions, replace opaque SQL with a static form where practical, or review the affected effect manually. SQLite catalog lint uses available metadata, including PRAGMA results. It attempts to parse each stored table definition that exists to recover facts metadata does not expose, such as named `CHECK` constraints, whether or not configured rules use those facts. Without the SQLite parser, report parse coverage gaps while continuing checks supported by available metadata. If a table has no stored definition, only rule-specific facts that depend on it are unavailable. Use application-role tests to verify tenant isolation in addition to catalog checks.
 
 ## Check application queries

@@ -213,7 +213,25 @@ async function readApplication(
     const exports = new Map<string, ApplicationValue>()
     const fingerprint = module.fingerprint
     const base: LintSource = { path: module.path, line: 1, column: 1, fingerprint }
-    const location = (node: Node) => sourceAt(base, module.text, node.start, node.end)
+    const invocations = new WeakMap<Node, Node>()
+    const locations = new WeakMap<Node, LintSource>()
+    const occurrences = new Map<string, number>()
+    const location = (node: Node): LintSource => {
+      const existing = locations.get(node)
+      if (existing) return existing
+      const anchor = invocations.get(node) ?? node
+      const text = module.text.slice(anchor.start, anchor.end)
+      const occurrence = (occurrences.get(text) ?? 0) + 1
+      occurrences.set(text, occurrence)
+      const source = {
+        ...sourceAt(base, module.text, node.start, node.end),
+        localFingerprint: createHash('sha256')
+          .update(JSON.stringify([text, occurrence]))
+          .digest('hex'),
+      }
+      locations.set(node, source)
+      return source
+    }
     const seen = new Set<string>()
     function emit(node: Node, type: string, name: string, command?: string): void {
       if (!primary) return
@@ -460,6 +478,7 @@ async function readApplication(
         return
       }
       if (node.type === 'CallExpression' || node.type === 'NewExpression') {
+        if (node.callee.type === 'MemberExpression') invocations.set(node.callee, node)
         visit(node.callee, local)
         const callee = applicationValue(node.callee, local)
         if (
@@ -500,6 +519,7 @@ async function readApplication(
         return
       }
       if (node.type === 'TaggedTemplateExpression') {
+        if (node.tag.type === 'MemberExpression') invocations.set(node.tag, node)
         visit(node.tag, local)
         const tag = applicationValue(node.tag, local)
         if (tag?.kind === 'sql') emit(node, 'raw', 'sql')
