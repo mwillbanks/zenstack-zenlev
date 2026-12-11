@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "quick-start",
+    "testing",
     "agent-skills",
     "deployments",
     "namespaces",

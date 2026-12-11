@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { tableNameKey } from '../schema/catalog/shared'
+import { columnNameKey } from '../schema/catalog/shared'
 import { compare } from '../schema/diff/comparison'
 import type { Dialect } from '../types'
 import type {
@@ -27,9 +27,7 @@ export function storageName(names: Readonly<Record<string, string>> | undefined,
   return names && Object.hasOwn(names, member) ? names[member] : undefined
 }
 
-export function dynamicColumnKey(dialect: Dialect, name: string): string {
-  return dialect === 'mysql' ? name.toLowerCase() : tableNameKey(dialect, name)
-}
+export const dynamicColumnKey = columnNameKey
 
 export function validateDynamicStorageName(name: string, dialect: Dialect) {
   if (

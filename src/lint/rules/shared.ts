@@ -1,4 +1,6 @@
 import { identity } from '../../identity'
+import { columnNameKey, tableNameKey } from '../../schema/catalog/shared'
+import type { Dialect } from '../../types'
 import type { LintNode, LintRule, LintRuleContext } from '../types'
 
 export type Options = Record<string, unknown>
@@ -58,17 +60,35 @@ export function selected(node: LintNode, config: Options): boolean {
   )
 }
 
+function dialectOf(node: LintNode): Dialect | undefined {
+  return node.dialect === 'sqlite' || node.dialect === 'postgresql' || node.dialect === 'mysql'
+    ? node.dialect
+    : undefined
+}
+
+export function tableMatchKey(node: LintNode, dialect?: Dialect): string {
+  const table = node.kind === 'table' || node.kind === 'view' ? node.name : node.table
+  if (table === undefined) return ''
+  const resolved = dialect ?? dialectOf(node)
+  return identity(node.schema, resolved === undefined ? table : tableNameKey(resolved, table))
+}
+
 export function sameTable(left: LintNode, right: LintNode): boolean {
-  return tableIdentity(left) === tableIdentity(right)
+  const dialect = dialectOf(left) ?? dialectOf(right)
+  return tableMatchKey(left, dialect) === tableMatchKey(right, dialect)
+}
+
+export function sameColumn(node: LintNode, a: string, b: string): boolean {
+  const dialect = dialectOf(node)
+  return dialect === undefined ? a === b : columnNameKey(dialect, a) === columnNameKey(dialect, b)
 }
 
 function activeNodes(context: LintRuleContext): readonly LintNode[] {
   const active = new Map<string, LintNode>()
   for (const node of context.nodes) {
-    const table = tableIdentity(node)
     if (node.kind === 'table' && node.action === 'drop') {
       for (const [key, previous] of active) {
-        if (tableIdentity(previous) === table) active.delete(key)
+        if (sameTable(previous, node)) active.delete(key)
       }
       continue
     }
@@ -148,13 +168,13 @@ export function defineTableRule(
     return {
       '*': (node) => {
         if (node.kind === 'table' && node.action === 'drop') return
-        const identity = tableIdentity(node)
-        if (!identity || checked.has(identity)) return
+        const key = tableMatchKey(node)
+        if (!key || checked.has(key)) return
         const table = context.nodes.find(
-          (candidate) => candidate.kind === 'table' && tableIdentity(candidate) === identity,
+          (candidate) => candidate.kind === 'table' && sameTable(candidate, node),
         )
         if (!table) return
-        checked.add(identity)
+        checked.add(key)
         visit({ ...table, ...(node.source ? { source: node.source } : {}) })
       },
     }

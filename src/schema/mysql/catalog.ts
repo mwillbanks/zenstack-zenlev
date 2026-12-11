@@ -3,6 +3,7 @@ import type { SchemaDiagnostic, SchemaIndex, SchemaTable } from '../model'
 import {
   actionValue,
   column,
+  columnNameKey,
   diagnostic,
   fetch,
   groups,
@@ -33,7 +34,9 @@ export async function mysqlTable(
   `,
   )
   const columns = fields.map((field) => {
-    const expected = desired?.columns.find(({ name }) => name === field.name)
+    const expected = desired?.columns.find(
+      ({ name }) => columnNameKey('mysql', name) === columnNameKey('mysql', field.name),
+    )
     const value =
       field.default_value === null
         ? undefined

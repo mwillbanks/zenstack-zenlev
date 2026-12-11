@@ -2,8 +2,7 @@ import { sql } from 'kysely'
 import {
   diagnostic,
   fetch,
-  tableKey,
-  tableNameKey,
+  sameTableName,
   type Catalog,
   type LiveTable,
   type TableName,
@@ -51,7 +50,7 @@ export async function readCatalog(
   excluded: readonly TableName[],
   excludeViews = true,
   additionalTables: readonly TableName[] = [],
-  onlyTables: readonly TableName[] = [],
+  onlyTables?: readonly TableName[],
 ): Promise<SchemaModel> {
   const { dialect } = schema
   const namespaces = [
@@ -61,13 +60,9 @@ export async function readCatalog(
     ]),
   ]
   const includes = (list: readonly TableName[], table: TableName) =>
-    list.some(
-      (entry) =>
-        tableNameKey(dialect, entry.name) === tableNameKey(dialect, table.name) &&
-        (entry.namespace === undefined || entry.namespace === table.namespace),
-    )
+    list.some((entry) => sameTableName(dialect, entry, table))
   const matches = (table: TableName) =>
-    (onlyTables.length === 0 || includes(onlyTables, table)) &&
+    (onlyTables === undefined || includes(onlyTables, table)) &&
     !includes(excluded, table) &&
     (table.namespace === undefined ||
       schema.namespaces.includes(table.namespace) ||
@@ -145,7 +140,7 @@ export async function readCatalog(
         await mysqlTable(
           db,
           table,
-          schema.tables.find((model) => tableKey(model) === tableKey(table)),
+          schema.tables.find((model) => sameTableName(dialect, model, table)),
           unsupported,
         ),
       )

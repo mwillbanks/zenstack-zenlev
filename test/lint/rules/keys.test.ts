@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test'
-import { inspect, table, primary, id, fk } from './fixtures'
+import { resolveIndexDrops } from '../../../src/lint/indexes'
+import type { LintNode } from '../../../src/lint/types'
+import { sameTable } from '../../../src/lint/rules/shared'
+import { inspect, node, table, primary, id, fk } from './fixtures'
 
 test('single primary key names use physical names and configured templates', () => {
   expect(inspect('keys/primary-name', [primary]).reports).toHaveLength(0)
@@ -39,6 +42,142 @@ test('sequential generation is checked for every primary key member and the fina
   expect(inspect('keys/no-sequential', [sequence, primary]).reports).toHaveLength(0)
   const result = inspect('keys/no-sequential', [table, sequence, primary], undefined, [primary])
   expect(result.reports[0]?.anchor).toBe(primary)
+})
+
+test('sameTable folds sqlite table identities but stays case-sensitive elsewhere', () => {
+  const sqliteLive = node('column', 'ID', {
+    table: 'ACCOUNT',
+    dialect: 'sqlite',
+    origin: 'catalog',
+  })
+  const sqliteDesired = node('column', 'id', {
+    table: 'account',
+    dialect: 'sqlite',
+    origin: 'zmodel',
+  })
+  expect(sameTable(sqliteLive, sqliteDesired)).toBe(true)
+  const pgLive = node('column', 'ID', {
+    table: 'ACCOUNT',
+    dialect: 'postgresql',
+    origin: 'catalog',
+  })
+  const pgDesired = node('column', 'id', {
+    table: 'account',
+    dialect: 'postgresql',
+    origin: 'zmodel',
+  })
+  expect(sameTable(pgLive, pgDesired)).toBe(false)
+  const mysqlLive = node('column', 'id', {
+    table: 'ACCOUNT',
+    dialect: 'mysql',
+    origin: 'catalog',
+  })
+  const mysqlDesired = node('column', 'id', {
+    table: 'account',
+    dialect: 'mysql',
+    origin: 'zmodel',
+  })
+  expect(sameTable(mysqlLive, mysqlDesired)).toBe(false)
+  const dialectless: LintNode = {
+    kind: 'column',
+    name: 'id',
+    table: 'ACCOUNT',
+    schema: 'app',
+    origin: 'migration',
+  }
+  expect(dialectless.dialect).toBeUndefined()
+  expect(sameTable(dialectless, sqliteDesired)).toBe(true)
+  expect(sameTable(dialectless, pgDesired)).toBe(false)
+})
+
+test('no-sequential matches sqlite catalog keys across case but not postgresql', () => {
+  const crossSource = (dialect: string) => [
+    node('table', 'ACCOUNT', { dialect, origin: 'catalog', schema: undefined }),
+    node('primary-key', 'ACCOUNT_pkey', {
+      dialect,
+      origin: 'catalog',
+      schema: undefined,
+      table: 'ACCOUNT',
+      columns: ['ID'],
+    }),
+    node('column', 'id', {
+      dialect,
+      origin: 'zmodel',
+      schema: undefined,
+      table: 'account',
+      sequential: true,
+    }),
+  ]
+  expect(inspect('keys/no-sequential', crossSource('sqlite')).reports).toHaveLength(1)
+  expect(inspect('keys/no-sequential', crossSource('postgresql')).reports).toHaveLength(0)
+})
+
+test('a case-variant sqlite table drop invalidates the old foreign-key index', () => {
+  const sqliteNode = (kind: string, name: string, extra: Partial<typeof table> = {}) =>
+    node(kind, name, { dialect: 'sqlite', schema: undefined, ...extra })
+  const nodes = [
+    sqliteNode('table', 'Child'),
+    sqliteNode('foreign-key', 'fk_child_customer', {
+      table: 'Child',
+      columns: ['customer_id'],
+    }),
+    sqliteNode('index', 'idx_child_customer', {
+      table: 'Child',
+      columns: ['customer_id'],
+    }),
+    sqliteNode('table', 'CHILD', { action: 'drop' }),
+    sqliteNode('table', 'child'),
+    sqliteNode('foreign-key', 'fk_child_customer_2', {
+      table: 'child',
+      columns: ['customer_id'],
+    }),
+  ]
+  expect(inspect('keys/foreign-key-index', nodes).reports).toHaveLength(1)
+})
+
+test('a case-variant sqlite index drop invalidates the old foreign-key index', () => {
+  const sqliteNode = (kind: string, name: string, extra: Partial<typeof table> = {}) =>
+    node(kind, name, { dialect: 'sqlite', schema: undefined, ...extra })
+  const nodes = resolveIndexDrops(
+    [
+      sqliteNode('table', 'Child'),
+      sqliteNode('foreign-key', 'fk_child_customer', {
+        table: 'Child',
+        columns: ['customer_id'],
+      }),
+      sqliteNode('index', 'idx_child_customer', {
+        table: 'Child',
+        columns: ['customer_id'],
+        identity: 'Child.idx_child_customer',
+      }),
+      sqliteNode('index', 'IDX_CHILD_CUSTOMER', { action: 'drop' }),
+      sqliteNode('table', 'child'),
+      sqliteNode('foreign-key', 'fk_child_customer_2', {
+        table: 'child',
+        columns: ['customer_id'],
+      }),
+    ],
+    [],
+  )
+  // Both the original key (its index was dropped) and the recreated key report.
+  expect(inspect('keys/foreign-key-index', nodes).reports).toHaveLength(2)
+})
+
+test('a case-variant postgresql table drop does not invalidate the old index', () => {
+  const pgNode = (kind: string, name: string, extra: Partial<typeof table> = {}) =>
+    node(kind, name, { dialect: 'postgresql', schema: undefined, ...extra })
+  const nodes = [
+    pgNode('table', 'Child'),
+    pgNode('foreign-key', 'fk_child_customer', { table: 'Child', columns: ['customer_id'] }),
+    pgNode('index', 'idx_child_customer', { table: 'Child', columns: ['customer_id'] }),
+    pgNode('table', 'CHILD', { action: 'drop' }),
+    pgNode('table', 'Child'),
+    pgNode('foreign-key', 'fk_child_customer_2', {
+      table: 'Child',
+      columns: ['customer_id'],
+    }),
+  ]
+  expect(inspect('keys/foreign-key-index', nodes).reports).toHaveLength(0)
 })
 
 test('primary key types and generators remain configurable', () => {

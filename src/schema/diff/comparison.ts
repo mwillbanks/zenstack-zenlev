@@ -15,7 +15,19 @@ export function same(a: unknown, b: unknown): boolean {
 }
 
 export function physicalType(type: string, dialect: Dialect): string {
-  const normalized = type.toLowerCase().replace(/\s+/g, ' ').trim()
+  const normalized =
+    dialect === 'mysql' && /^\s*(?:enum|set)\s*\(/i.test(type)
+      ? type
+          .replace(/'(?:''|\\.|[^'\\])*'|[^']+/g, (part) =>
+            part.startsWith("'")
+              ? part
+              : part
+                  .toLowerCase()
+                  .replace(/\s+/g, ' ')
+                  .replace(/\s*,\s*/g, ','),
+          )
+          .trim()
+      : type.toLowerCase().replace(/\s+/g, ' ').trim()
   if (dialect === 'mysql')
     return normalized.replace(/^integer\b/, 'int').replace(/^(boolean|bool)$/, 'tinyint(1)')
   if (dialect === 'postgresql')

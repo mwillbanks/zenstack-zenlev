@@ -5,6 +5,7 @@ import type { SchemaColumn, SchemaEnum, SchemaForeignKey, SchemaIndex, SchemaTab
 import type { Dialect } from '../../types'
 import type { Kysely } from 'kysely'
 import { tokenize, typeName, words } from '../../lint/source/tokens'
+import { columnNameKey } from '../catalog/shared'
 import { comparableDefault, physicalType } from './comparison'
 import { constraint, defaultValue, foreignName, indexName, renderType } from './sql'
 
@@ -68,11 +69,15 @@ export function schemaEvidence(dialect: Dialect, enums: readonly SchemaEnum[], d
       dialect === 'sqlite' &&
       physicalType(value.type, dialect) === 'integer' &&
       table.primaryKey.length === 1 &&
-      table.primaryKey[0] === value.name
+      columnNameKey(dialect, table.primaryKey[0]!) === columnNameKey(dialect, value.name)
     return base('column', value.name, action, table, {
       type,
       nullable:
-        rowid || (dialect !== 'sqlite' && table.primaryKey.includes(value.name))
+        rowid ||
+        (dialect !== 'sqlite' &&
+          table.primaryKey.some(
+            (pk) => columnNameKey(dialect, pk) === columnNameKey(dialect, value.name),
+          ))
           ? false
           : value.nullable,
       sequential: value.autoIncrement || rowid,
@@ -149,7 +154,11 @@ export function schemaEvidence(dialect: Dialect, enums: readonly SchemaEnum[], d
       const inlinePrimary =
         dialect === 'sqlite' &&
         table.primaryKey.length === 1 &&
-        table.columns.some((item) => item.name === table.primaryKey[0] && item.autoIncrement)
+        table.columns.some(
+          (item) =>
+            columnNameKey(dialect, item.name) === columnNameKey(dialect, table.primaryKey[0]!) &&
+            item.autoIncrement,
+        )
       return [
         tableNode(table, 'create'),
         ...table.columns.map((item) => column(table, item, 'create')),

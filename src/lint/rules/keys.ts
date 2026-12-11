@@ -5,6 +5,7 @@ import {
   matches,
   selected,
   sameTable,
+  sameColumn,
   defineRule,
   defineTableRule,
   report,
@@ -36,7 +37,7 @@ const noSequential = defineTableRule(
           continue
         if (
           column.sequential === true &&
-          primaryKeys.some((key) => key.columns?.includes(column.name))
+          primaryKeys.some((key) => key.columns?.some((col) => sameColumn(key, col, column.name)))
         ) {
           report(
             context,
@@ -59,7 +60,7 @@ const primaryType = defineRule(
           (candidate) =>
             candidate.kind === 'primary-key' &&
             sameTable(candidate, node) &&
-            candidate.columns?.includes(node.name),
+            candidate.columns?.some((col) => sameColumn(candidate, col, node.name)),
         )
       )
         return
@@ -93,7 +94,11 @@ const foreignIndex = defineTableRule(
           (candidate) =>
             ['index', 'unique', 'primary-key'].includes(candidate.kind) &&
             candidate.partial !== true &&
-            node.columns!.every((column, index) => candidate.columns?.[index] === column),
+            node.columns!.every(
+              (column, index) =>
+                candidate.columns?.[index] !== undefined &&
+                sameColumn(candidate, candidate.columns[index], column),
+            ),
         )
         if (!covered) {
           report(

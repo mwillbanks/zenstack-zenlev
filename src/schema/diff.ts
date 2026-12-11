@@ -8,7 +8,7 @@ import type {
   SchemaTable,
 } from './model'
 import type { Warning } from '../types'
-import { tableNameKey } from './catalog/shared'
+import { columnNameKey, tableNameKey } from './catalog/shared'
 import {
   key,
   compare,
@@ -16,8 +16,8 @@ import {
   physicalType,
   comparableDefault,
   enumKey,
-  foreignSignature,
-  indexSignature,
+  foreignSignature as foreignIdentity,
+  indexSignature as indexIdentity,
 } from './diff/comparison'
 import {
   constraint,
@@ -131,18 +131,49 @@ export function buildChangeSet(
       name: fk.targetTable,
       ...(fk.targetNamespace ? { namespace: fk.targetNamespace } : {}),
     })
-  const managedTables = new Map([...preserved, ...ownedTables].map((table) => [key(table), table]))
+  const managedTables = new Map(
+    [...preserved, ...ownedTables].map((table) => [physicalKey(table), table]),
+  )
+  const oldPhysicalTables = new Map(
+    [...oldTables.values()].map((table) => [physicalKey(table), table]),
+  )
+  const detectDuplicates = (tables: Iterable<SchemaTable>, message: string) => {
+    const seen = new Set<string>()
+    for (const table of tables) {
+      const physical = physicalKey(table)
+      if (seen.has(physical)) blockers.push({ code: 'DUPLICATE_TABLE', table: key(table), message })
+      seen.add(physical)
+    }
+    return seen
+  }
+  detectDuplicates(
+    oldTables.values(),
+    'Multiple existing tables resolve to the same physical identity.',
+  )
+  const newPhysicalTables = detectDuplicates(
+    newTables.values(),
+    'Multiple desired tables resolve to the same physical identity.',
+  )
+  const foreignSignature = (fk: SchemaForeignKey) =>
+    foreignIdentity({
+      ...fk,
+      columns: fk.columns.map(columnKey),
+      targetTable: tableNameKey(dialect, fk.targetTable),
+      targetColumns: fk.targetColumns.map(columnKey),
+    })
+  const indexSignature = (index: SchemaIndex) =>
+    indexIdentity({ ...index, columns: index.columns.map(columnKey) })
   const staticIdentities = new Set([...oldTables.values(), ...newTables.values()].map(physicalKey))
-  for (const [name, table] of managedTables) {
+  for (const table of managedTables.values()) {
     if (staticIdentities.has(physicalKey(table))) {
       blockers.push({
         code: 'MANAGED_TABLE_OWNERSHIP',
-        table: name,
+        table: key(table),
         message: 'A dynamic registry owns this table. Change it through the dynamic models API.',
       })
     }
   }
-  const columnKey = (name: string) => tableNameKey(dialect, name)
+  const columnKey = (name: string) => columnNameKey(dialect, name)
   const includesColumn = (columns: readonly string[], name: string) =>
     columns.some((column) => columnKey(column) === columnKey(name))
   const sameColumns = (left: readonly string[], right: readonly string[]) =>
@@ -245,7 +276,7 @@ export function buildChangeSet(
 
   for (const table of [...oldTables.values()].sort((a, b) => compare(key(a), key(b)))) {
     const name = key(table)
-    if (newTables.has(name)) continue
+    if (newPhysicalTables.has(physicalKey(table))) continue
     const referencedBy = [...oldTables.values(), ...preserved]
       .filter((other) => other.foreignKeys.some((fk) => references(fk, table)))
       .map(key)
@@ -309,32 +340,25 @@ export function buildChangeSet(
       block('VIEW_DEFINITION', 'View definitions are not available for safe DDL generation', name)
       continue
     }
-    const old = oldTables.get(name)
+    const old = oldPhysicalTables.get(physicalKey(table))
     safe(name, () => {
       if (!old) {
         let builder: CreateTableBuilder<string, string> = tableSchema(db, table).createTable(
           table.name,
         )
+        const isInlinePk = (column: SchemaColumn) =>
+          dialect === 'sqlite' &&
+          column.autoIncrement &&
+          table.primaryKey.length === 1 &&
+          columnKey(table.primaryKey[0]!) === columnKey(column.name)
         for (const column of table.columns) {
-          const inline =
-            dialect === 'sqlite' &&
-            column.autoIncrement &&
-            table.primaryKey.length === 1 &&
-            table.primaryKey[0] === column.name
           builder = builder.addColumn(
             column.name,
             typeExpression(column),
-            configureColumn(column, inline),
+            configureColumn(column, isInlinePk(column)),
           )
         }
-        const inlinePrimary =
-          dialect === 'sqlite' &&
-          table.columns.some(
-            (column) =>
-              column.autoIncrement &&
-              table.primaryKey.length === 1 &&
-              table.primaryKey[0] === column.name,
-          )
+        const inlinePrimary = table.columns.some(isInlinePk)
         if (table.primaryKey.length && !inlinePrimary) {
           builder = builder.addPrimaryKeyConstraint(
             table.primaryKeyName ?? constraint(table, 'pk', table.primaryKey),
@@ -379,7 +403,7 @@ export function buildChangeSet(
         }
         return
       }
-      if (!same(old.primaryKey, table.primaryKey))
+      if (!sameColumns(old.primaryKey, table.primaryKey))
         block('PRIMARY_KEY_REWRITE', 'Changing the primary key requires an explicit rewrite', name)
       const oldColumns = new Map(old.columns.map((column) => [columnKey(column.name), column]))
       const newColumns = new Map(table.columns.map((column) => [columnKey(column.name), column]))
@@ -448,7 +472,7 @@ export function buildChangeSet(
           ...preserved,
           ...newTables.values(),
           ...[...oldTables.values()].filter(
-            (other) => !newTables.has(key(other)) && !dropping.has(key(other)),
+            (other) => !newPhysicalTables.has(physicalKey(other)) && !dropping.has(key(other)),
           ),
         ]
         const incoming = retainedTables.some((other) =>
@@ -534,7 +558,7 @@ export function buildChangeSet(
         const changedType =
           (!(dialect === 'postgresql' && previous.enumName && column.enumName) &&
             physicalType(previous.type, dialect) !== physicalType(column.type, dialect)) ||
-          enumKey(previous) !== enumKey(column) ||
+          (dialect !== 'sqlite' && enumKey(previous) !== enumKey(column)) ||
           previous.array !== column.array
         const changedDefault = !same(
           comparableDefault(previous, dialect),
@@ -685,7 +709,7 @@ export function buildChangeSet(
     const unmanagedIncoming = [...oldTables.values()].some(
       (other) =>
         !dropping.has(key(other)) &&
-        !newTables.has(key(other)) &&
+        !newPhysicalTables.has(physicalKey(other)) &&
         other.foreignKeys.some((fk) => references(fk, table)),
     )
     if (preservedIncoming || unmanagedIncoming) {
@@ -714,7 +738,7 @@ export function buildChangeSet(
           ...newTables.values(),
           ...preserved,
           ...[...oldTables.values()].filter(
-            (table) => !dropping.has(key(table)) && !newTables.has(key(table)),
+            (table) => !dropping.has(key(table)) && !newPhysicalTables.has(physicalKey(table)),
           ),
         ].some((table) => table.columns.some((column) => enumKey(column) === key(item)))
         if (retained)
