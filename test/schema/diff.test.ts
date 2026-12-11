@@ -597,7 +597,7 @@ test('index identity includes nulls-not-distinct and normalized predicate', () =
       model('postgresql', [table('items', { indexes: [changed] })]),
     ).operations.map((operation) => operation.kind),
   ).toContain('create-index')
-  const reformatted: SchemaIndex = { ...before, predicate: '(\"revoked_at\" IS NULL)' }
+  const reformatted: SchemaIndex = { ...before, predicate: '("revoked_at" IS NULL)' }
   expect(
     diff(
       model('postgresql', [table('items', { indexes: [before] })]),
@@ -626,8 +626,11 @@ test('index identity includes nulls-not-distinct and normalized predicate', () =
       model('postgresql', [table('items', { indexes: [from] })]),
       model('postgresql', [table('items', { indexes: [to] })]),
     ).operations.map((operation) => operation.kind)
-  expect(ops(quoted('\"Status\" IS NULL'), quoted('\"status\" IS NULL'))).toContain('create-index')
-  expect(ops(quoted('\"status\" IS NULL'), quoted('status IS NULL'))).toEqual([])
+  expect(ops(quoted('"Status" IS NULL'), quoted('"status" IS NULL'))).toContain('create-index')
+  expect(ops(quoted('"status" IS NULL'), quoted('status IS NULL'))).toEqual([])
+  expect(ops(quoted("status = 'it''s'"), quoted("status = 'its'"))).toContain('create-index')
+  expect(ops(quoted('t.a IS NULL'), quoted('t . a IS NULL'))).toEqual([])
+  expect(ops(quoted('(a IS NULL'), quoted('(a IS NULL'))).toEqual([])
   expect(ops(quoted('status = $$ACTIVE$$'), quoted('status = $$active$$'))).toContain(
     'create-index',
   )
