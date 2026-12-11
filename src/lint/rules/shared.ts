@@ -1,4 +1,6 @@
 import { identity } from '../../identity'
+import { columnNameKey, tableNameKey } from '../../schema/catalog/shared'
+import type { Dialect } from '../../types'
 import type { LintNode, LintRule, LintRuleContext } from '../types'
 
 export type Options = Record<string, unknown>
@@ -58,8 +60,26 @@ export function selected(node: LintNode, config: Options): boolean {
   )
 }
 
+function dialectOf(node: LintNode): Dialect | undefined {
+  return node.dialect === 'sqlite' || node.dialect === 'postgresql' || node.dialect === 'mysql'
+    ? node.dialect
+    : undefined
+}
+
 export function sameTable(left: LintNode, right: LintNode): boolean {
-  return tableIdentity(left) === tableIdentity(right)
+  const dialect = dialectOf(left) ?? dialectOf(right)
+  const folded = (node: LintNode): string => {
+    const table = node.kind === 'table' || node.kind === 'view' ? node.name : node.table
+    return table === undefined
+      ? ''
+      : identity(node.schema, dialect === undefined ? table : tableNameKey(dialect, table))
+  }
+  return folded(left) === folded(right)
+}
+
+export function sameColumn(node: LintNode, a: string, b: string): boolean {
+  const dialect = dialectOf(node)
+  return dialect === undefined ? a === b : columnNameKey(dialect, a) === columnNameKey(dialect, b)
 }
 
 function activeNodes(context: LintRuleContext): readonly LintNode[] {

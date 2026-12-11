@@ -20,7 +20,7 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
   let leases = 0
   let idle: (() => void) | undefined
   let draining: Promise<void> | undefined
-  const outstanding = new Set<DatabaseConnection>()
+  const outstanding = new Map<DatabaseConnection, number>()
 
   function released() {
     leases -= 1
@@ -38,7 +38,7 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
           leases += 1
           try {
             const connection = await target.acquireConnection(...args)
-            outstanding.add(connection)
+            outstanding.set(connection, (outstanding.get(connection) ?? 0) + 1)
             return connection
           } catch (error) {
             released()
@@ -48,7 +48,14 @@ export function borrowTestDialect<T extends Dialect>(dialect: T, label: string) 
       }
       if (key === 'releaseConnection') {
         return async (connection: DatabaseConnection) => {
-          if (!outstanding.delete(connection)) return
+          const count = outstanding.get(connection)
+          if (!count) return
+          if (count > 1) {
+            outstanding.set(connection, count - 1)
+            released()
+            return
+          }
+          outstanding.delete(connection)
           try {
             await target.releaseConnection(connection)
           } finally {

@@ -139,12 +139,16 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           if (protectedTables.some((table) => table.schema === undefined))
             throw new TypeError('Test reset cannot resolve protected Zenlev ledger tables')
           const relations = [...protectedTables, ...tables]
-          const { rows: resolved } = await physicalQuery<{ index: number; oid: number | null }>(
+          const { rows: resolved } = await physicalQuery<{
+            index: number
+            oid: number | null
+            ns: number | null
+          }>(
             client,
             sql.join(
               relations.map((table, index) => {
                 const name = sql`pg_catalog.quote_ident(${table.schema}) || '.' || pg_catalog.quote_ident(${table.name})`
-                return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid`
+                return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid, (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname = ${table.schema}) AS ns`
               }),
               sql` UNION ALL `,
             ),
@@ -164,30 +168,42 @@ export function createTestIsolation<Client extends ZenStackClientLike>(options: 
           )
             throw new TypeError('Test reset cannot truncate a Zenlev ledger table')
           const targets = tables.map((table) => sql`ONLY ${sql.id(table.schema, table.name)}`)
-          // Lock by qualified name, then re-resolve OIDs under the lock: a
-          // concurrent DDL swap between resolution and TRUNCATE (both by name)
-          // must not redirect the truncation to a different relation.
+          // Lock by qualified name, then re-resolve OIDs and namespace OIDs
+          // under the lock: a concurrent DDL swap between resolution and
+          // TRUNCATE (both by name) must not redirect the truncation. LOCK TABLE
+          // takes no lock on the schema, so a swap that preserves the table OID
+          // but moves it under a different namespace (SET SCHEMA + renames)
+          // must also be rejected by comparing the namespace identity.
           await physicalQuery(
             client,
             sql`LOCK TABLE ${sql.join(tables.map((table) => sql.id(table.schema, table.name)))} IN ACCESS EXCLUSIVE MODE`,
           )
-          const { rows: reResolved } = await physicalQuery<{ index: number; oid: number | null }>(
+          const { rows: reResolved } = await physicalQuery<{
+            index: number
+            oid: number | null
+            ns: number | null
+          }>(
             client,
             sql.join(
               tables.map((table, offset) => {
                 const index = protectedTables.length + offset
                 const name = sql`pg_catalog.quote_ident(${table.schema}) || '.' || pg_catalog.quote_ident(${table.name})`
-                return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid`
+                return sql`SELECT ${index}::integer AS index, pg_catalog.to_regclass(${name})::oid AS oid, (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname = ${table.schema}) AS ns`
               }),
               sql` UNION ALL `,
             ),
           )
-          const expectedOids = new Map(
+          const expected = new Map(
             resolved
               .filter((row) => row.index >= protectedTables.length)
-              .map((row) => [row.index, row.oid]),
+              .map((row) => [row.index, { oid: row.oid, ns: row.ns }] as const),
           )
-          if (reResolved.some((row) => expectedOids.get(row.index) !== row.oid))
+          if (
+            reResolved.some((row) => {
+              const want = expected.get(row.index)
+              return want?.oid !== row.oid || want?.ns !== row.ns
+            })
+          )
             throw new TypeError('Test reset cannot truncate a table whose identity changed')
           await physicalQuery(
             client,

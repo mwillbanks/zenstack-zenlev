@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { Kysely, sql, type Dialect, type Driver } from 'kysely'
+import { TestBackendSetupError } from '../../../src/testing/backends/errors'
 import { openPGlite } from '../../../src/testing/backends/pglite'
 
 function deferred() {
@@ -59,6 +60,13 @@ test('PGlite backend executes migration batches and preserves bound data and aff
         dates: [new Date('2026-12-10T00:00:00.000Z')],
       },
     ])
+    expect(
+      (await sql<{ values: string[] }>`SELECT ${['a', 'b']}::text[] AS values`.execute(db)).rows,
+    ).toEqual([{ values: ['a', 'b'] }])
+    expect(
+      (await sql<{ matched: boolean }>`SELECT ${'a'} = ANY(${['a', 'b']}) AS matched`.execute(db))
+        .rows,
+    ).toEqual([{ matched: true }])
     const result = await sql<{ payload: unknown; tags: string[]; count: number }>`
       SELECT payload,tags,record_count()::integer AS count FROM record
     `.execute(db)
@@ -270,6 +278,36 @@ test('PGlite preserves failed initialization and physical cleanup errors', async
     expect(failure).toMatchObject({ errors: [setup, cleanup], cleanupErrors: [cleanup] })
   } finally {
     close.mockRestore()
+    if (database) await Promise.allSettled([database.close()])
+  }
+})
+
+test('PGlite real close failure after failed readiness is not a setup-and-cleanup aggregate', async () => {
+  const setup = new Error('extension failed')
+  let database: PGlite | undefined
+  let failure: unknown
+  try {
+    await openPGlite({
+      extensions: {
+        broken: {
+          setup: (instance: PGlite) => {
+            database = instance
+            throw setup
+          },
+        },
+      },
+    })
+  } catch (error) {
+    failure = error
+  }
+  try {
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(TestBackendSetupError)
+    expect((failure as Error).message).toMatch(/cleanup could not run before readiness/)
+    expect((failure as { cause?: unknown }).cause).toBe(setup)
+    const cleanupErrors = (failure as { cleanupErrors?: readonly unknown[] }).cleanupErrors ?? []
+    expect(cleanupErrors).not.toContain(setup)
+  } finally {
     if (database) await Promise.allSettled([database.close()])
   }
 })

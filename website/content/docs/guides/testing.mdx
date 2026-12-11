@@ -72,6 +72,8 @@ Each open has isolated state. Without snapshots, each open performs the selected
 
 PGlite and in-memory SQLite each use one connection per database. Inside a transaction callback or `withRollback`, use only the supplied transaction client, including its scoped `$qb`. Do not await a query through the root client, root Kysely instance, or `$qbRaw`: it waits for the connection held by that transaction, so both wait forever. Pass the transaction client into application helpers. Use a separate database when a test needs an independent connection.
 
+In PGlite, a JavaScript array bound to a parameter inferred as `text` loses PostgreSQL array-literal formatting (for example, `$1::text` receives `a,b`). Cast the parameter to an array type, such as `$1::text[]`, when text-array semantics are needed; untyped uses such as `ANY($1)` work as expected.
+
 The factory receives `{ schema, dialect, purpose }`, where purpose is `bootstrap` or `test`. Use this boundary to retain generated types and application configuration while allowing setup and assertion clients to have different policies. The optional `beforeBootstrap` callback receives the physical Kysely executor for prerequisites such as test roles or extensions. Keep application tables out of that callback. The optional `seed` callback uses the test client's transaction-client type.
 
 ## Select one bootstrap source

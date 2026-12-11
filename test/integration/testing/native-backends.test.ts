@@ -482,7 +482,7 @@ test('native concurrent close calls drain only after the held lease ends', async
     const second = backend.close()
     expect(second).toBe(first)
     let settled = 0
-    void Promise.all([first, second]).then(() => {
+    void Promise.allSettled([first, second]).then(() => {
       settled += 1
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -546,6 +546,65 @@ test('native double releaseConnection does not consume a later lease', async () 
   }
   if (hasBodyError) throw bodyError
   if (hasCleanupError) throw cleanupError
+})
+
+test('native concurrent leases sharing one connection drain only after both releases', async () => {
+  const { backend, state } = await stubNative()
+  const driver = backend.dialect.createDriver()
+  let first: Awaited<ReturnType<typeof driver.acquireConnection>> | undefined
+  let second: Awaited<ReturnType<typeof driver.acquireConnection>> | undefined
+  let bodyError: unknown
+  let hasBodyError = false
+  let cleanupError: unknown
+  let hasCleanupError = false
+  try {
+    first = await driver.acquireConnection()
+    second = await driver.acquireConnection()
+    // The sqlite stub dialect returns one singleton connection object.
+    expect(second).toBe(first)
+    const closing = backend.close()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state().disposed).toBe(false)
+    await driver.releaseConnection(first)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // One lease remains for the shared connection.
+    expect(state().disposed).toBe(false)
+    await driver.releaseConnection(second)
+    await closing
+    expect(state()).toEqual({ disposed: true, releases: 1 })
+  } catch (error) {
+    hasBodyError = true
+    bodyError = error
+  } finally {
+    const releases = await Promise.allSettled([
+      ...(first ? [driver.releaseConnection(first)] : []),
+      ...(second ? [driver.releaseConnection(second)] : []),
+    ])
+    const results = await Promise.allSettled([backend.close()])
+    const failure =
+      releases.find((result) => result.status === 'rejected') ??
+      results.find((result) => result.status === 'rejected')
+    if (failure) {
+      hasCleanupError = true
+      cleanupError = (failure as PromiseRejectedResult).reason
+    }
+  }
+  if (hasBodyError) throw bodyError
+  if (hasCleanupError) throw cleanupError
+})
+
+test('native provisioner concurrent close calls share one cleanup', async () => {
+  // No provisioned targets: close only destroys the never-connected admin
+  // Kysely, so this runs without a database server.
+  const provisioner = createNativeProvisioner(
+    'postgresql',
+    'postgres://user:password@127.0.0.1:1/zenlev_unused',
+  )
+  const first = provisioner.close()
+  const second = provisioner.close()
+  expect(second).toBe(first)
+  await Promise.all([first, second])
+  expect(provisioner.close()).toBe(first)
 })
 
 for (const method of ['createDriver', 'createAdapter'] as const) {

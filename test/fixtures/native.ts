@@ -51,7 +51,7 @@ export function createNativeProvisioner(
         : new MysqlDialect({ pool: createPool({ uri: input }) }),
   })
   const targets: NativeTargetRecord[] = []
-  let closed = false
+  let closing: Promise<void> | undefined
 
   async function provision(): Promise<ProvisionedMysql & { databaseName: string }> {
     const name = prefix + randomUUID().replaceAll('-', '')
@@ -104,33 +104,33 @@ export function createNativeProvisioner(
     }
   }
 
-  async function close(): Promise<void> {
-    if (closed) return
-    closed = true
-    // Sequential: disposeTarget queries through the admin pool, so destroying
-    // that pool concurrently can strand the DROP (and vice versa). Each step
-    // still runs when an earlier one fails; the first failure is rethrown.
-    const failures: unknown[] = []
-    for (const target of targets) {
-      try {
-        await target.release()
-      } catch (error) {
-        failures.push(error)
-      }
-      if (!target.dropped) {
+  function close(): Promise<void> {
+    return (closing ??= (async () => {
+      // Sequential: disposeTarget queries through the admin pool, so destroying
+      // that pool concurrently can strand the DROP (and vice versa). Each step
+      // still runs when an earlier one fails; the first failure is rethrown.
+      const failures: unknown[] = []
+      for (const target of targets) {
         try {
-          await target.disposeTarget()
+          await target.release()
         } catch (error) {
           failures.push(error)
         }
+        if (!target.dropped) {
+          try {
+            await target.disposeTarget()
+          } catch (error) {
+            failures.push(error)
+          }
+        }
       }
-    }
-    try {
-      await admin.destroy()
-    } catch (error) {
-      failures.push(error)
-    }
-    if (failures.length) throw failures[0]
+      try {
+        await admin.destroy()
+      } catch (error) {
+        failures.push(error)
+      }
+      if (failures.length) throw failures[0]
+    })())
   }
 
   return { admin, targets, provision, close }

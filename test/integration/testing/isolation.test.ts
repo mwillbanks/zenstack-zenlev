@@ -26,7 +26,7 @@ function provisioner(backend: 'postgresql' | 'mysql') {
   }
 }
 
-async function fixture(backend: Backend, tableLedger = false) {
+async function fixture(backend: Backend, tableLedger = false, withSeed = true) {
   const cwd = await mkdtemp(resolve(import.meta.dir, '.zenlev-isolation-'))
   const provider = backend === 'pglite' ? 'postgresql' : backend
   const native =
@@ -72,41 +72,47 @@ export async function up(ctx) {
       definitions: [],
       dialect: provider,
     })
-    const suite = await createZenStackTestSuite({
-      schema,
-      ...(backend === 'postgresql' || backend === 'mysql'
-        ? { backend, provision: native!.provision }
-        : backend === 'pglite'
-          ? { backend, snapshot: tableLedger }
-          : { backend }),
-      bootstrap:
-        provider === 'postgresql'
-          ? {
-              mode: 'migrations',
-              config: {
-                cwd,
-                store: tableLedger
-                  ? { location: 'table', tableName: 'ledger', lockTableName: 'guard' }
-                  : { schemaName: 'history', tableName: 'ledger', lockTableName: 'guard' },
+    const suite = await createZenStackTestSuite<typeof schema, InstanceType<typeof ZenStackClient>>(
+      {
+        schema,
+        ...(backend === 'postgresql' || backend === 'mysql'
+          ? { backend, provision: native!.provision }
+          : backend === 'pglite'
+            ? { backend, snapshot: tableLedger }
+            : { backend }),
+        bootstrap:
+          provider === 'postgresql'
+            ? {
+                mode: 'migrations',
+                config: {
+                  cwd,
+                  store: tableLedger
+                    ? { location: 'table', tableName: 'ledger', lockTableName: 'guard' }
+                    : { schemaName: 'history', tableName: 'ledger', lockTableName: 'guard' },
+                },
+              }
+            : { mode: 'schema', cwd, zmodel: 'schema.zmodel' },
+        createClient({ schema, dialect, purpose }) {
+          const client = new ZenStackClient(schema, {
+            dialect,
+            ...(purpose === 'test' ? { plugins: [new PolicyPlugin()] } : {}),
+          })
+          // Borrowed-driver wrapper over the same pool for a second connection;
+          // never destroyed (the suite owns the pool), just dropped on close.
+          if (purpose === 'test') swapClient = new Kysely<unknown>({ dialect })
+          return { client, dispose: () => client.$disconnect() }
+        },
+        ...(withSeed
+          ? ({
+              async seed(client) {
+                seeds++
+                await client.item!.create({ data: { value: denySeed ? 'blocked' : 'seed' } })
+                if (failSeed) throw new Error('seed rejected')
               },
-            }
-          : { mode: 'schema', cwd, zmodel: 'schema.zmodel' },
-      createClient({ schema, dialect, purpose }) {
-        const client = new ZenStackClient(schema, {
-          dialect,
-          ...(purpose === 'test' ? { plugins: [new PolicyPlugin()] } : {}),
-        })
-        // Borrowed-driver wrapper over the same pool for a second connection;
-        // never destroyed (the suite owns the pool), just dropped on close.
-        if (purpose === 'test') swapClient = new Kysely<unknown>({ dialect })
-        return { client, dispose: () => client.$disconnect() }
+            } as const)
+          : {}),
       },
-      async seed(client) {
-        seeds++
-        await client.item!.create({ data: { value: denySeed ? 'blocked' : 'seed' } })
-        if (failSeed) throw new Error('seed rejected')
-      },
-    })
+    )
     return {
       suite,
       get swap() {
@@ -596,6 +602,100 @@ test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
           sql`DROP TABLE IF EXISTS public.children_pre_reset`.execute(swap),
         ])
       }
+      await context.close()
+    }
+  },
+  // Poll deadline below is 5s after provisioning; stay ahead of Bun's 5s default.
+  15_000,
+)
+
+// A schema swap preserves the table OID, so only comparing (tableOid, schemaOid)
+// pairs catches it. LOCK TABLE takes no lock on the schema itself (probe-verified),
+// so renaming both schemas under the held table lock is not blocked by reset.
+test.skipIf(!process.env.ZENLEV_TEST_POSTGRES_URL)(
+  'postgresql reset rejects when a concurrent schema swap changes the target namespace under its lock',
+  async () => {
+    const context = await fixture('postgresql', false, false)
+    const lockHeld = Promise.withResolvers<void>()
+    const allowSwap = Promise.withResolvers<void>()
+    let swapping: Promise<void> | undefined
+    let resetting: Promise<void> | undefined
+    try {
+      const database = await context.suite.open()
+      const swap = context.swap
+      if (!swap) throw new Error('fixture did not expose a swap client')
+      await sql`INSERT INTO items (id, value) VALUES (1, 'x')`.execute(database.client.$qbRaw)
+      await sql`INSERT INTO children (id, "itemId") VALUES (1, 1)`.execute(database.client.$qbRaw)
+      await sql`CREATE SCHEMA swap_target`.execute(swap)
+      const { rows: oidRows } = await sql<{ oid: number; schemaOid: number }>`
+        SELECT 'public.children'::regclass::oid AS oid,
+          (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'public') AS "schemaOid"`.execute(
+        swap,
+      )
+      const oldOid = Number(oidRows[0]!.oid)
+      const oldSchemaOid = Number(oidRows[0]!.schemaOid)
+      swapping = swap.transaction().execute(async (trx) => {
+        await sql`LOCK TABLE public.children IN ACCESS EXCLUSIVE MODE`.execute(trx)
+        lockHeld.resolve()
+        await allowSwap.promise
+        await sql`ALTER TABLE public.children SET SCHEMA swap_target`.execute(trx)
+        await sql`ALTER SCHEMA public RENAME TO public_stolen`.execute(trx)
+        await sql`ALTER SCHEMA swap_target RENAME TO public`.execute(trx)
+        await sql`INSERT INTO public.children VALUES (99, 1)`.execute(trx)
+      })
+      await Promise.race([lockHeld.promise, swapping])
+      resetting = database.reset({ tables: [{ schema: 'public', name: 'children' }] })
+      let resetError: unknown
+      let resetSettled = false
+      void resetting.then(
+        () => {
+          resetSettled = true
+        },
+        (error: unknown) => {
+          resetSettled = true
+          resetError = error
+        },
+      )
+      const deadline = Date.now() + 5000
+      let queued = false
+      while (!queued) {
+        if (resetSettled) throw resetError ?? new Error('reset settled before queueing its lock')
+        const { rows } = await sql<{ queued: boolean }>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE locktype = 'relation' AND relation = ${oldOid}::oid
+              AND mode = 'AccessExclusiveLock' AND NOT granted
+          ) AS queued`.execute(swap)
+        queued = rows[0]!.queued
+        if (queued) break
+        if (Date.now() >= deadline)
+          throw new Error('reset did not queue an AccessExclusiveLock on the old children OID')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      allowSwap.resolve()
+      const error = await resetting.catch((caught: unknown) => caught)
+      await swapping
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toBe(
+        'Test reset cannot truncate a table whose identity changed',
+      )
+      const { rows: swappedOidRows } = await sql<{ schemaOid: number }>`
+        SELECT (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'public') AS "schemaOid"`.execute(
+        swap,
+      )
+      expect(Number(swappedOidRows[0]!.schemaOid)).not.toBe(oldSchemaOid)
+      expect(context.seeds()).toBe(0)
+      expect(
+        (await sql`SELECT id, "itemId" FROM public.children ORDER BY id`.execute(swap)).rows,
+      ).toEqual([
+        { id: 1, itemId: 1 },
+        { id: 99, itemId: 1 },
+      ])
+    } finally {
+      allowSwap.resolve()
+      await Promise.allSettled(
+        [swapping, resetting].filter((pending): pending is Promise<void> => pending !== undefined),
+      )
       await context.close()
     }
   },

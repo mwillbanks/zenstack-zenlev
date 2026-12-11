@@ -27,6 +27,11 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
     try {
       await database.close()
     } catch (cleanupError) {
+      if (cleanupError === error)
+        throw new Error(
+          'PGlite backend initialization failed; cleanup could not run before readiness',
+          { cause: error },
+        )
       throw new TestBackendSetupError(
         error,
         cleanupError,
@@ -55,6 +60,10 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
     return release
   }
 
+  // PGlite serializes JS arrays without PG array-literal formatting when the inferred
+  // parameter type is text (untyped/$1::text yields "a,b"); callers needing text
+  // semantics must cast to an array type (e.g. $1::text[]), which PGlite converts
+  // type-aware. Pass-through below preserves jsonb/jsonb[]/text[] handling.
   function parameter(value: unknown): unknown {
     if (value === null || typeof value !== 'object') return value
     const prototype: unknown = Object.getPrototypeOf(value)

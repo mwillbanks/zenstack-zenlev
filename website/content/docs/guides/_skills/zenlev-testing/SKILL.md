@@ -34,7 +34,7 @@ Mocks script generated operations. They do not emulate filters, relational queri
 4. Configure `createClient({ schema, dialect, purpose })` to use the generated schema and injected test dialect. Preserve application policy plugins and computed fields for behavior tests. Return `{ client, dispose }`.
 5. Use `beforeBootstrap` only for environment prerequisites such as roles or extensions. Use typed seed helpers for application data; prefer ORM creates so schema changes expose missing required fields.
 6. Use `parityZmodel` after migration replay when model-owned schema drift must fail setup. Parity is read-only and does not cover migration-owned objects or unsupported catalog features.
-7. Open a separate test database for each isolated scope and always close it. Close the suite after tests finish. On PGlite, use `snapshot: true` for expensive common setup; the suite creates independent clones from an in-memory template. Never share one PGlite instance across concurrent tests.
+7. Open a separate test database for each isolated scope and always close it. Close the suite after tests finish. On PGlite, use `snapshot: true` for expensive common setup; the suite creates independent clones from an in-memory template. Never share one PGlite instance across concurrent tests. Cast array parameters to array types (e.g. `$1::text[]`) in PGlite; arrays inferred as `text` lose array-literal formatting.
 8. For native PostgreSQL RLS tests, create test roles and use a non-bypass role. ZenStack policies are enforced by the application client and are not equivalent to native RLS.
 
 ## MySQL specifics
