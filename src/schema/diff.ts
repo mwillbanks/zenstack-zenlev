@@ -207,7 +207,9 @@ export function buildChangeSet(
       return compile(
         tableSchema(db, table)
           .alterTable(table.name)
-          .addUniqueConstraint(indexName(table, index), [...index.columns]),
+          .addUniqueConstraint(indexName(table, index), [...index.columns], (builder) =>
+            index.nullsNotDistinct ? builder.nullsNotDistinct() : builder,
+          ),
         facts.index(table, index, 'create'),
       )
     let builder = tableSchema(db, table)
@@ -215,6 +217,9 @@ export function buildChangeSet(
       .on(table.name)
       .columns([...index.columns])
     if (index.unique) builder = builder.unique()
+    if (dialect === 'postgresql' && index.nullsNotDistinct) builder = builder.nullsNotDistinct()
+    if (dialect === 'postgresql' && index.predicate)
+      builder = builder.where(sql.raw<boolean>(index.predicate))
     return compile(builder, facts.index(table, index, 'create'))
   }
   const dropForeign = (table: SchemaTable, fk: SchemaForeignKey) =>

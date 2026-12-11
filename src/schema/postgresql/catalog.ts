@@ -22,6 +22,7 @@ interface PgConstraint {
   on_delete: string
   on_update: string
   is_deferrable: boolean
+  nulls_not_distinct: boolean
 }
 
 export async function postgresTable(
@@ -78,10 +79,12 @@ export async function postgresTable(
       r.relname AS target, n.nspname AS target_namespace,
       ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum ORDER BY k.ord) AS target_columns,
-      c.confdeltype AS on_delete, c.confupdtype AS on_update
+      c.confdeltype AS on_delete, c.confupdtype AS on_update,
+      COALESCE(backing_index.indnullsnotdistinct, false) AS nulls_not_distinct
     FROM pg_catalog.pg_constraint c LEFT JOIN pg_catalog.pg_class r ON r.oid = c.confrelid
     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
     LEFT JOIN pg_catalog.pg_class backing ON backing.oid = c.conindid
+    LEFT JOIN pg_catalog.pg_index backing_index ON backing_index.indexrelid = c.conindid
     WHERE c.conrelid = ${table.key}::oid ORDER BY c.conname
   `,
   )
@@ -108,12 +111,13 @@ export async function postgresTable(
     }))
   const indexes: SchemaIndex[] = constraints
     .filter(({ kind }) => kind === 'u')
-    .map(({ name, columns, index_id }) => ({
+    .map(({ name, columns, index_id, nulls_not_distinct }) => ({
       name,
       columns,
       unique: true,
       constraint: true,
       ...(index_id ? { catalogId: index_id } : {}),
+      ...(nulls_not_distinct ? { nullsNotDistinct: true } : {}),
     }))
   const extra = await fetch<{
     name: string
@@ -121,14 +125,18 @@ export async function postgresTable(
     index_id?: string
     complex: boolean
     columns: string[]
+    nulls_not_distinct: boolean
+    predicate: string | null
   }>(
     db,
     sql`
     SELECT c.relname AS name, i.indisunique AS is_unique, i.indexrelid::text AS index_id,
-      (NOT i.indisvalid OR NOT i.indisready OR i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indnullsnotdistinct OR i.indnatts <> i.indnkeyatts OR am.amname <> 'btree'
+      (NOT i.indisvalid OR NOT i.indisready OR i.indexprs IS NOT NULL OR i.indnatts <> i.indnkeyatts OR am.amname <> 'btree'
         OR EXISTS (SELECT 1 FROM unnest(i.indoption::smallint[]) flag WHERE flag <> 0)) AS complex,
       ARRAY(SELECT a.attname::text FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(attnum, ord)
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum ORDER BY k.ord) AS columns
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum ORDER BY k.ord) AS columns,
+      i.indnullsnotdistinct AS nulls_not_distinct,
+      pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate
     FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
     JOIN pg_catalog.pg_am am ON am.oid = c.relam
     WHERE i.indrelid = ${table.key}::oid AND NOT EXISTS (
@@ -144,6 +152,8 @@ export async function postgresTable(
         columns: index.columns,
         unique: index.is_unique,
         ...(index.index_id ? { catalogId: index.index_id } : {}),
+        ...(index.nulls_not_distinct ? { nullsNotDistinct: true } : {}),
+        ...(index.predicate ? { predicate: index.predicate } : {}),
       })
   }
   return {

@@ -148,6 +148,91 @@ model Pair {
     })
   })
 
+  test('projects nulls-not-distinct and partial unique index options', async () => {
+    await write(
+      'schema.zmodel',
+      schema(
+        'postgresql',
+        `
+attribute @@nullsNotDistinct()
+attribute @@indexWhere(predicate: String)
+model Membership {
+  userId Int
+  orgId Int
+  revokedAt DateTime?
+  @@unique([userId, orgId], map: "memberships_nnd") @@nullsNotDistinct
+  @@unique([userId], map: "memberships_partial") @@indexWhere(predicate: "revoked_at IS NULL")
+}
+model Orphan {
+  id Int @id
+  @@nullsNotDistinct
+}
+model Plain {
+  id Int @id
+  a Int
+  @@index([a]) @@nullsNotDistinct
+  @@indexWhere(predicate: "a IS NOT NULL")
+}
+model Dupe {
+  id Int @id
+  a Int
+  @@unique([a]) @@indexWhere(predicate: "a IS NOT NULL") @@indexWhere(predicate: "a IS NULL")
+}
+`,
+      ),
+    )
+    const result = await loadSchemaModel({ cwd })
+    expect(result.unsupported.map(({ code }) => code)).toEqual([
+      'INDEX_OPTIONS',
+      'INDEX_OPTIONS',
+      'INDEX_OPTIONS',
+    ])
+    expect(result.tables.find((item) => item.model === 'Membership')?.indexes).toEqual([
+      {
+        name: 'memberships_nnd',
+        columns: ['userId', 'orgId'],
+        unique: true,
+        nullsNotDistinct: true,
+      },
+      {
+        name: 'memberships_partial',
+        columns: ['userId'],
+        unique: true,
+        predicate: 'revoked_at IS NULL',
+      },
+    ])
+    expect(result.tables.find((item) => item.model === 'Plain')?.indexes).toEqual([
+      { columns: ['a'], unique: false, predicate: 'a IS NOT NULL' },
+    ])
+    expect(result.tables.find((item) => item.model === 'Dupe')?.indexes).toEqual([
+      { columns: ['a'], unique: true, predicate: 'a IS NOT NULL' },
+    ])
+  })
+
+  test('rejects PostgreSQL-only index attributes on other dialects', async () => {
+    await write(
+      'schema.zmodel',
+      schema(
+        'mysql',
+        `
+attribute @@nullsNotDistinct()
+attribute @@indexWhere(predicate: String)
+model Membership {
+  userId Int
+  @@unique([userId]) @@nullsNotDistinct
+  @@index([userId]) @@indexWhere(predicate: "userId IS NOT NULL")
+}
+`,
+      ),
+    )
+    const result = await loadSchemaModel({ cwd })
+    expect(result.unsupported.map(({ code }) => code)).toEqual(['INDEX_OPTIONS', 'INDEX_OPTIONS'])
+    expect(result.tables[0]?.indexes).toEqual([
+      { columns: ['userId'], unique: true },
+      { columns: ['userId'], unique: false },
+    ])
+  })
+
   test('resolves imported models and physical foreign key names', async () => {
     await write(
       'shared.zmodel',

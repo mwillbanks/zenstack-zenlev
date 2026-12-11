@@ -58,6 +58,8 @@ export interface SchemaIndex {
   readonly columns: readonly string[]
   readonly unique: boolean
   readonly constraint?: boolean
+  readonly nullsNotDistinct?: boolean
+  readonly predicate?: string
 }
 
 export type ReferentialAction = 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault'
@@ -381,18 +383,50 @@ function project(
       }
     }
     if (compositeId) validateIndex(compositeId)
+    let lastIndex: SchemaIndex | undefined
     for (const attribute of declaration.attributes) {
       if (['@@index', '@@unique'].includes(attribute.decl.$refText)) {
         validateIndex(attribute)
         const name = literal(attribute, 'map') ?? literal(attribute, 'name')
-        indexes.push({
+        const index: SchemaIndex = {
           ...(name ? { name } : {}),
           columns: fieldNames(references(arg(attribute, 'fields'))),
           unique: attribute.decl.$refText === '@@unique',
-        })
+        }
+        indexes.push(index)
+        lastIndex = index
+      } else if (attribute.decl.$refText === '@@nullsNotDistinct') {
+        if (!lastIndex)
+          report(
+            attribute,
+            'INDEX_OPTIONS',
+            '@@nullsNotDistinct requires a preceding @@index or @@unique',
+          )
+        else if (dialect !== 'postgresql')
+          report(attribute, 'INDEX_OPTIONS', '@@nullsNotDistinct requires PostgreSQL')
+        else if (!lastIndex.unique)
+          report(attribute, 'INDEX_OPTIONS', '@@nullsNotDistinct requires a preceding @@unique')
+        else if (attribute.args.length > 0)
+          report(attribute, 'INDEX_OPTIONS', '@@nullsNotDistinct does not accept arguments')
+        else Object.assign(lastIndex, { nullsNotDistinct: true })
+      } else if (attribute.decl.$refText === '@@indexWhere') {
+        const predicate = literal(attribute, 'predicate')
+        if (dialect !== 'postgresql')
+          report(attribute, 'INDEX_OPTIONS', '@@indexWhere requires PostgreSQL')
+        else if (!lastIndex || !predicate)
+          report(
+            attribute,
+            'INDEX_OPTIONS',
+            '@@indexWhere requires a preceding @@index or @@unique and a predicate argument',
+          )
+        else if (lastIndex.predicate !== undefined)
+          report(attribute, 'INDEX_OPTIONS', '@@indexWhere may only appear once per index')
+        else Object.assign(lastIndex, { predicate })
+      } else {
+        lastIndex = undefined
+        if (attribute.decl.$refText === '@@fulltext')
+          report(attribute, 'FULLTEXT_INDEX', 'Full-text indexes require an explicit migration')
       }
-      if (attribute.decl.$refText === '@@fulltext')
-        report(attribute, 'FULLTEXT_INDEX', 'Full-text indexes require an explicit migration')
     }
     for (const field of fields) {
       const target = field.type.reference?.ref

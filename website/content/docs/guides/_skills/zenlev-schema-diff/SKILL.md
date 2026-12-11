@@ -23,7 +23,7 @@ bun run zenlev db push --env staging --create-migration --name align-schema --dr
 
 Replace `staging` with the verified destination. Use `skip` to retain all tables absent from ZModel. Confirm the reviewed SQL omits their drops. Run the second command only when the user requests a file, the preview matches the intended changes, and ledger writes are authorized. Use `apply` only when the operator authorizes the named drops. Declining a table also skips dependent drop operations. If the live plan changes after confirmation, stop and review the replacement plan.
 
-`db push` compares current ZModel against the live database. `migrate create --from-schema <path>` compares an earlier schema against the current ZModel; adding `--to-db` compares that source against the live database.
+`db push` compares current ZModel against the live database. `migrate create --from-schema <path>` compares an earlier schema against the current ZModel; adding `--to-db` compares that source against the live database. Partial and `NULLS NOT DISTINCT` unique indexes are supported PostgreSQL diff evidence: declare the `@@nullsNotDistinct()` and `@@indexWhere(predicate: ...)` custom attributes in the schema and place them immediately after the `@@index`/`@@unique` they modify.
 
 `--sql` and `--dry-run` inspect without execution. `--create-migration` writes a file and takes a live ledger lock. It can initialize the ledger without applying application schema changes. Stop at preview when you have read-only access or authorization. Generated inverses exist only where semantics are known. Inspect generated handlers before application, especially destructive or data-dependent changes.
 

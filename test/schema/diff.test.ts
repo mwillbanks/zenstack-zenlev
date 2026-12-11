@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite'
 import { CompiledQuery, Kysely, MysqlDialect, PostgresDialect } from 'kysely'
 import { buildChangeSet, type ChangeSetOptions, type SchemaChangeSet } from '../../src/schema/diff'
 import { readStatementEvidence } from '../../src/schema/diff/evidence'
+import { indexName } from '../../src/schema/diff/sql'
 import type {
   SchemaColumn,
   SchemaForeignKey,
@@ -556,6 +557,75 @@ test('requires an observed name before dropping a live foreign key', () => {
   ).toContain('FOREIGN_KEY_REWRITE')
 })
 
+test('emits nulls not distinct and predicate builders for PostgreSQL indexes', () => {
+  const target = table('items', {
+    indexes: [
+      { name: 'nnd_idx', columns: ['id'], unique: true, nullsNotDistinct: true },
+      {
+        name: 'partial_idx',
+        columns: ['id'],
+        unique: true,
+        predicate: 'revoked_at IS NULL',
+      },
+    ],
+  })
+  const plan = diff(model('postgresql', []), model('postgresql', [target]))
+  expect(plan.blockers).toEqual([])
+  const sql = sqlOf(plan)
+  expect(sql).toContain('nulls not distinct')
+  expect(sql).toContain('where revoked_at IS NULL')
+})
+
+test('index identity includes nulls-not-distinct and normalized predicate', () => {
+  const nnd: SchemaIndex = { columns: ['id'], unique: true, nullsNotDistinct: true }
+  const plain: SchemaIndex = { columns: ['id'], unique: true }
+  expect(
+    diff(
+      model('postgresql', [table('items', { indexes: [nnd] })]),
+      model('postgresql', [table('items', { indexes: [plain] })]),
+    ).operations.map((operation) => operation.kind),
+  ).toContain('create-index')
+  const before: SchemaIndex = {
+    columns: ['id'],
+    unique: true,
+    predicate: 'revoked_at IS NULL',
+  }
+  const changed: SchemaIndex = { ...before, predicate: 'revoked_at IS NOT NULL' }
+  expect(
+    diff(
+      model('postgresql', [table('items', { indexes: [before] })]),
+      model('postgresql', [table('items', { indexes: [changed] })]),
+    ).operations.map((operation) => operation.kind),
+  ).toContain('create-index')
+  const reformatted: SchemaIndex = { ...before, predicate: '(\"revoked_at\" IS NULL)' }
+  expect(
+    diff(
+      model('postgresql', [table('items', { indexes: [before] })]),
+      model('postgresql', [table('items', { indexes: [reformatted] })]),
+    ).operations,
+  ).toEqual([])
+  const literalBefore: SchemaIndex = {
+    columns: ['id'],
+    unique: true,
+    predicate: "status = 'ACTIVE'",
+  }
+  const literalAfter: SchemaIndex = { ...literalBefore, predicate: "status = 'active'" }
+  expect(
+    diff(
+      model('postgresql', [table('items', { indexes: [literalBefore] })]),
+      model('postgresql', [table('items', { indexes: [literalAfter] })]),
+    ).operations.map((operation) => operation.kind),
+  ).toContain('create-index')
+  const spaced: SchemaIndex = { ...before, predicate: 'id=1' }
+  const unspaced: SchemaIndex = { ...before, predicate: 'id = 1' }
+  expect(
+    diff(
+      model('postgresql', [table('items', { indexes: [spaced] })]),
+      model('postgresql', [table('items', { indexes: [unspaced] })]),
+    ).operations,
+  ).toEqual([])
+})
+
 test('matches structural index and foreign-key identity despite display names', () => {
   const index: SchemaIndex = { name: 'database_name', columns: ['id'], unique: false }
   const old = table('items', { indexes: [index], foreignKeys: [foreign] })
@@ -564,6 +634,34 @@ test('matches structural index and foreign-key identity despite display names', 
     foreignKeys: [{ ...foreign, name: 'model_name' }],
   })
   expect(diff(model('postgresql', [old]), model('postgresql', [target])).operations).toEqual([])
+})
+
+test('generated names distinguish unnamed indexes by modifiers', () => {
+  const host = table('items')
+  const plain = indexName(host, { columns: ['id'], unique: true })
+  const nnd = indexName(host, { columns: ['id'], unique: true, nullsNotDistinct: true })
+  const partial = indexName(host, {
+    columns: ['id'],
+    unique: true,
+    predicate: 'id IS NOT NULL',
+  })
+  expect(new Set([plain, nnd, partial]).size).toBe(3)
+})
+
+test('recreates PostgreSQL unique constraints with nulls not distinct', () => {
+  const old = table('items', {
+    indexes: [
+      {
+        name: 'items_id_key',
+        columns: ['id'],
+        unique: true,
+        constraint: true,
+        nullsNotDistinct: true,
+      },
+    ],
+  })
+  const plan = diff(model('postgresql', [old]), model('postgresql', [table()]))
+  expect(plan.operations[0]?.down?.[0]?.sql).toContain('nulls not distinct')
 })
 
 test('drops named PostgreSQL unique constraints through ALTER TABLE', () => {

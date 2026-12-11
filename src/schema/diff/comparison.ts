@@ -65,6 +65,94 @@ export function foreignSignature(fk: SchemaForeignKey): string {
   ])
 }
 
+export function normalizePredicate(predicate: string | undefined): string {
+  const source = predicate ?? ''
+  const tokens: string[] = []
+  let index = 0
+  while (index < source.length) {
+    const char = source[index]!
+    if (/\s/.test(char)) {
+      index++
+      continue
+    }
+    if (char === "'") {
+      let literal = "'"
+      index++
+      while (index < source.length) {
+        literal += source[index]!
+        if (source[index] === "'") {
+          if (source[index + 1] === "'") {
+            literal += "'"
+            index += 2
+            continue
+          }
+          index++
+          break
+        }
+        index++
+      }
+      tokens.push(literal)
+      continue
+    }
+    if (char === '"') {
+      let identifier = ''
+      index++
+      while (index < source.length && source[index] !== '"') {
+        identifier += source[index]!
+        index++
+      }
+      index++
+      tokens.push(identifier.toLowerCase())
+      continue
+    }
+    if (char === '(' || char === ')' || char === ',') {
+      tokens.push(char)
+      index++
+      continue
+    }
+    if ('=<>!+-*/%^&|~:#@?'.includes(char)) {
+      let operator = ''
+      while (index < source.length && '=<>!+-*/%^&|~:#@?'.includes(source[index]!)) {
+        operator += source[index]!
+        index++
+      }
+      tokens.push(operator)
+      continue
+    }
+    let word = ''
+    while (index < source.length && /[\w$]/.test(source[index]!)) {
+      word += source[index]!
+      index++
+    }
+    if (word) tokens.push(word.toLowerCase())
+    else {
+      tokens.push(char)
+      index++
+    }
+  }
+  let result = tokens
+  while (result.length > 1 && result[0] === '(' && result.at(-1) === ')') {
+    let depth = 0
+    let outer = true
+    for (let position = 0; position < result.length - 1; position++) {
+      if (result[position] === '(') depth++
+      else if (result[position] === ')') depth--
+      if (depth === 0) {
+        outer = false
+        break
+      }
+    }
+    if (!outer) break
+    result = result.slice(1, -1)
+  }
+  return result.join(' ')
+}
+
 export function indexSignature(index: SchemaIndex): string {
-  return JSON.stringify([index.columns, index.unique])
+  return JSON.stringify([
+    index.columns,
+    index.unique,
+    index.nullsNotDistinct ?? false,
+    normalizePredicate(index.predicate),
+  ])
 }

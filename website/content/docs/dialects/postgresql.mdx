@@ -23,3 +23,19 @@ The default ledger lives in the `zenlev` schema. Grant the migration connection 
 Zenlev refuses to create a ledger schema if it would change PostgreSQL's effective search path. This can happen when the connection role is named `zenlev` and uses PostgreSQL's default search path. Set the pool's `options` to `'-c search_path=public'` if your application uses `public`, or set `store.schemaName` to a schema outside the application's search path.
 
 PostgreSQL supports transactional DDL for ordinary schema operations. Operations such as concurrent index creation need a deliberately non-transactional migration. Review `--no-transaction` warnings and prepare recovery before running those operations.
+
+Schema diffs support partial and `NULLS NOT DISTINCT` unique indexes (PostgreSQL 15+). Declare ZenStack's custom attributes in your schema and place them immediately after the index attribute they modify (`@@nullsNotDistinct` only applies to `@@unique`):
+
+```prisma
+attribute @@nullsNotDistinct()
+attribute @@indexWhere(predicate: String)
+
+model Membership {
+  userId Int
+  orgId Int
+  @@unique([userId, orgId], map: "memberships_nnd") @@nullsNotDistinct
+  @@unique([userId], map: "memberships_partial") @@indexWhere(predicate: "revoked_at IS NULL")
+}
+```
+
+Generated migrations emit the corresponding builder modifiers, and live indexes are matched structurally. Predicate text is compared after normalization (identifier case, whitespace and operator spacing, quoting, and outer parentheses; string literal case is preserved), so reformatting a predicate does not recreate its index. Casts the database adds when deparsing must be written explicitly to match.
