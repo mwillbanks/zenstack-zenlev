@@ -138,6 +138,8 @@ export async function mysql(
       ...node('mysql', 'index', first.name, first.schema, first.table),
       columns: parts.flatMap((part) => (part.column === null ? [] : [part.column])),
       unique: Number(first.non_unique) === 0,
+      ...(first.index_type === 'BTREE' ? {} : { indexType: first.index_type.toLowerCase() }),
+      ...(parts.some((part) => part.column === null) ? { columnsKnown: false } : {}),
       partial: parts.some(
         (part) =>
           part.column === null ||

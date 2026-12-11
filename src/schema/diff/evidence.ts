@@ -113,7 +113,8 @@ export function schemaEvidence(dialect: Dialect, enums: readonly SchemaEnum[], d
           columns: value.columns,
           unique: value.unique,
           generated: false,
-          partial: false,
+          partial: Boolean(value.predicate),
+          ...(value.nullsNotDistinct ? { nullsNotDistinct: true } : {}),
         },
       ),
       ...(action === 'drop' && value.unique && (asConstraint || dialect === 'mysql')

@@ -26,6 +26,8 @@ describe.skipIf(mysqlUrl === undefined)('MySQL lint catalog', () => {
         `CREATE INDEX idx_children_parent ON ${namespace}.children(parent_id)`,
         `CREATE INDEX idx_children_prefix ON ${namespace}.children(label(8))`,
         `CREATE INDEX idx_children_invisible ON ${namespace}.children(label) INVISIBLE`,
+        `CREATE FULLTEXT INDEX idx_children_fulltext ON ${namespace}.children(label)`,
+        `CREATE INDEX idx_children_functional ON ${namespace}.children((lower(label)))`,
         `CREATE SQL SECURITY INVOKER VIEW ${namespace}.visible_children AS SELECT id FROM ${namespace}.children`,
         `CREATE FUNCTION ${namespace}.increment_value(value integer) RETURNS integer DETERMINISTIC NO SQL RETURN value + 1`,
         `CREATE PROCEDURE ${namespace}.procedure_value() SQL SECURITY INVOKER SELECT 1`,
@@ -101,6 +103,22 @@ describe.skipIf(mysqlUrl === undefined)('MySQL lint catalog', () => {
       )
       expect(result.nodes).toContainEqual(
         expect.objectContaining({ kind: 'index', name: 'idx_children_invisible', partial: true }),
+      )
+      expect(result.nodes).toContainEqual(
+        expect.objectContaining({
+          kind: 'index',
+          name: 'idx_children_fulltext',
+          partial: true,
+          indexType: 'fulltext',
+        }),
+      )
+      expect(result.nodes).toContainEqual(
+        expect.objectContaining({
+          kind: 'index',
+          name: 'idx_children_functional',
+          partial: true,
+          columnsKnown: false,
+        }),
       )
       expect(result.nodes.some((node) => (node.table ?? node.name) === 'internal_migrations')).toBe(
         false,

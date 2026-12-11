@@ -96,7 +96,12 @@ test('audits SQLite keys, constraints, indexes, attached namespaces, and exact l
           .every((node) => node.sequential === false),
       ).toBe(true)
     expect(result.nodes).toContainEqual(
-      expect.objectContaining({ kind: 'index', name: 'idx_children_expression', partial: true }),
+      expect.objectContaining({
+        kind: 'index',
+        name: 'idx_children_expression',
+        partial: true,
+        columnsKnown: false,
+      }),
     )
     expect(result.nodes).toContainEqual(
       expect.objectContaining({ kind: 'index', name: 'idx_children_partial', partial: true }),

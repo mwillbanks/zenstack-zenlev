@@ -107,6 +107,23 @@ test('constraint naming supports explicit and generated names with ordered colum
       explicit: true,
     }).reports,
   ).toHaveLength(2)
+  const incomplete = inspect(
+    'naming/constraint',
+    [{ ...index, columnsKnown: false, columns: [] }],
+    { templates: { index: 'idx_{table}_{columns}' } },
+  )
+  expect(incomplete.reports).toHaveLength(0)
+  expect(incomplete.gaps).toHaveLength(1)
+  const named = inspect('naming/constraint', [{ ...index, columnsKnown: false }], {
+    templates: { index: 'idx_other_name' },
+  })
+  expect(named.reports).toHaveLength(1)
+  expect(named.gaps).toHaveLength(0)
+  const partialComplete = inspect('naming/constraint', [{ ...index, partial: true }], {
+    templates: { index: 'idx_{table}_{columns}' },
+  })
+  expect(partialComplete.reports).toHaveLength(0)
+  expect(partialComplete.gaps).toHaveLength(0)
   expect(
     inspect('naming/constraint', [{ ...primary, explicit: true }], { explicit: false }).reports,
   ).toHaveLength(1)

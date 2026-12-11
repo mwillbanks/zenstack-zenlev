@@ -2,16 +2,7 @@ import type { LintInput, LintNode, LintSource, LintGap } from '../types'
 import { identity } from '../../identity'
 import { tableDefinitions } from './definitions'
 import { extractQueryCalls } from './query'
-import {
-  columnList,
-  groups,
-  identifier,
-  keyword,
-  position,
-  sourceAt,
-  words,
-  type Token,
-} from './tokens'
+import { groups, identifier, keyword, position, sourceAt, words, type Token } from './tokens'
 
 export function extractStatement(
   text: string,
@@ -257,15 +248,41 @@ export function extractStatement(
   if (kind === 'index') {
     const on = position(tokens, 'ON')
     const target = on >= 0 ? identifier(tokens, on + 1) : undefined
+    const usingAt = dialect === 'sqlite' ? -1 : position(tokens, 'USING')
+    const usingType = usingAt >= 0 ? identifier(tokens, usingAt + 1)?.name.toLowerCase() : undefined
+    const indexType = usingType && usingType !== 'btree' ? usingType : undefined
+    const opening = tokens.findIndex(
+      (token, index) => index >= (target?.end ?? tokens.length) && keyword(token, '('),
+    )
+    const keyGroups = (opening < 0 ? [] : groups(tokens, opening)).filter((group) => group.length)
+    const operators = new Set(['+', '-', '*', '/', '%', '||', '::'])
+    const expressionKey = (group: readonly Token[]) =>
+      keyword(group[0], '(') ||
+      (dialect !== 'mysql' && group[1] !== undefined && keyword(group[1], '(')) ||
+      group.slice(1).some((token) => !token.quoted && operators.has(token.value))
+    const keyColumns = keyGroups
+      .filter((group) => !expressionKey(group))
+      .map((group) => group[0]!.value)
+    const expressionKeys = keyGroups.some(expressionKey)
     Object.assign(node, {
       identity: target
         ? identity(target.schema ?? item.schema, target.name, item.name)
         : node.identity,
       table: target?.name,
       schema: target?.schema ?? item.schema,
-      columns: columnList(tokens, target?.end ?? tokens.length),
+      columns: keyColumns,
       unique: position(tokens.slice(0, typeIndex), 'UNIQUE') >= 0,
-      partial: position(tokens, 'WHERE') >= 0,
+      partial: position(tokens, 'WHERE') >= 0 || indexType !== undefined || expressionKeys,
+      ...(expressionKeys ? { columnsKnown: false } : {}),
+      ...(indexType ? { indexType } : {}),
+      ...(tokens.some(
+        (token, index) =>
+          keyword(token, 'NULLS') &&
+          keyword(tokens[index + 1], 'NOT') &&
+          keyword(tokens[index + 2], 'DISTINCT'),
+      )
+        ? { nullsNotDistinct: true }
+        : {}),
     })
     if (action === 'drop' && dialect === 'postgresql') {
       let next = item.end

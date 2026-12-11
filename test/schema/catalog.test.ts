@@ -84,6 +84,7 @@ test('blocks PostgreSQL invalid or not-ready indexes', async () => {
     if (query.includes('FROM pg_catalog.pg_index')) {
       expect(query).toContain('NOT i.indisvalid')
       expect(query).toContain('NOT i.indisready')
+      expect(query).toContain('i.indnullsnotdistinct')
       return [{ name: 'failed_concurrent_index', is_unique: false, complex: true, columns: ['id'] }]
     }
     return []
@@ -92,6 +93,53 @@ test('blocks PostgreSQL invalid or not-ready indexes', async () => {
   const table = await postgresTable(db, { name: 'items', key: '100', isView: false }, unsupported)
   expect(table.indexes).toEqual([])
   expect(unsupported[0]?.message).toContain('unsupported index failed_concurrent_index')
+})
+
+test('reads PostgreSQL nulls-not-distinct and partial indexes as supported indexes', async () => {
+  const db = database('postgresql', (query) => {
+    if (query.includes('FROM pg_catalog.pg_index')) {
+      expect(query).toContain('i.indnullsnotdistinct')
+      expect(query).toContain('pg_get_expr(i.indpred')
+      return [
+        {
+          name: 'nnd_idx',
+          is_unique: true,
+          index_id: '1',
+          complex: false,
+          columns: ['a', 'b'],
+          nulls_not_distinct: true,
+          predicate: null,
+        },
+        {
+          name: 'partial_idx',
+          is_unique: true,
+          index_id: '2',
+          complex: false,
+          columns: ['c'],
+          nulls_not_distinct: false,
+          predicate: 'revoked_at IS NULL',
+        },
+      ]
+    }
+    return []
+  })
+  const unsupported: SchemaDiagnostic[] = []
+  const table = await postgresTable(db, { name: 'items', key: '100', isView: false }, unsupported)
+  expect(unsupported).toEqual([])
+  expect(table.indexes).toContainEqual({
+    name: 'nnd_idx',
+    columns: ['a', 'b'],
+    unique: true,
+    catalogId: '1',
+    nullsNotDistinct: true,
+  })
+  expect(table.indexes).toContainEqual({
+    name: 'partial_idx',
+    columns: ['c'],
+    unique: true,
+    catalogId: '2',
+    predicate: 'revoked_at IS NULL',
+  })
 })
 
 test('reads MySQL temporal literals separately from generated default expressions', async () => {
