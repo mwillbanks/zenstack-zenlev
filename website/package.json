@@ -15,13 +15,13 @@
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "@tanstack/start-static-server-functions": "^1.167.45",
-    "fumadocs-core": "^16.20.0",
-    "fumadocs-mdx": "^16.0.0",
-    "fumadocs-ui": "^16.20.0",
-    "lucide-react": "^1.88.0",
+    "fumadocs-core": "^16.20.2",
+    "fumadocs-mdx": "^16.1.0",
+    "fumadocs-ui": "^16.20.2",
+    "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "seroval": "^1.8.6",
+    "seroval": "^1.9.1",
     "zbsearch": "^4.0.4"
   },
   "devDependencies": {
@@ -36,6 +36,6 @@
     "nitro": "^3.0.261103-rc",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   }
 }
