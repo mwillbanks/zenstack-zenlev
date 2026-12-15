@@ -13,9 +13,14 @@ Start with the [missing-user test](./quick-start/testing). Move the decision int
 import { expect } from 'bun:test'
 import { createZenStackMock } from '@mwillbanks/zenstack-zenlev/testing'
 import { schema } from '../generated/schema'
-import { loadUserLabel } from './user-label'
 
 const mock = createZenStackMock({ schema })
+
+async function loadUserLabel(client: typeof mock.client, id: string) {
+  const user = await client.user.findUnique({ where: { id }, select: { name: true } })
+  return user?.name ?? 'Guest'
+}
+
 mock
   .when('user', 'findUnique')
   .forArgs({ where: { id: 'user-1' }, select: { name: true } })

@@ -53,6 +53,9 @@ afterAll(async () => {
 
 test('enforces native RLS as the application role', async () => {
   await database!.client.user.create({ data: { id: 'rls-user', email: 'rls@example.test' } })
+  expect(await database!.client.user.findUnique({ where: { id: 'rls-user' } })).toMatchObject({
+    id: 'rls-user',
+  })
   const visible = await database!.withRollback(async (client) => {
     await client.$qb
       .getExecutor()

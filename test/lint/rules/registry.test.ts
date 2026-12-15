@@ -146,12 +146,16 @@ test('documents every built-in rule once and lists every page in navigation', as
   expect(navigation.map((slug) => slug + '.mdx').sort()).toEqual(pages)
 
   const overview = await Bun.file(join(root, 'lint-rules.mdx')).text()
+  expect(overview).toContain('<RuleDirectory />')
+  const { ruleDirectory } = await import('../../../website/src/lib/rule-directory')
+  expect(ruleDirectory.map(({ slug }) => slug + '.mdx').sort()).toEqual(pages)
   const rules = await Promise.all(
     pages.map(async (page) => {
       const content = await Bun.file(join(directory, page)).text()
       expect(content).toContain('## Parameters')
       expect(content).toContain('## Example')
-      expect(overview).toContain('./reference/rules/' + page.slice(0, -4) + ')')
+      const entry = ruleDirectory.find(({ slug }) => slug + '.mdx' === page)
+      expect(content).toContain("'" + entry!.id + "':")
       return /^\s*'zenlev\/([^']+)':/m.exec(content)?.[1]
     }),
   )
