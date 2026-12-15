@@ -143,7 +143,14 @@ for (const { slug, tool, evidence } of [
   const body = content.split('<main', 2)[1]?.split('</main>', 1)[0] ?? ''
   if (!body.includes('href="' + base + 'tools/' + tool + '"'))
     throw new Error('Missing guide tool link: ' + slug)
-  const bodyText = body.replaceAll(/<[^>]+>/g, '')
+  let bodyText = ''
+  new HTMLRewriter()
+    .on('main', {
+      text(chunk) {
+        bodyText += chunk.text
+      },
+    })
+    .transform(content)
   for (const label of evidence) {
     if (!bodyText.includes(label))
       throw new Error('Missing crawlable guide content: ' + slug + ': ' + label)

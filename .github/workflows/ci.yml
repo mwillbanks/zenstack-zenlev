@@ -205,6 +205,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: website/package.json
+      - name: Install shared toolkit dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
       - run: bun run lint
