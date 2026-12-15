@@ -1,0 +1,43 @@
+test/docs-examples.test.ts
+  s_8f751bf0a55051::t_4f3f667320f63e 31,41,51
+test/docs-examples/mysql-memory/src/mysql-memory.example.ts
+  s_3271c896bb59c1::t_d42910d8ff228c 1-2,11-12,51-59
+test/docs-examples/postgresql/src/rls.example.ts
+  s_3271c896bb59c1::t_8d514ee0a349de 56-58
+test/lint/rules/registry.test.ts
+  s_5aa68c294018f3::t_3f0869f26e2d19 149-151,157-158
+website/content/docs/testing/mocks.mdx
+  s_5aa68c294018f3::t_b7582e3f7709e5 18-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "afa56cb45d8bd4bc827b4947be193edefb69b4c9",
+  "prompts": {},
+  "sessions": {
+    "s_3271c896bb59c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b28-5744-70c1-a1b3-d633e96f0990",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_5aa68c294018f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b33-edb6-7b00-a789-3c78476af9a6",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_8f751bf0a55051": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "323e587b-960b-4b76-9173-20b575cbfc8d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
