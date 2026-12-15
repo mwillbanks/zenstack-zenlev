@@ -12,6 +12,7 @@ import type {
   MigrationMeta,
   Warning,
 } from '../types'
+import { renderMigrationSource } from './template'
 
 export interface HashSettings {
   readonly algorithm?: HashAlgorithm
@@ -368,9 +369,7 @@ export async function authorMigration(
   hashMigrationContent('', input.hashing)
   const root = resolve(directory)
   const filePath = join(root, `${meta.id}_${meta.name}.ts`)
-  let source = `import type { MigrationCtx, MigrationMeta } from '@mwillbanks/zenstack-zenlev'\n\nexport const meta = ${JSON.stringify(meta, null, 2)} satisfies MigrationMeta\n\nexport async function up(ctx: MigrationCtx) {\n${input.upBody ?? '  void ctx'}\n}\n`
-  if (input.downBody !== undefined)
-    source += `\nexport async function down(ctx: MigrationCtx) {\n${input.downBody}\n}\n`
+  let source = renderMigrationSource(meta, input.upBody ?? '  void ctx', input.downBody)
   if (input.format) source = formatSource(source, filePath)
   const identity = Object.freeze({
     ...snapshotMeta(meta),

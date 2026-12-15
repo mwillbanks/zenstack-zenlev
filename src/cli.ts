@@ -2,7 +2,7 @@
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { createInterface } from 'node:readline/promises'
 import { version as packageVersion } from '../package.json'
-import { createZenlev, type Zenlev } from './engine'
+import { createZenlev, runConventions, type Zenlev } from './engine'
 import { lintProject } from './lint'
 import type { LintResult } from './lint/types'
 import type { WriteDiagnostic } from './plugins'
@@ -34,6 +34,9 @@ const globalStrings = [
 const globalBooleans = ['json', 'hash-normalize-line-endings', 'otel']
 const commandFlags = {
   lint: ['live', 'max-warnings'],
+  'conventions generate': ['manifest', 'markdown', 'lint'],
+  'conventions check': ['manifest', 'markdown', 'lint'],
+  'conventions upgrade': ['manifest', 'write'],
   'db push': [
     'dry-run',
     'sql',
@@ -78,6 +81,9 @@ const commandFlags = {
 type Command = keyof typeof commandFlags
 const stringFlags = new Set([
   ...globalStrings,
+  'manifest',
+  'markdown',
+  'lint',
   'name',
   'namespace',
   'depends-on',
@@ -250,6 +256,9 @@ export const helpText = `Usage: zenlev <command> [options]
 
 Commands
   lint [--live] [--max-warnings <n>]
+  conventions generate [--manifest <path>] [--markdown <path>] [--lint <path>]
+  conventions check [--manifest <path>] [--markdown <path>] [--lint <path>]
+  conventions upgrade [--manifest <path>] [--write]
   db push
   migrate create | apply | rollback | status | tree | remove | reshape | resolve | recover | squash
 
@@ -471,6 +480,34 @@ export async function runCli(
       )
       return 0
     }
+    if (
+      parsed.command === 'conventions generate' ||
+      parsed.command === 'conventions check' ||
+      parsed.command === 'conventions upgrade'
+    ) {
+      const { options, config } = parsed
+      const base = {
+        ...(config.cwd !== undefined && { cwd: config.cwd }),
+        ...(typeof options.manifest === 'string' && { manifest: options.manifest }),
+      }
+      const result = await runConventions(
+        parsed.command === 'conventions upgrade'
+          ? { ...base, command: 'upgrade', write: options.write === true }
+          : {
+              ...base,
+              command: parsed.command === 'conventions generate' ? 'generate' : 'check',
+              ...(typeof options.markdown === 'string' && { markdown: options.markdown }),
+              ...(typeof options.lint === 'string' && { lint: options.lint }),
+            },
+      )
+      const failed = result.status === 'failed'
+      await stdout(
+        (parsed.json
+          ? JSON.stringify({ status: failed ? 'error' : 'ok', result })
+          : (await import('./cli/render')).renderConventionsResult(result)) + '\n',
+      )
+      return failed ? 1 : 0
+    }
     if (parsed.command === 'lint') {
       const value = parsed.options.maxWarnings
       if (value !== undefined && (typeof value !== 'string' || !/^\d+$/.test(value)))
@@ -530,7 +567,8 @@ export async function runCli(
     const json = parsed?.json ?? args.includes('--json')
     if (json) await stdout(JSON.stringify({ status: 'error', error: { message } }) + '\n')
     else await stderr(message + '\n')
-    return (parsed?.command ?? commandHint(args)) === 'lint' ? 2 : 1
+    const command = parsed?.command ?? commandHint(args)
+    return command === 'lint' || command.startsWith('conventions ') ? 2 : 1
   }
 }
 

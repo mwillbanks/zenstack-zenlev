@@ -1,83 +1,49 @@
 ---
-title: 'Quick start'
-description: 'Connect your client, write a migration, and inspect its first deployment.'
+title: 'Getting started'
+description: 'Start with a lint check, a typed ZenStack test, a migration plan, an Agent Skill or a runtime table. Adopt each workflow independently.'
 ---
-
-Zenlev runs TypeScript migrations through your configured database connection. This walkthrough creates one additive change in a `predeploy` namespace.
-
-Read [Staged deployments](./guides/deployments) for the larger sequence that includes application releases and data backfills.
 
 ## Install
 
-Use Bun 1.4.4 or later in a ZenStack V3 project.
+Use Bun 1.4.4 or later. Zenlev supports ZenStack ORM 3.10 or later within major version 3 and Kysely 0.29.
 
 ```sh
 bun add -d @mwillbanks/zenstack-zenlev
+bun run zenlev --help
 ```
 
-Keep the project's ZenStack ORM and Kysely versions compatible with the package peer dependencies.
+The help command lists the CLI without connecting to a database. Install Zenlev as a regular dependency instead if your application imports it at runtime or your deployment omits development dependencies.
 
-## Connect the client
+## Choose your first task
 
-Create `zenlev.config.ts` beside your project package manifest.
+Pick one walkthrough. None requires completing another. If you combine workflows, merge their settings into one `zenlev.config.ts`.
 
-```ts
-import { defineConfig } from '@mwillbanks/zenstack-zenlev'
-import { db } from './db'
+<span id="linting" className="scroll-mt-24" />
 
-export default defineConfig({
-  client: db,
-  migrationsDir: 'migrations',
-})
-```
+**[Linting](./quick-start/linting)** — Check application queries for raw SQL without connecting to a database.
 
-Zenlev borrows this client. Your application owns its lifecycle. Use an [owned factory](./reference/configuration#environment-aware-client-factory) when the CLI should close connections itself.
+<span id="testing" className="scroll-mt-24" />
 
-For connection examples, see [SQLite](./dialects/sqlite), [PostgreSQL](./dialects/postgresql), or [MySQL](./dialects/mysql).
+**[Testing](./quick-start/testing)** — Test a missing-user fallback with a typed ZenStack mock and Bun.
 
-## Create the migration
+<span id="migrations" className="scroll-mt-24" />
 
-```sh
-bun run zenlev migrate create --name add_categories --namespace predeploy --empty
-```
+**[Migrations](./quick-start/migrations)** — Create a TypeScript migration and preview a table change before applying it.
 
-Open the generated file. Keep its generated ID and UTC creation timestamp. Implement `up` and, when reversible, `down`.
+<span id="agent-skills" className="scroll-mt-24" />
 
-```ts
-import type { MigrationCtx } from '@mwillbanks/zenstack-zenlev'
+**[Agent Skills](./quick-start/agent-skills)** — Allow and load one Zenlev skill from your installed package with TanStack Intent.
 
-export async function up(ctx: MigrationCtx) {
-  await ctx.db.schema
-    .createTable('categories')
-    .addColumn('id', 'varchar(36)', (column) => column.primaryKey().notNull())
-    .addColumn('name', 'text', (column) => column.notNull())
-    .execute()
-}
+<span id="dynamic-tables" className="scroll-mt-24" />
 
-export async function down(ctx: MigrationCtx) {
-  await ctx.db.schema.dropTable('categories').execute()
-}
-```
+**[Dynamic tables](./quick-start/dynamic-tables)** — Register and verify a runtime Ticket table in a disposable PostgreSQL database.
 
-Assign each category ID in the application, for example with `crypto.randomUUID()`.
+## Adopt Zenlev across a project
 
-Keep the generated `meta` export in the same file. Its namespace labels when you intend to run the migration. The deployment pipeline chooses that time explicitly.
+Start with linting and a focused test in pull requests. Give your agent only the skills it needs. Preview schema changes against a development database before adding a deployment step. Enable dynamic tables only when the application needs runtime-defined models.
 
-Commit reviewed migration files through your normal project workflow. Use [Migration files](./guides/migrations) to add prerequisites and declared warnings.
+<span id="connect-the-client" className="scroll-mt-24" />
+<span id="create-the-migration" className="scroll-mt-24" />
+<span id="inspect-and-apply" className="scroll-mt-24" />
 
-## Inspect and apply
-
-```sh
-bun run zenlev migrate status
-bun run zenlev migrate apply --namespace predeploy --plan-only
-bun run zenlev migrate apply --namespace predeploy
-bun run zenlev migrate tree --show-supersedes
-```
-
-The plan shows eligible changes, warnings, and blockers before handlers run. An unapplied prerequisite outside `predeploy` blocks its dependent. Inspect the dependency and apply its intended stage before retrying.
-
-A successful run records each migration's executed hash. Subsequent runs use the ledger to skip changes already applied.
-
-For a different database environment, pass `--env staging` to a factory that routes that environment to its connection. See [Namespaces and environments](./guides/namespaces).
-
-Use [Bootstrap and cutover](./guides/adoption) to prepare a new database or adopt an existing Prisma-managed database.
+For existing migration projects, see [client setup](./quick-start/migrations#connect-the-client), [migration creation](./quick-start/migrations#create-the-migration) and [plan review](./quick-start/migrations#inspect-and-apply).

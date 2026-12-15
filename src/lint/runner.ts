@@ -1,10 +1,18 @@
-import Schema from 'typebox/schema'
+import {
+  createRuleDecoder,
+  inheritedRules,
+  lintRecord as record,
+  lintStrings as strings,
+  selectRuleSetting,
+  validateSelector,
+  type RuleSetting as Setting,
+} from '../conventions/catalog'
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { identity as qualifiedIdentity } from '../identity'
 import { resolveIndexDrops } from './indexes'
-import { builtinPresets, builtinRules } from './rules'
+import { builtinRules } from './rules'
 import type {
   LintConfig,
   LintCoverageGap,
@@ -17,13 +25,10 @@ import type {
   LintResult,
   LintRule,
   LintRulePlugin,
-  LintRuleSetting,
   LintSelector,
-  LintSeverity,
   LintSource,
 } from './types'
 
-type Setting = { readonly severity: LintSeverity; readonly options: readonly unknown[] }
 interface RuleGroup {
   readonly id: string
   readonly rule: LintRule
@@ -40,8 +45,6 @@ export interface LintBatch extends LintInput {
   readonly includeObjectKind?: true
 }
 
-const severity = new Set(['off', 'warn', 'error'])
-const origins = new Set(['zmodel', 'sql', 'migration', 'catalog', 'application'])
 const byText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0)
 
 export function lintOptions(options: LintOptions): void {
@@ -54,21 +57,8 @@ export function lintOptions(options: LintOptions): void {
     throw new TypeError('--max-warnings requires a nonnegative integer')
 }
 
-function record(value: unknown, label: string): void {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new TypeError(label + ' must be an object')
-}
-
-function strings(values: unknown, label: string): void {
-  if (!Array.isArray(values) || values.some((value) => typeof value !== 'string' || !value.trim()))
-    throw new TypeError(label + ' must contain nonempty strings')
-}
-
 function selector(entry: LintSelector, cwd: string): (node: LintNode) => boolean {
-  for (const key of ['files', 'kinds', 'origins', 'dialects', 'identities'] as const)
-    if (entry[key] !== undefined) strings(entry[key], 'lint override ' + key)
-  if (entry.origins?.some((origin) => !origins.has(origin)))
-    throw new TypeError('Invalid lint override origin')
+  validateSelector(entry)
   const files = entry.files?.map((glob) => new Bun.Glob(glob))
   const identities = entry.identities?.map((glob) => new Bun.Glob(glob))
   return (node) =>
@@ -216,41 +206,13 @@ function validateConfig(config: LintConfig): void {
 export async function createLintRunner(config: LintConfig, cwd: string, base = cwd) {
   validateConfig(config)
   const rules = await register(config.plugins, base)
-  const defaults: Record<string, LintRuleSetting> = {}
-  for (const name of config.presets ?? ['recommended']) {
-    if (!Object.hasOwn(builtinPresets, name)) throw new TypeError('Unknown lint preset: ' + name)
-    Object.assign(defaults, builtinPresets[name]!.rules)
-  }
-  Object.assign(defaults, config.rules)
+  const defaults = inheritedRules(config)
   const disabled: Setting = { severity: 'off', options: [] }
-  const validators = new Map<string, ReturnType<typeof Schema.Compile>>()
-  const decode = (id: string, value: LintRuleSetting): Setting => {
+  const decode = createRuleDecoder((id) => {
     const rule = rules.get(id)
     if (!rule) throw new TypeError('Unknown lint rule: ' + id)
-    const [level, ...options] =
-      typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
-    if (typeof level !== 'string' || !severity.has(level))
-      throw new TypeError('Invalid severity for ' + id)
-    const schema = rule.meta.schema ?? []
-    if (!Array.isArray(schema)) throw new TypeError('Invalid lint option schema for ' + id)
-    if (options.length > schema.length) throw new TypeError('Invalid lint options for ' + id)
-    if (options.length) {
-      let validator = validators.get(id)
-      if (!validator) {
-        validator = Schema.Compile({ type: 'array', items: schema, additionalItems: false })
-        validators.set(id, validator)
-      }
-      const [valid, errors] = validator.Errors(options)
-      if (!valid)
-        throw new TypeError(
-          'Invalid lint options for ' +
-            id +
-            ': ' +
-            errors.map(({ instancePath, message }) => instancePath + ' ' + message).join(', '),
-        )
-    }
-    return { severity: level as LintSeverity, options }
-  }
+    return rule.meta.schema ?? []
+  })
   const settings = new Map(Object.entries(defaults).map(([id, value]) => [id, decode(id, value)]))
   const overrides = (config.overrides ?? []).map((entry) => {
     record(entry, 'lint override')
@@ -307,9 +269,7 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
 }
 
 function effectiveSetting(group: RuleGroup, node: LintNode): Setting {
-  let setting = group.setting
-  for (const entry of group.selectors) if (entry.match(node)) setting = entry.setting
-  return setting
+  return selectRuleSetting(group.setting, group.selectors, (entry) => entry.match(node))
 }
 
 async function evaluate(

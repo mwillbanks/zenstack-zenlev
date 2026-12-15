@@ -1,6 +1,7 @@
 import { identity } from '../../identity'
 import { columnNameKey, tableNameKey } from '../../schema/catalog/shared'
 import type { Dialect } from '../../types'
+import type { RuleDefinition } from './definitions'
 import type { LintNode, LintRule, LintRuleContext } from '../types'
 
 export type Options = Record<string, unknown>
@@ -122,12 +123,10 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
 }
 
 export function defineRule(
-  description: string,
   create: (context: LintRuleContext, config: Options) => ReturnType<LintRule['create']>,
 ): LintRule {
   return {
     meta: {
-      description,
       messages: { violation: '{{message}}' },
     },
     create(context) {
@@ -159,10 +158,9 @@ export function defineRule(
 }
 
 export function defineTableRule(
-  description: string,
   create: (context: LintRuleContext, config: Options) => ReturnType<LintRule['create']>,
 ): LintRule {
-  return defineRule(description, (context, config) => {
+  return defineRule((context, config) => {
     const visit = create(context, config).table!
     const checked = new Set<string>()
     return {
@@ -193,30 +191,13 @@ export function record(value: unknown): Options {
   return value as Options
 }
 
-export const stringList = { type: 'array', items: { type: 'string' }, uniqueItems: true }
-export const stringValue = { type: 'string' }
-export const booleanValue = { type: 'boolean' }
-
-export function configuredRule(
-  rule: LintRule,
-  properties: Readonly<Record<string, object>>,
-): LintRule {
+export function configuredRule(rule: LintRule, definition: RuleDefinition): LintRule {
   return {
     ...rule,
     meta: {
       ...rule.meta,
-      schema: [
-        {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            include: stringList,
-            exclude: stringList,
-            kinds: stringList,
-            ...properties,
-          },
-        },
-      ],
+      description: definition.description,
+      schema: definition.schema,
     },
   }
 }

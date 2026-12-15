@@ -36,6 +36,16 @@ Lint returns exit code 0 on success, 1 on rule or warning-budget failure, and 2 
 
 Register `lintPlugin()` in `plugins` to enforce policy before migration apply and schema push. See [Database linting](./guides/linting) and [Lint rules](./reference/lint-rules).
 
+## Database conventions
+
+| Command                                                                        | Effect                                                                                   |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `conventions generate [--manifest <path>] [--markdown <path>] [--lint <path>]` | Validate the manifest and regenerate owned artifacts.                                    |
+| `conventions check [--manifest <path>] [--markdown <path>] [--lint <path>]`    | Compare artifacts without writing.                                                       |
+| `conventions upgrade [--manifest <path>] [--write]`                            | Preview catalog changes. With `--write`, update only the manifest if no blockers remain. |
+
+The manifest defaults to `zenlev.conventions.json` in the command's working directory. Relative output paths resolve from the manifest directory and default to `docs/DATABASE.md` and `zenlev.lint.ts`. Use `--json` for machine-readable results. Exit codes: 0 for success, 1 for drift or upgrade blockers, and 2 for invocation or execution errors, including an invalid manifest.
+
 ## Schema work
 
 | Command                                                     | Purpose                                           |
@@ -46,7 +56,7 @@ Register `lintPlugin()` in `plugins` to enforce policy before migration apply an
 | `migrate create --name <name> --from-schema <path>`         | Generate from a previous ZModel to current ZModel |
 | `migrate create --name <name> --from-schema <path> --to-db` | Compare that source with the live database        |
 
-Use `--drop-missing-tables=apply|skip` when noninteractive schema work encounters absent-model tables. Use `--namespace <name>` to label a generated migration and `--format` to format it with Bun.
+Use `--drop-missing-tables=apply|skip` when automated schema work encounters absent-model tables. Use `--namespace <name>` to label a generated migration and `--format` to format it with Bun.
 
 Use `zen db pull` to introspect the database into ZModel. See [Schema changes](./guides/schema-changes) for the review workflow and supported comparisons.
 
@@ -88,7 +98,7 @@ MySQL DDL can commit implicitly. Review [Rollback and recovery](./guides/rollbac
 
 | Command                                     | Purpose                                                  |
 | ------------------------------------------- | -------------------------------------------------------- |
-| `migrate remove --id <id> --dry-run`        | Preview deletion of an unapplied file                    |
+| `migrate remove --id <id> --dry-run`        | Preview deletion of a pending migration file             |
 | `migrate remove --id <id> --force`          | Delete an eligible file without interactive confirmation |
 | `migrate resolve --id <id> --hash <hash>`   | Accept the currently observed local hash                 |
 | `migrate reshape --id <id> --accept <hash>` | Add an accepted alternative hash                         |

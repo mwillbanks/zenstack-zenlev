@@ -1,16 +1,13 @@
+import { optionDefaults, ruleDefinitions, queryTypes } from './definitions'
 import { configuredRule, record, report, selected, type Options } from './shared'
 
-const queryTypes = ['query-builder', 'query-api']
-const modes = ['auto', 'zenstack', 'standalone']
-
 function queryRule(
-  description: string,
-  properties: Readonly<Record<string, object>>,
+  definition: (typeof ruleDefinitions)[keyof typeof ruleDefinitions],
   violation: (type: string | undefined, command: string | undefined, config: Options) => boolean,
 ) {
   return configuredRule(
     {
-      meta: { description, messages: { violation: '{{message}}' } },
+      meta: { messages: { violation: '{{message}}' } },
       create(context) {
         const config = record(context.options[0])
         return {
@@ -20,38 +17,35 @@ function queryRule(
               selected(node, config) &&
               violation(node.type, node.command, config)
             ) {
-              report(context, node, description + ': ' + node.name)
+              report(context, node, definition.description + ': ' + node.name)
             }
           },
         }
       },
     },
-    properties,
+    definition,
   )
 }
 
 export const queryRules = {
   'queries/allowed-types': queryRule(
-    'Use an allowed query interface',
-    { allow: { type: 'array', uniqueItems: true, items: { enum: queryTypes } } },
+    ruleDefinitions['queries/allowed-types'],
     (type, _command, config) => {
       const allowed = (config.allow as readonly string[] | undefined) ?? queryTypes
       return type !== undefined && queryTypes.includes(type) && !allowed.includes(type)
     },
   ),
   'queries/no-direct-kysely': queryRule(
-    'Use the ZenStack query builder instead of direct Kysely access',
-    { mode: { enum: modes } },
+    ruleDefinitions['queries/no-direct-kysely'],
     (type, command, config) =>
       type === 'direct-kysely' &&
       (command === 'low-level' ||
-        (config.mode === undefined || config.mode === 'auto' ? command : config.mode) ===
+        ((config.mode ?? optionDefaults.queryMode) === 'auto' ? command : config.mode) ===
           'zenstack'),
   ),
-  'queries/no-raw': queryRule('Use a typed query instead of raw SQL', {}, (type) => type === 'raw'),
+  'queries/no-raw': queryRule(ruleDefinitions['queries/no-raw'], (type) => type === 'raw'),
   'queries/no-schema-changes': queryRule(
-    'Move schema changes to a migration',
-    {},
+    ruleDefinitions['queries/no-schema-changes'],
     (type) => type === 'schema-change',
   ),
 }

@@ -1,0 +1,47 @@
+---
+title: 'PGlite snapshots'
+description: 'Reuse a migrated template, register extensions and keep test state separate across workers.'
+---
+
+## Build once, open many
+
+Each open has isolated state. Without snapshots, each open performs the selected bootstrap. With PGlite `snapshot: true`, the suite bootstraps a private template once and creates a separate instance for each open. Snapshot data is in memory and scoped to that suite. Do not run concurrent queries or tests against one shared PGlite instance.
+
+1. Create the [suite](./testing/database) once per file. Enable `snapshot: true`.
+2. On the first open, Zenlev runs `beforeBootstrap` and the chosen bootstrap on a private database. It saves the template before seeding.
+3. Each open restores that template, constructs a test client and runs `seed`. Put scenario records here or in the test.
+4. Close handles in `finally`. Close the suite after the last test.
+
+An in-memory template belongs to one suite. Separate worker processes do not share it. If a custom runner distributes a database dump, it must manage the file, version, extension set and cleanup. The Boolean `snapshot` option does not accept a path.
+
+## Register extensions before replay
+
+Registering an extension and enabling it in SQL are separate steps. For case-insensitive text, add these options to the suite:
+
+```ts
+import { citext } from '@electric-sql/pglite/contrib/citext'
+import { sql, type Kysely } from 'kysely'
+
+const prerequisites = {
+  backend: 'pglite' as const,
+  snapshot: true,
+  extensions: { citext },
+  async beforeBootstrap(db: Kysely<unknown>) {
+    await sql`CREATE EXTENSION IF NOT EXISTS citext`.execute(db)
+  },
+}
+```
+
+Spread `...prerequisites` into the suite options instead of the original backend and snapshot fields. If a migration already enables the extension, omit the callback. Use native PostgreSQL for unsupported extensions.
+
+## When a query hangs
+
+PGlite and in-memory SQLite each use one connection per database. Inside a transaction callback or `withRollback`, use only the supplied transaction client, including its scoped `$qb`. Do not await a query through the root client, root Kysely instance, or `$qbRaw`: it waits for the connection held by that transaction, so both wait forever. Pass the transaction client into application helpers. Use a separate database when a test needs an independent connection.
+
+## When array values change
+
+In PGlite, a JavaScript array bound to a parameter inferred as `text` loses PostgreSQL array-literal formatting (for example, `$1::text` receives `a,b`). Cast the parameter to an array type, such as `$1::text[]`, only when SQL-array semantics are required; untyped uses such as `ANY($1)` work as expected. A JavaScript array may instead represent a single JSON value — bind it with `::jsonb` and preserve the current pass-through.
+
+Test two elements, a value containing a comma and an empty list. Repeat with the production driver when parameter encoding matters. [Choose a transaction boundary](./testing/isolation).
+
+[Choose another testing task](./guides/testing)

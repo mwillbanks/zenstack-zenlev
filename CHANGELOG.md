@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Added
+
+- Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
+
 ### Fixed
 
 - Keep ZModel and application lint fingerprints stable when unrelated declarations or queries change. Existing exact exceptions can still match their original source.

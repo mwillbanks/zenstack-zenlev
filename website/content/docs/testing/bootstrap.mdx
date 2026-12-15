@@ -1,0 +1,82 @@
+---
+title: 'Schema or migration replay'
+description: 'Choose one source for the schema and catch drift before running assertions.'
+---
+
+## Select one bootstrap source
+
+### Apply the ZModel
+
+Use `bootstrap: { mode: 'schema', zmodel: 'schema.zmodel' }` for a fresh database that should reflect the selected ZModel. Schema bootstrap uses Zenlev's schema push and rejects unsupported schema work. It does not infer renames or silently repair an existing target.
+
+### Replay migrations
+
+Use `bootstrap: { mode: 'migrations', config: { cwd, migrationsDir, env } }` to apply migration history in dependency order. This preserves SQL-owned views, routines, and other objects outside ZModel. Do not push the current ZModel before replay or create application tables in `beforeBootstrap`.
+
+Set `parityZmodel` to compare the model-owned physical schema after replay. Detected drift fails setup; the comparison is read-only. It does not claim parity for migration-owned objects or unsupported catalog features. Fix the source or migration history rather than changing the test database.
+
+Use normal ORM creates in seed functions so newly required fields surface as test failures instead of stale fixture DDL.
+
+## Build a migration-backed fixture
+
+Keep `schema.zmodel`, the test and `migrations/` together for this example. Adjust paths to your repository. The client factory is application code, not a Zenlev export. Start with the [inline factory](./testing/database).
+
+```ts
+import { afterAll, afterEach, beforeEach, test, expect } from 'bun:test'
+import { createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+import { schema } from '../generated/schema'
+import { createOwnedApplicationClient } from '../src/database'
+
+const suite = await createZenStackTestSuite({
+  backend: 'pglite',
+  snapshot: true,
+  schema,
+  bootstrap: {
+    mode: 'migrations',
+    config: { cwd: import.meta.dir, migrationsDir: 'migrations', env: 'test' },
+    parityZmodel: 'schema.zmodel',
+  },
+  createClient: ({ schema, dialect, purpose }) =>
+    createOwnedApplicationClient({ schema, dialect, purpose }),
+  seed: async (client) => {
+    await client.user.create({ data: { id: 'fixture-user', email: 'fixture@example.test' } })
+  },
+})
+
+let database: Awaited<ReturnType<typeof suite.open>>
+
+beforeEach(async () => {
+  database = await suite.open()
+})
+
+afterEach(async () => {
+  await database?.close()
+})
+
+afterAll(async () => {
+  await suite.close()
+})
+
+test('loads a user', async () => {
+  expect(await database!.client.user.findUnique({ where: { id: 'fixture-user' } })).toMatchObject({
+    email: 'fixture@example.test',
+  })
+})
+```
+
+Always close each opened database. Close the suite after the runner finishes. If setup fails, the harness disposes resources it owns. The factory returns the client and an explicit disposer. The harness closes that client but owns the physical backend separately.
+
+## Diagnose setup failures
+
+| Symptom                          | Check first                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| Table already exists             | Remove duplicate fixture DDL. Do not push the model before replay.                  |
+| Missing migration in a workspace | Resolve `cwd` from the fixture file instead of the runner’s directory.              |
+| Parity fails                     | Compare migration history with the selected ZModel. Do not patch the test database. |
+| Missing SQL view                 | Replay the migration that owns it and assert a query against the view.              |
+
+The factory receives `{ schema, dialect, purpose }`, where purpose is `bootstrap` or `test`. Use this boundary to retain generated types and application configuration while allowing setup and assertion clients to have different policies. The optional `beforeBootstrap` callback receives the physical Kysely executor for prerequisites such as test roles or extensions. Keep application tables out of that callback. The optional `seed` callback uses the test client's transaction-client type.
+
+[Reuse a PGlite template](./testing/pglite) once a clean bootstrap passes.
+
+[Choose another testing task](./guides/testing)

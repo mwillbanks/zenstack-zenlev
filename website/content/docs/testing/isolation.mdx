@@ -1,0 +1,60 @@
+---
+title: 'Transactions and reset'
+description: 'Choose a fresh database, rollback or explicit table reset and avoid single-connection deadlocks.'
+---
+
+## Roll back a single operation
+
+Start with the seeded [database suite](./testing/database). Use the transaction client inside the callback, then read through the outer client after it resolves.
+
+```ts
+test('the temporary email never commits', async () => {
+  const database = await suite.open()
+  try {
+    const where = { id: 'u1' }
+    const changed = await database.withRollback(async (tx) => {
+      await tx.user.update({ where, data: { email: 'temporary@example.test' } })
+      return tx.user.findUnique({ where })
+    })
+    expect(changed?.email).toBe('temporary@example.test')
+    expect(await database.client.user.findUnique({ where })).toMatchObject({
+      email: 'initial@example.test',
+    })
+  } finally {
+    await database.close()
+  }
+})
+```
+
+Pass `tx` through every repository helper. A helper that opens its own connection or starts a top-level transaction needs a fresh database instead. A rollback cannot undo a queue message or HTTP request.
+
+## Reset a set of tables
+
+For a serial PostgreSQL suite, reset both sides of a foreign key. Use the physical names, not model names.
+
+```ts
+await database.reset({
+  tables: [
+    { schema: 'public', name: 'order_lines' },
+    { schema: 'public', name: 'orders' },
+  ],
+})
+```
+
+## Choose an isolation strategy
+
+Prefer one fresh database per test when independent state matters. PGlite snapshots speed up repeated PostgreSQL-compatible setup without sharing test writes.
+
+Use `database.withRollback(async (transaction) => { ... })` only when code under test uses the supplied transaction client and does not start a conflicting top-level transaction. Overlapping isolation scopes on one database reject. MySQL rolls back transactional DML, but DDL may commit implicitly.
+
+Use `database.reset({ tables: [{ schema, name }] })` for explicit PostgreSQL table truncation between serial tests. It requires a nonempty table list, rejects other dialects, and protects Zenlev ledger tables. It truncates only listed relations with `RESTRICT` and reruns the suite's application-client seed callback atomically. Unlisted foreign-key dependents reject reset; it never cascades. List only application tables that belong to the test. Use fresh MySQL targets for DDL tests, and do not assume all MySQL storage engines roll back DML.
+
+Keep unit tests deterministic. Use fixed inputs and deferred promises for coordination; do not use real sleeps or elapsed-time assertions for simulated behavior. Keep real process and server behavior in bounded integration tests with explicit cleanup.
+
+See [Programmatic API](./reference/api) for exported testing types and [Agent Skills](./guides/agent-skills) for the `zenlev-testing` skill.
+
+## Check for state leaks
+
+Run the test alone and beside a test that writes different records. If only the second run fails, check shared handles, unlisted tables, module-level clients and role changes. Prefer transaction-local role changes and verify the next operation starts with the expected identity.
+
+[Choose another testing task](./guides/testing)

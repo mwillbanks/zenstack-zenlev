@@ -1,0 +1,8 @@
+CUIDs
+Kysely
+Oxc
+Oxlint
+PGlite
+Testcontainers
+ZModel
+[Zz]enlev

@@ -1,0 +1,35 @@
+---
+title: 'Quick start: Agent Skills'
+description: 'Allow and load one Zenlev skill from your installed package with TanStack Intent.'
+---
+
+[Install Zenlev](./guides/quick-start#install) if it is not already in your project.
+
+Load a single skill from the installed package. You do not need a database or a Zenlev configuration file.
+
+```sh
+bun add --dev --exact @tanstack/intent@0.5.6
+```
+
+## Allow the setup skill
+
+Merge this allowlist into your project's `package.json`:
+
+```json
+{
+  "intent": {
+    "skills": ["@mwillbanks/zenstack-zenlev#zenlev-setup"]
+  }
+}
+```
+
+## Load the skill
+
+```sh
+bun run intent list
+bun run intent load '@mwillbanks/zenstack-zenlev#zenlev-setup'
+```
+
+Ask your agent: “Use `zenlev-setup` to identify the client and suggest a configuration. Do not modify files or connect to the database.”
+
+[Choose additional skills](./guides/agent-skills) as needed. Guidance does not authorize database changes.

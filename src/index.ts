@@ -28,7 +28,7 @@ export type {
   LintVisitors,
 } from './lint/types'
 export { createKyselyAdapter, createZenStackAdapter } from './database'
-export { createZenlev, type Zenlev, type ZenlevMigrationContext } from './engine'
+export { createZenlev, runConventions, type Zenlev, type ZenlevMigrationContext } from './engine'
 export type {
   DynamicActor,
   DynamicChange,

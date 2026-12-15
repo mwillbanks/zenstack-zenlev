@@ -19,6 +19,8 @@ export default defineConfig({
         { path: '/' },
         { path: '/docs' },
         { path: '/api/search' },
+        { path: base.replace(/\/$/, '') + '/tools/conventions' },
+        { path: base.replace(/\/$/, '') + '/tools/namespaces' },
         ...Object.keys(legacyDocPaths).map((slug) => ({
           path: base.replace(/\/$/, '') + '/docs/' + slug,
         })),

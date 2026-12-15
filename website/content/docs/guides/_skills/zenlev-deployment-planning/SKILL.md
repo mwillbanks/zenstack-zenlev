@@ -10,6 +10,8 @@ metadata:
 
 # Plan stages through dependencies
 
+Use the namespace planner as a draft. Before applying a stage, verify application readiness, target history, lock impact, and rollback compatibility independently of the graph.
+
 1. Confirm the destination selected by `--env`. Treat namespace labels as stages within its shared ledger.
 2. Read the effective graph and destination status. For a superseded prerequisite, identify the effective replacement and check whether that effective ID satisfies the edge on this destination.
 3. Preview each intended stage. Resolve blockers before running that stage.
@@ -41,7 +43,7 @@ Cross-namespace edges are valid and IDs are global within the ledger. A pending 
 
 Supersedes rewrites future graph edges transitively and preserves recorded history. The later creation timestamp wins; lexical ID breaks equal timestamps. Superseding metadata does not perform database changes: the replacement handler must establish the intended state.
 
-Real application takes the lock, rereads history, verifies hashes, and replans. Preview success is not a reservation. Never change IDs or remove dependencies merely to conceal a blocker.
+When applying changes, Zenlev takes the lock, rereads history, verifies hashes, and rebuilds the plan. Preview success is not a reservation. Never change IDs or remove dependencies merely to conceal a blocker.
 
 Completion evidence: show selected IDs per stage, cross-stage prerequisite satisfaction, supersedes effects, and zero unresolved blockers.
 

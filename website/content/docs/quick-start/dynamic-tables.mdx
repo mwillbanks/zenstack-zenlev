@@ -1,0 +1,54 @@
+---
+title: 'Quick start: Dynamic tables'
+description: 'Register and verify a runtime Ticket table in a disposable PostgreSQL database.'
+---
+
+Use [Bun and ZenStack V3](./guides/quick-start#install) for this example.
+
+Add a runtime `Ticket` table to a ZenStack application without editing its static models or authoring a migration file. Use a disposable PostgreSQL database and a project with an existing `schema.zmodel`. Install Zenlev as a runtime dependency and match the SDK and schema versions to your installed ZenStack ORM.
+
+```sh
+bun add @mwillbanks/zenstack-zenlev @zenstackhq/sdk@3 @zenstackhq/schema@3 kysely@0.29 pg
+bun add -d @types/pg
+```
+
+## Register and sync the table
+
+Save this as `ticket.ts`. Set `DATABASE_URL` to the disposable database and run `bun ticket.ts` once. Unlike a migration preview, `sync()` changes the database.
+
+```ts
+import { createKyselyAdapter, createZenlev } from '@mwillbanks/zenstack-zenlev'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+
+const url = process.env.DATABASE_URL
+if (!url) throw new Error('Set DATABASE_URL to a disposable PostgreSQL database')
+const dialect = () => new PostgresDialect({ pool: new Pool({ connectionString: url }) })
+const database = new Kysely({ dialect: dialect() })
+const zenlev = await createZenlev({
+  cwd: import.meta.dir,
+  adapter: createKyselyAdapter(database, 'postgresql'),
+  dynamicModels: {
+    schema: './schema.zmodel',
+    clientOptions: () => ({ dialect: dialect() }),
+  },
+})
+
+try {
+  await zenlev.dynamicModels.init()
+  const owner = 'workspace-a'
+  const admin = zenlev.dynamicModels.forActor({ id: 'operator', owners: [owner] })
+  await admin
+    .create({ kind: 'standalone', name: 'Ticket', owner })
+    .addField('subject', { type: 'String' })
+    .save()
+  const result = await zenlev.dynamicModels.sync()
+  if (result.status !== 'ok') throw new Error(JSON.stringify(result.issues))
+  console.log(await zenlev.dynamicModels.verify())
+} finally {
+  await zenlev.close()
+  await database.destroy()
+}
+```
+
+Look for `ready: true`. The owner scopes the definition, not individual rows. Here, **standalone** means a runtime table without a delegate base, not a Kysely-only application. [Query a registered model](./dynamic-models/quickstart) and [review permissions](./dynamic-models/permissions) before using it with application data.

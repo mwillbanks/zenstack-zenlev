@@ -1,0 +1,81 @@
+---
+title: 'Quick start: Migrations'
+description: 'Create a TypeScript migration and preview a table change before applying it.'
+---
+
+[Install Zenlev](./guides/quick-start#install) if it is not already in your project.
+
+### Connect the client
+
+Preview an additive change against a development database. Import your application's ZenStack client in `zenlev.config.ts`, or use the [standalone Kysely adapter](./reference/configuration).
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+import { db } from './db'
+
+export default defineConfig({ client: db })
+```
+
+## Create the migration
+
+```sh
+bun run zenlev migrate create --name add_categories --namespace predeploy --empty
+```
+
+Keep the generated metadata and replace the empty `up` handler. Import `MigrationCtx` from `@mwillbanks/zenstack-zenlev` if the file does not already import it.
+
+```ts
+export async function up(ctx: MigrationCtx) {
+  await ctx.db.schema
+    .createTable('categories')
+    .addColumn('id', 'varchar(36)', (column) => column.primaryKey().notNull())
+    .addColumn('name', 'text', (column) => column.notNull())
+    .execute()
+}
+```
+
+## Inspect and apply
+
+```sh
+bun run zenlev migrate apply --namespace predeploy --plan-only
+```
+
+The plan lists eligible changes and blockers without running handlers. [Plan a staged deployment](./guides/deployments) or [adopt an existing database](./guides/adoption).
+
+<details>
+<summary>Apply the plan to a development database</summary>
+
+Zenlev borrows the client in the migration example. Your application owns its lifecycle. Use an [owned factory](./reference/configuration#environment-aware-client-factory) when the CLI should close connections itself. See [SQLite](./dialects/sqlite), [PostgreSQL](./dialects/postgresql) and [MySQL](./dialects/mysql) for connection examples.
+
+**Optional reversal**
+
+For the categories example, assign IDs in the application with `crypto.randomUUID()`. If dropping the table is safe, replace the generated `down` handler with:
+
+```ts
+export async function down(ctx: MigrationCtx) {
+  await ctx.db.schema.dropTable('categories').execute()
+}
+```
+
+Keep the generated `meta` export in the same file. Its namespace labels when you intend to run the migration. The deployment pipeline chooses that time explicitly.
+
+Commit reviewed migration files through your normal project workflow. Use [Migration files](./guides/migrations) to add prerequisites and declared warnings.
+
+**Apply and inspect**
+
+Review every selected migration before applying the plan to a disposable development database.
+
+```sh
+bun run zenlev migrate status
+bun run zenlev migrate apply --namespace predeploy --plan-only
+bun run zenlev migrate apply --namespace predeploy
+bun run zenlev migrate tree --show-supersedes
+```
+
+The plan shows eligible changes, warnings, and blockers before handlers run. A pending prerequisite outside `predeploy` blocks its dependent. Inspect the dependency and apply its intended stage before retrying.
+
+A successful run records each migration's executed hash. Subsequent runs use the ledger to skip changes already applied.
+
+For a different database environment, pass `--env staging` to a factory that routes that environment to its connection. See [Namespaces and environments](./guides/namespaces).
+
+</details>

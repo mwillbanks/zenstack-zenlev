@@ -2,6 +2,29 @@ import type { Kysely } from 'kysely'
 import type { WriteDiagnostic, ZenlevPlugin } from './plugins'
 import type { LintConfig } from './lint/types'
 import type { DynamicModelsConfig } from './dynamic/types'
+import type { UpgradePreview } from './conventions/upgrade'
+
+export type ConventionsOptions = {
+  readonly cwd?: string
+  readonly manifest?: string
+} & (
+  | { readonly command: 'generate' | 'check'; readonly markdown?: string; readonly lint?: string }
+  | { readonly command: 'upgrade'; readonly write?: boolean }
+)
+
+export interface ConventionsArtifact {
+  readonly path: string
+  readonly state: 'missing' | 'stale' | 'unchanged' | 'written'
+}
+
+export type ConventionsResult = {
+  readonly manifestPath: string
+  readonly status: 'ok' | 'failed'
+  readonly warnings: readonly string[]
+} & (
+  | { readonly command: 'generate' | 'check'; readonly artifacts: readonly ConventionsArtifact[] }
+  | { readonly command: 'upgrade'; readonly preview: UpgradePreview; readonly written: boolean }
+)
 
 export type Dialect = 'sqlite' | 'postgresql' | 'mysql'
 export type HashAlgorithm = 'sha256' | 'sha512' | 'sha1' | 'md5'

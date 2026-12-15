@@ -1,0 +1,52 @@
+---
+title: 'Manage database conventions'
+description: 'Turn a reviewed database policy into a handbook and lint configuration, then check both in CI.'
+---
+
+## Can I adopt conventions without replacing migrations?
+
+Yes. Use the <a href={import.meta.env.BASE_URL + 'tools/conventions'}>database conventions builder</a> with ZenStack V3 or standalone Kysely. Open **Project settings** to choose your client, dialects, source paths and presets. Select a rule category to edit severity and options. Add standards that require human judgment under **Manual review**.
+
+Use **Preview** to read the rendered `DATABASE.md` enforcement matrix and review checklist. Switch to **Code** for the Markdown source. In **Export**, copy or download each file from its toolbar. The browser processes the manifest locally; it does not run your project code.
+
+## What should I commit?
+
+| File                      | Ownership                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| `zenlev.conventions.json` | Reviewed policy. Edit or re-import this file to change conventions.                  |
+| `docs/DATABASE.md`        | Generated handbook. Review changes, but do not edit it directly.                     |
+| `zenlev.lint.ts`          | Generated TypeScript lint settings, exported as `lint`.                              |
+| Existing Zenlev config    | Project-owned client, plugins, and lint integration. The generator does not edit it. |
+
+In a project with no other lint settings, import the export and pass it as `lint` to your existing `defineConfig` call.
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+import { createClient } from './db'
+import { lint } from './zenlev.lint'
+
+export default defineConfig({ createClient, lint })
+```
+
+If you already customize lint, use the generated integration snippet. Preserve settings outside the manifest and review rule conflicts, source paths, presets, and override order. Local overrides can change the effective findings without changing the generated handbook.
+
+An error or warning is an automated check only when its evidence is available. A manual review entry adds review guidance, not an executable rule. Documentary exceptions do not suppress diagnostics. A disabled rule does not enforce its documented standard.
+
+## How do I keep CI in sync?
+
+```sh
+# Regenerate after reviewing a manifest change.
+bun run zenlev conventions generate
+
+# Run both in CI.
+bun run zenlev conventions check
+bun run zenlev lint
+```
+
+The first CI check compares the two generated files byte for byte. It does not verify the project imports them. The second checks project evidence with the active config. Add `--max-warnings 0` to lint only if project policy treats every warning as blocking. Use [live lint](./guides/linting) separately when you need deployed catalog evidence.
+
+## What if the catalog changes?
+
+Run `bun run zenlev conventions upgrade` to preview added, removed, and changed rules or inherited settings. Resolve blockers before accepting. Run `bun run zenlev conventions upgrade --write` to update only the manifest. Regenerate both outputs, review all three diffs, and run both CI checks again. Generate and check never perform a catalog upgrade.
+
+See the [command reference](./reference/commands) for path flags and exit codes.

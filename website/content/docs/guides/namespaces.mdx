@@ -12,6 +12,8 @@ Namespaces and environments answer different questions. A namespace labels the w
 | Invocation `--env`          | Pass an environment name to configuration and handlers | `staging`                     |
 | Configured client and store | Determine the actual database and ledger               | Staging PostgreSQL connection |
 
+Use the <a href={import.meta.env.BASE_URL + 'tools/namespaces'}>namespace planner</a> to model windows and compare destination histories. Its example groups are not engine defaults. Review the generated migration files, plan commands, and operator gates yourself. If all changes can run together, keep one group or omit namespace selection.
+
 ## Label migration groups
 
 A migration has one namespace. Generated files default to `default` when creation omits `--namespace`.

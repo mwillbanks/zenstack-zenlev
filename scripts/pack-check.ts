@@ -3,6 +3,8 @@ import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { baselineDigest, parseManifest } from '../src/conventions/manifest'
+import { createEditor, editPolicy, editorOutput } from '../website/src/components/conventions/state'
 
 const root = resolve(import.meta.dir, '..')
 const skillNames = [
@@ -131,6 +133,9 @@ try {
     'dist/index.js',
     'dist/index.d.ts',
     'dist/cli.js',
+    'dist/conventions.js',
+    'dist/conventions/index.d.ts',
+    'dist/zenlev.conventions.v1.schema.json',
     'dist/testing.js',
     'dist/testing.d.ts',
     ...expectedTestingDeclarations,
@@ -216,10 +221,116 @@ try {
       include: ['**/*.ts'],
     }),
   )
+  const websiteExport = editorOutput(
+    editPolicy(createEditor(), {
+      clientMode: 'standalone',
+      dialects: ['sqlite'],
+      rules: { 'zenlev/naming/table-case': ['error', { format: 'snake_case' }] },
+      manual: {
+        review: {
+          title: 'Review',
+          rationale: 'Why',
+          review: 'Inspect the changes',
+          status: 'required',
+        },
+      },
+    }),
+  )
+  assert(websiteExport, 'Website policy must be exportable')
+  const websiteManifest = parseManifest(JSON.parse(websiteExport.json))
+  const driftedRule = 'zenlev/naming/table-case'
+  const historicalBaseline = {
+    ...websiteManifest.baseline,
+    optionDefaults: {
+      ...websiteManifest.baseline.optionDefaults,
+      [driftedRule]: [{ format: 'camelCase' }],
+    },
+  }
+  const historicalManifest = JSON.stringify({
+    ...websiteManifest,
+    catalogVersion: websiteManifest.catalogVersion + 1,
+    baseline: { ...historicalBaseline, digest: baselineDigest(historicalBaseline) },
+  })
   const fixtureSources = {
+    'zenlev.conventions.json': websiteExport.json,
+    'historical-conventions.json': historicalManifest,
+    'docs/DATABASE.md': websiteExport.markdown,
+    'zenlev.lint.ts': websiteExport.typescript,
+    'conventions-consumer.ts': `import assert from 'node:assert/strict'
+import { runConventions } from '@mwillbanks/zenstack-zenlev'
+import { createManifest, manifestSchema, parseManifest, renderConventions, type ManifestV1 } from '@mwillbanks/zenstack-zenlev/conventions'
+
+const cwd = import.meta.dir
+const manifestFile = cwd + '/zenlev.conventions.json'
+const manifest: ManifestV1 = parseManifest(await Bun.file(manifestFile).json())
+const paths = ['docs/DATABASE.md', 'zenlev.lint.ts']
+const expected = renderConventions(manifest)
+const schemaPath = import.meta.resolve('@mwillbanks/zenstack-zenlev/zenlev.conventions.v1.schema.json')
+assert.deepEqual(await Bun.file(new URL(schemaPath)).json(), manifestSchema)
+assert.equal(await Bun.file(cwd + '/' + paths[0]).text(), expected.markdown)
+assert.equal(await Bun.file(cwd + '/' + paths[1]).text(), expected.typescript)
+assert.equal((await runConventions({ command: 'check', cwd })).status, 'ok')
+for (const alias of ['zenlev', 'zenstack-zenlev']) {
+  for (const path of paths) await Bun.file(cwd + '/' + path).delete()
+  const child = Bun.spawn(
+    [process.execPath, 'run', '--silent', alias, 'conventions', 'generate', '--json'],
+    { cwd, stdout: 'pipe', stderr: 'pipe' },
+  )
+  const [exit, stdout, stderr] = await Promise.all([
+    child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+  ])
+  assert.equal(exit, 0, stdout + stderr)
+  assert.equal(await Bun.file(cwd + '/' + paths[0]).text(), expected.markdown)
+  assert.equal(await Bun.file(cwd + '/' + paths[1]).text(), expected.typescript)
+}
+await Bun.file(cwd + '/' + paths[1]).delete()
+assert.equal((await runConventions({ command: 'check', cwd })).status, 'failed')
+assert.equal((await runConventions({ command: 'generate', cwd })).status, 'ok')
+assert.equal(await Bun.file(cwd + '/' + paths[1]).text(), expected.typescript)
+const artifactStates = async () => {
+  const result = await runConventions({ command: 'check', cwd })
+  assert.equal(result.command, 'check')
+  return result.artifacts.map(({ state }) => state)
+}
+const manualEdit = createManifest({
+  ...manifest,
+  manual: { review: { ...manifest.manual.review!, review: 'Inspect the rollout' } },
+})
+await Bun.write(manifestFile, JSON.stringify(manualEdit))
+assert.deepEqual(await artifactStates(), ['stale', 'unchanged'])
+await runConventions({ command: 'generate', cwd })
+const policyEdit = createManifest({
+  ...manualEdit,
+  rules: { 'zenlev/naming/table-case': 'off' },
+})
+await Bun.write(manifestFile, JSON.stringify(policyEdit))
+assert.deepEqual(await artifactStates(), ['stale', 'stale'])
+const historical = await Bun.file(cwd + '/historical-conventions.json').text()
+await Bun.write(manifestFile, historical)
+const upgrade = await runConventions({ command: 'upgrade', cwd })
+assert.equal(upgrade.status, 'ok')
+assert.equal(upgrade.command, 'upgrade')
+assert.equal(upgrade.written, false)
+assert.deepEqual(upgrade.preview.changes.map(({ id, kind, before, after }) => ({
+  id, kind, before: before?.optionDefaults, after: after?.optionDefaults,
+})), [{
+  id: 'zenlev/naming/table-case',
+  kind: 'changed',
+  before: [{ format: 'camelCase' }],
+  after: [{ format: 'snake_case' }],
+}])
+assert.equal(await Bun.file(manifestFile).text(), historical)
+`,
     'lint-consumer.ts': `import assert from 'node:assert/strict'
 import { lintPlugin, lintProject, recommendedLintConfig, type LintResult } from '@mwillbanks/zenstack-zenlev'
+import { lint as managedLint } from './zenlev.lint'
 assert.equal(lintPlugin().name, 'zenlev-lint')
+const managedResult = await lintProject({
+  cwd: import.meta.dir,
+  lint: { ...managedLint, zmodel: false, dialect: 'sqlite' },
+})
+assert.equal(managedResult.status, 'failed')
+assert(managedResult.diagnostics.some(({ ruleId }) => ruleId === 'zenlev/naming/table-case'))
 const result: LintResult = await lintProject({
   cwd: import.meta.dir,
   lint: {
@@ -461,6 +572,7 @@ try {
 
   await run([process.execPath, 'consumer.ts'], consumer)
   await run([process.execPath, 'lint-consumer.ts'], consumer)
+  await run([process.execPath, 'conventions-consumer.ts'], consumer)
 
   for (const alias of ['zenlev', 'zenstack-zenlev']) {
     const version = await run([process.execPath, 'run', '--silent', alias, '--version'], consumer)

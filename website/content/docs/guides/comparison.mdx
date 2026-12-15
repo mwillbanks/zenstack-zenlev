@@ -1,0 +1,25 @@
+---
+title: 'Compare migration deployment workflows'
+description: 'Choose between applying pending migrations and selecting ready stages for an email-column rollout.'
+---
+
+## When is a linear workflow enough?
+
+Use a linear sequence when every pending change can run together. For example, create an unused table with an `up` migration and define a `down` operation for a tested reversal. You do not need multiple namespaces for this sequence. Likewise, keep your existing ledger if you only need Zenlev linting or testing.
+
+The documented defaults for [ZenStack V3 deploy](https://zenstack.dev/docs/reference/cli#migrate-deploy) and [Prisma Migrate deploy](https://www.prisma.io/docs/cli/v7/migrate/deploy) apply pending migrations from the configured migration history. Teams can still gate jobs, deliver stages separately, or perform application checks in their pipeline. Zenlev makes stage selection and cross-stage prerequisites part of the migration plan.
+
+## What changes with one reviewed email rollout?
+
+| Decision                | Default pending workflow                                                                           | Zenlev graph                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Release artifacts       | Keep unready cleanup out of the pending history delivered to that job, or gate the whole history.  | Review expansion, backfill, index, and cleanup together. Select each ready cohort at execution. |
+| Application deployments | Deploy dual writers, cut over reads after parity, then stop dual writes after the rollback window. | Same. One reviewed change is not one application deployment.                                    |
+| Operator actions        | Coordinate separate history delivery or jobs and verify readiness before each stage.               | Preview and apply each selection. A pending prerequisite outside the selection blocks the plan. |
+| Safety gates            | Verify compatibility, parity, lock behavior, and rollback readiness.                               | Same. A satisfied graph does not certify application or database readiness.                     |
+
+After the old-binary rollback window closes, move all readers and writers, including dual writers, to the new column only. Verify every path before dropping the old column.
+
+If preview ran backfill v1 and production did not, keep v1's recorded execution intact. A conventional linear history can append a corrective migration; fresh environments normally run both pending entries in order. A Zenlev replacement can archive v1 so production skips it. Preview retains v1's audit evidence but still plans v2 if v2 is pending. Test v2 with and without v1's effects. Supersession does not undo data changes.
+
+Follow the [worked email rollout](./guides/deployments) or open the <a href={import.meta.env.BASE_URL + 'tools/namespaces'}>namespace planner</a> to plan your own. Neither approach guarantees zero downtime.

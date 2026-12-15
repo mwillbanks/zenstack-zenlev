@@ -1,13 +1,99 @@
 ---
 title: 'Guides'
-description: 'Design and operate migrations through the lifecycle of a deployment.'
+description: 'Choose an implementation path, follow each step and check your result before moving on.'
 ---
 
-- [Quick start](./guides/quick-start) connects your project and runs its first migration.
-- [Plan a staged deployment](./guides/deployments) walks through expanding a schema, backfilling data, and retiring an old field.
-- [Namespaces and environments](./guides/namespaces) explains how to select a migration cohort and choose its target connection.
-- [Migration files](./guides/migrations) and the [dependency graph](./guides/graph) cover authorship, ordering, and selection.
-- [Database linting](./guides/linting) checks naming, keys, SQL objects, and configured access policy before deployment.
-- [Schema changes](./guides/schema-changes) shows how to review a ZModel comparison and generate migration code.
-- [Rollback and recovery](./guides/rollback-recovery) helps you choose how to respond to a failed or unwanted change.
-- [Adopt Zenlev](./guides/adoption) covers existing Prisma histories and clean database bootstrap.
+New to the toolkit? [Install Zenlev](./guides/quick-start) and choose one path. Each path works independently.
+
+<div className="guide-paths not-prose">
+  <section>
+    <h2>Linting</h2>
+    <p>Make a convention enforceable.</p>
+    <ol>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/quick-start/linting'}>Run an offline check</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/guides/conventions'}>Generate your handbook</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/reference/lint-rules'}>Find a rule</a>
+      </li>
+    </ol>
+    <small>Check: CI reports a deliberate violation.</small>
+  </section>
+  <section>
+    <h2>Testing</h2>
+    <p>Prove the behavior that matters.</p>
+    <ol>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/quick-start/testing'}>Mock an operation</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/testing/database'}>Open an isolated database</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/guides/testing'}>Choose a backend</a>
+      </li>
+    </ol>
+    <small>Check: A second test sees only its own data.</small>
+  </section>
+  <section>
+    <h2>Migrations</h2>
+    <p>Coordinate a database release.</p>
+    <ol>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/quick-start/migrations'}>Preview a change</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/guides/graph'}>Check dependencies</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/guides/deployments'}>Stage a rollout</a>
+      </li>
+    </ol>
+    <small>Check: The plan lists only eligible changes.</small>
+  </section>
+  <section>
+    <h2>Agent Skills</h2>
+    <p>Give an agent scoped guidance.</p>
+    <ol>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/quick-start/agent-skills'}>Allow a skill</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/guides/agent-skills'}>
+          Review the skill inventory
+        </a>
+      </li>
+      <li>
+        <a
+          href={import.meta.env.BASE_URL + 'docs/guides/agent-skills#review-the-installed-version'}
+        >
+          Verify the installed version
+        </a>
+      </li>
+    </ol>
+    <small>Check: Intent lists only approved skills.</small>
+  </section>
+  <section>
+    <h2>Dynamic tables</h2>
+    <p>Add a model at runtime.</p>
+    <ol>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/quick-start/dynamic-tables'}>Register a table</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/dynamic-models/permissions'}>Check permissions</a>
+      </li>
+      <li>
+        <a href={import.meta.env.BASE_URL + 'docs/dynamic-models/operations'}>Verify a revision</a>
+      </li>
+    </ol>
+    <small>Check: The registry reports the expected revision.</small>
+  </section>
+</div>
+
+## Working with an existing database?
+
+[Compare migration workflows](./guides/comparison) before [cutover](./guides/adoption). Review [recovery](./guides/rollback-recovery) and [baselines](./guides/baseline) before changing history.
