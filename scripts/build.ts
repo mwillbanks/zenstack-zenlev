@@ -1,5 +1,6 @@
 import { chmod, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { manifestSchema } from '../src/conventions/schema'
 
 const root = resolve(import.meta.dir, '..')
 const outdir = resolve(root, 'dist')
@@ -26,6 +27,18 @@ const result = await Bun.build({
 })
 if (!result.success) throw new AggregateError(result.logs, 'Zenlev bundle failed')
 
+const conventions = await Bun.build({
+  entrypoints: [resolve(root, 'src/conventions/index.ts')],
+  outdir,
+  target: 'browser',
+  format: 'esm',
+  sourcemap: 'external',
+  naming: { entry: 'conventions.js' },
+})
+if (!conventions.success) {
+  throw new AggregateError(conventions.logs, 'Zenlev conventions bundle failed')
+}
+
 const declaration = Bun.spawn(
   [
     process.execPath,
@@ -44,3 +57,7 @@ if (!source.startsWith('#!/usr/bin/env bun\n')) {
   await Bun.write(cli, '#!/usr/bin/env bun\n' + source.replace(/^#![^\n]*\n/, ''))
 }
 await chmod(cli, 0o755)
+await Bun.write(
+  resolve(outdir, 'zenlev.conventions.v1.schema.json'),
+  JSON.stringify(manifestSchema, null, 2) + '\n',
+)

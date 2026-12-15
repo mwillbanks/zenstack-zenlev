@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Added
+
+- Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

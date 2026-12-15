@@ -1,0 +1,5 @@
+export { conventionCatalog, resolveSettings } from './catalog'
+export { createManifest, parseManifest, type ManifestV1 } from './manifest'
+export { renderConventions } from './render'
+export { manifestSchema } from './schema'
+export { previewUpgrade } from './upgrade'

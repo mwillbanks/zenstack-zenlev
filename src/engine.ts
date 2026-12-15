@@ -1,3 +1,5 @@
+export { runConventions } from './conventions/service'
+
 import { acquireDatabase, type ZenStackTransactionClient } from './database'
 import {
   createPlugins,

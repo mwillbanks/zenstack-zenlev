@@ -3,9 +3,27 @@ title: 'Migration files'
 description: 'Express a change, its prerequisites, and its execution context.'
 ---
 
+import { DeploymentTimeline, MigrationGraph } from '../../../src/components/migration-diagrams'
+
 A migration is a TypeScript module with metadata and an `up` handler. Use it for schema operations, data backfills, and application-specific changes that require code.
 
 Migration filenames use `<cuid2>_<name>.ts`. Generate them with `migrate create` to keep filename, metadata ID, and creation time aligned.
+
+## When should I split a migration?
+
+Application releases and database changes rarely fit into one linear sequence. A rolling deployment can leave two application versions writing to the same database. A new column may need to exist before either version uses it. A backfill can run after compatible writers are ready. Removing the old column may wait through a separate release and rollback window.
+
+Zenlev lets you keep those changes in separate TypeScript migrations. Declare which work must happen first, then let your release pipeline decide when to run each eligible group. Independent changes can move between deployment windows without rewriting migrations or their applied history.
+
+<DeploymentTimeline />
+
+## Explicit dependencies leave room to schedule work
+
+Imagine replacing a customer's email column. Adding the new column makes both the backfill and index creation eligible. Either can run first when your application permits it. Retiring the old column waits for both.
+
+<MigrationGraph />
+
+A migration's `dependsOn` entries are requirements. Namespace and tag filters select work, while the ledger shows which requirements a destination has already met. If a pending prerequisite falls outside the selection, Zenlev reports the blocker before invoking migration handlers.
 
 ## Metadata
 

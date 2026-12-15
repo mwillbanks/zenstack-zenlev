@@ -10,6 +10,8 @@ metadata:
 
 # Author a migration with explicit prerequisites
 
+Keep independent index work separate from the backfill unless there is a real dependency. Make the backfill repeatable. Review locks and transactional behavior on the target dialect.
+
 1. Inspect existing metadata, dependency IDs, and the destination's recorded history.
 2. Scaffold with the CLI. Preserve the generated CUID2 identity and UTC creation timestamp.
 3. Export `meta` and `up`; export `down` only when reversal semantics are known. Match metadata identity to the filename.

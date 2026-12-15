@@ -9,9 +9,10 @@ import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layo
 import { Suspense, use } from 'react'
 import { getMDXComponents } from '@/components/mdx'
 import { baseOptions } from '@/lib/layout.shared'
+import { families, ruleDirectory } from '@/lib/rule-directory'
 import { source } from '@/lib/source'
 import { legacyDocPaths } from '@/lib/doc-paths'
-import { pageHead } from '@/lib/site'
+import { pageHead, quickStarts, siteDescription, toolkitPages } from '@/lib/site'
 
 export const Route = createFileRoute('/docs/$')({
   component: Page,
@@ -32,6 +33,107 @@ export const Route = createFileRoute('/docs/$')({
       : {},
 })
 
+function documentationTree() {
+  const tree = source.getPageTree()
+  type Node = (typeof tree.children)[number]
+  const pages = new Map<string, Extract<Node, { type: 'page' }>>()
+  function collect(nodes: Node[]) {
+    for (const node of nodes) {
+      if (node.type === 'page') pages.set(node.url, node)
+      if (node.type === 'folder')
+        collect(node.index ? [node.index, ...node.children] : node.children)
+    }
+  }
+  collect(tree.children)
+  const page = (slug: string) => {
+    const url = '/docs' + (slug ? '/' + slug : '')
+    const item = pages.get(url)
+    if (!item) throw new Error('Missing documentation page: ' + url)
+    pages.delete(url)
+    return item
+  }
+  const folder = (name: string, children: Node[]): Node => ({ type: 'folder', name, children })
+  const guides = (...slugs: string[]) => slugs.map((slug) => page('guides/' + slug))
+  const children: Node[] = [
+    page(''),
+    folder('Quick Start', [
+      page('guides/quick-start'),
+      ...quickStarts.map(({ slug, name }) => ({ ...page('quick-start/' + slug), name })),
+    ]),
+    folder(
+      'Tools',
+      toolkitPages.map((tool) => ({
+        type: 'page',
+        name: tool.title.split(' | ')[0],
+        url: tool.route,
+      })),
+    ),
+    folder('Guides', [
+      { ...page('guides'), name: 'Guide directory' },
+      folder('Linting', guides('linting', 'conventions')),
+      folder('Testing', [
+        page('guides/testing'),
+        ...['mocks', 'database', 'bootstrap', 'pglite', 'isolation', 'postgresql', 'mysql'].map(
+          (slug) => page('testing/' + slug),
+        ),
+      ]),
+      folder('Agent Skills', guides('agent-skills')),
+      folder('Migrations', [
+        ...guides(
+          'migrations',
+          'deployments',
+          'namespaces',
+          'graph',
+          'schema-changes',
+          'comparison',
+          'rollback-recovery',
+          'baseline',
+          'adoption',
+        ),
+        folder(
+          'Dialect examples',
+          ['dialects', 'dialects/sqlite', 'dialects/postgresql', 'dialects/mysql'].map(page),
+        ),
+      ]),
+      folder(
+        'Dynamic Tables',
+        [
+          'dynamic-models',
+          'dynamic-models/quickstart',
+          'dynamic-models/operations',
+          'dynamic-models/permissions',
+        ].map(page),
+      ),
+    ]),
+  ]
+  const lintRules = folder('Lint rules', [
+    { ...page('reference/lint-rules'), name: 'All rules' },
+    ...Object.values(families).map((category) =>
+      folder(
+        category,
+        ruleDirectory
+          .filter((rule) => rule.category === category)
+          .map((rule) => page('reference/rules/' + rule.slug)),
+      ),
+    ),
+  ])
+  function remaining(nodes: Node[]): Node[] {
+    const result: Node[] = []
+    for (const node of nodes) {
+      if (node.type === 'page' && node.url === '/docs/reference/lint-rules') result.push(lintRules)
+      else if (node.type === 'page' && pages.has(node.url)) result.push(node)
+      if (node.type === 'folder') {
+        const nested = remaining(node.children)
+        const index = node.index && pages.has(node.index.url) ? node.index : undefined
+        if (index || nested.length) result.push({ ...node, index, children: nested })
+      }
+    }
+    return result
+  }
+  children.push(...remaining(tree.children))
+  return { ...tree, children }
+}
+
 const loadPage = createServerFn({ method: 'GET' })
   .validator((slugs: string[]) => slugs)
   .middleware([basePathStaticFunctionMiddleware, staticFunctionMiddleware])
@@ -42,11 +144,10 @@ const loadPage = createServerFn({ method: 'GET' })
     if (!page) throw notFound()
 
     return {
-      pageTree: await source.serializePageTree(source.getPageTree()),
+      pageTree: await source.serializePageTree(documentationTree()),
       path: page.path,
       title: page.data.title,
-      description:
-        page.data.description ?? 'Zenlev documentation for TypeScript database migrations.',
+      description: page.data.description ?? siteDescription,
       route: '/docs' + ((alias ?? slug) ? '/' + (alias ?? slug) : ''),
     }
   })
@@ -72,7 +173,7 @@ function Page() {
   const { pageTree, path } = useFumadocsLoader(Route.useLoaderData())
 
   return (
-    <DocsLayout {...baseOptions()} tree={pageTree}>
+    <DocsLayout {...baseOptions()} links={[]} tree={pageTree}>
       <Suspense>
         <DocContent path={path} />
       </Suspense>

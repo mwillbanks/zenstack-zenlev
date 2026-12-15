@@ -12,6 +12,7 @@
     "verify:build": "bun scripts/verify-build.ts"
   },
   "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "@tanstack/start-static-server-functions": "^1.167.45",
@@ -21,10 +22,14 @@
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "seroval": "^1.8.6",
+    "shiki": "^4.6.0",
     "zbsearch": "^4.0.4"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/router-generator": "^1.169.1",
     "@types/bun": "^1.4.5",

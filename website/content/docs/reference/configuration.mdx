@@ -7,6 +7,10 @@ Configuration precedence runs from CLI or API overrides, through dedicated confi
 
 Supported dedicated files are `zenlev.config.ts`, `zenlev.config.js`, and `zenlev.config.json`. Discovery checks them in that order. Use `--config <path>` to choose a dedicated file.
 
+## Managed lint settings
+
+Import the generated lint export into your existing config. Keep client, plugins, ledger settings, and unrelated lint rules under project control. See [manage database conventions](./guides/conventions) for integration and drift checks.
+
 ## Environment-aware client factory
 
 ```ts

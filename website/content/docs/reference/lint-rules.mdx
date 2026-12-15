@@ -3,7 +3,17 @@ title: 'Lint rules'
 description: 'Configure built-in database rules and author typed lint plugins.'
 ---
 
+import { RuleDirectory } from '../../../src/components/rule-directory'
+
+Search by rule ID or description. Select a category and default severity to narrow the table. Open a rule for its configuration and examples.
+
+<RuleDirectory />
+
+## Configure a rule
+
 Use complete rule IDs under `lint.rules`. Each setting accepts `off`, `warn`, `error`, or a tuple such as `['error', { format: 'snake_case' }]`.
+
+The [conventions builder](./guides/conventions) uses built-in rule IDs and option schemas. Its manual entries are not rules. Keep custom plugins and runtime lint settings in your project config.
 
 ## Shared selectors
 
@@ -11,48 +21,15 @@ All built-in rule options accept `include`, `exclude`, and `kinds` selectors. In
 
 ## Recommended rules
 
-| Rule ID                                                        | Default             | Rationale                                    |
-| -------------------------------------------------------------- | ------------------- | -------------------------------------------- |
-| [`zenlev/naming/model-case`](./reference/rules/model-case)     | `error`, PascalCase | Follow ZenStack model conventions            |
-| [`zenlev/naming/field-case`](./reference/rules/field-case)     | `error`, camelCase  | Follow ZenStack field conventions            |
-| [`zenlev/naming/table-case`](./reference/rules/table-case)     | `error`, snake_case | Keep physical table names consistent         |
-| [`zenlev/naming/column-case`](./reference/rules/column-case)   | `error`, snake_case | Keep physical column names consistent        |
-| [`zenlev/keys/primary-name`](./reference/rules/primary-name)   | `error`, `id`       | Give single-column keys a predictable name   |
-| [`zenlev/keys/no-sequential`](./reference/rules/no-sequential) | `error`             | Prefer keys suitable for distributed writers |
-
-The sequential-key rule covers ZModel `autoincrement()`, PostgreSQL serial, identity, and recognized sequence defaults, MySQL `AUTO_INCREMENT`, and SQLite rowid aliases. SQLite `INTEGER PRIMARY KEY` can generate values without an `AUTOINCREMENT` keyword. `WITHOUT ROWID` and the inline `PRIMARY KEY DESC` exception have different behavior.
+The sequential-key rule covers ZModel `autoincrement()`, PostgreSQL serial, identity, and recognized sequence defaults, MySQL `AUTO_INCREMENT`, and SQLite `rowid` aliases. SQLite `INTEGER PRIMARY KEY` can generate values without an `AUTOINCREMENT` keyword. `WITHOUT ROWID` and the inline `PRIMARY KEY DESC` exception have different behavior.
 
 ## Application query rules
 
 Select application inputs with `lint.source`. These rules do not change migration SQL, configured SQL files, live audits, or write-plan enforcement.
 
-| Rule ID                                                                   | Default | Options                                                      |
-| ------------------------------------------------------------------------- | ------- | ------------------------------------------------------------ |
-| [`zenlev/queries/allowed-types`](./reference/rules/allowed-query-types)   | `error` | `allow: ['query-builder', 'query-api']`                      |
-| [`zenlev/queries/no-direct-kysely`](./reference/rules/no-direct-kysely)   | `error` | `mode: 'auto' \| 'zenstack' \| 'standalone'`, default `auto` |
-| [`zenlev/queries/no-raw`](./reference/rules/no-raw-queries)               | `error` | Shared selectors only                                        |
-| [`zenlev/queries/no-schema-changes`](./reference/rules/no-schema-changes) | `off`   | Shared selectors only                                        |
-
-The recommended preset enables the first three rules. Discovered migrations remain exempt, including when `lint.migrations: false`. Severity controls enablement; these rules do not add redundant Boolean options.
+The recommended preset enables allowed types, direct Kysely checks and raw SQL checks. Schema changes are opt-in. Discovered migrations remain exempt, including when `lint.migrations: false`. Severity controls enablement; these rules do not add redundant Boolean options.
 
 ## Opt-in rules
-
-| Rule ID                                                                 | Options                                                                                                                            |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [`zenlev/naming/identifier`](./reference/rules/identifier)              | `format`, `prefix`, `suffix`, `pattern`, `deny`, `reserved`, `maxLength`, `quoted`, `qualified`                                    |
-| [`zenlev/naming/table-number`](./reference/rules/table-number)          | `form: 'singular' \| 'plural' \| 'unchanged'`, `irregular`, `uncountable`                                                          |
-| [`zenlev/naming/join-table`](./reference/rules/join-table)              | `joins` entries with `table`, `left`, `right`, `template`, `order`, and `key`                                                      |
-| [`zenlev/naming/foreign-key`](./reference/rules/foreign-key)            | `template`, inflection overrides, `composite: 'skip' \| 'check'`                                                                   |
-| [`zenlev/naming/constraint`](./reference/rules/constraint)              | `template`, `templates` by kind, `separator`, inflection overrides, `explicit`                                                     |
-| [`zenlev/keys/primary-type`](./reference/rules/primary-type)            | Allowed `types` and default-generator patterns in `defaults`                                                                       |
-| [`zenlev/keys/foreign-key-index`](./reference/rules/foreign-key-index)  | Require a full index with the foreign key's leading column order                                                                   |
-| [`zenlev/constraints/required-check`](./reference/rules/required-check) | Required constraint name patterns in `names`                                                                                       |
-| [`zenlev/columns/required`](./reference/rules/required-columns)         | `columns` mapping names to `type`, `nullable`, and `default`                                                                       |
-| [`zenlev/columns/conventions`](./reference/rules/column-conventions)    | `types`, `prefixes`, `suffix`, `forbiddenSuffixes`, `allowedTypes`                                                                 |
-| [`zenlev/objects/restricted`](./reference/rules/restricted-objects)     | `kinds`, `actions`, `allow`, `languages`                                                                                           |
-| [`zenlev/objects/security`](./reference/rules/object-security)          | `security: 'invoker' \| 'definer'`, `trustedSearchPath`, `publicExecute`                                                           |
-| [`zenlev/postgres/rls`](./reference/rules/postgres-rls)                 | `tables`, `enabled`, `force`, `explicitUsing`, `explicitWriteCheck`, `noBroad`, `allowedRoles`, `roles`, `commands`, `defaultDeny` |
-| [`zenlev/zenstack/policies`](./reference/rules/zenstack-policies)       | `commands`, `postUpdate`, `noBroad`                                                                                                |
 
 Formats include `PascalCase`, `camelCase`, `snake_case`, `kebab-case`, and `UPPER_SNAKE_CASE`. Identifier limits use PostgreSQL UTF-8 bytes and MySQL character counts.
 

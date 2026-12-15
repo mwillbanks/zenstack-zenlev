@@ -3,14 +3,16 @@
   "pages": [
     "index",
     "quick-start",
+    "linting",
+    "conventions",
     "testing",
-    "agent-skills",
     "deployments",
     "namespaces",
     "migrations",
     "graph",
     "schema-changes",
-    "linting",
+    "comparison",
+    "agent-skills",
     "rollback-recovery",
     "baseline",
     "adoption"

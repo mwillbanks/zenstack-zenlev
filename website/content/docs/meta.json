@@ -1,4 +1,13 @@
 {
   "title": "Documentation",
-  "pages": ["index", "guides", "reference", "dialects", "dynamic-models", "releases"]
+  "pages": [
+    "index",
+    "quick-start",
+    "guides",
+    "testing",
+    "reference",
+    "dialects",
+    "dynamic-models",
+    "releases"
+  ]
 }

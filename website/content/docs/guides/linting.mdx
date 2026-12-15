@@ -15,9 +15,11 @@ The offline command reads ZModel, migration source, configured SQL files, and ap
 
 TypeScript configuration and lint rule plugins execute as trusted project code. Keep their module-level code free of external effects.
 
+Use [managed conventions](./guides/conventions) to generate a policy handbook and lint export from one manifest. Check artifact drift separately from lint diagnostics.
+
 ## Recommended configuration
 
-Zenlev applies the `recommended` preset automatically. It requires PascalCase model names, camelCase field names, snake_case physical tables and columns, and `id` for single-column primary keys. It rejects database-generated sequential primary key values.
+Zenlev applies the `recommended` preset automatically. It requires `PascalCase` model names, `camelCase` field names, `snake_case` physical tables and columns, and `id` for single-column primary keys. It rejects database-generated sequential primary key values.
 
 Zenlev parses and resolves ZModel with the installed `@zenstackhq/language` parser. It inspects the resolved AST before schema migration projection. Imports, inherited fields, relations, and physical mappings use ZenStack's own resolution.
 
@@ -30,7 +32,7 @@ model OrderLine {
 }
 ```
 
-The model and field names follow ZenStack conventions. The mapping attributes establish the physical snake_case names. Findings point to a mapping attribute when present, or to the declaration that needs one. Relation and computed fields receive logical naming checks. Physical column rules apply to stored fields.
+The model and field names follow ZenStack conventions. The mapping attributes establish the physical `snake_case` names. Findings point to a mapping attribute when present, or to the declaration that needs one. Relation and computed fields receive logical naming checks. Physical column rules apply to stored fields.
 
 UUIDs, CUIDs, and application-assigned keys remain valid. Plural table names, join shapes, UUID database types, timestamps, stored-object restrictions, and access policies are configurable.
 
@@ -178,7 +180,7 @@ Use an account with the metadata permissions needed for the selected schemas. Th
 
 | Evidence                                    | PostgreSQL                                                                           | MySQL                                       | SQLite                                                   |
 | ------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------- | -------------------------------------------------------- |
-| Tables, columns, keys, indexes, constraints | Catalog readers                                                                      | Information schema                          | Schema catalog and pragmas                               |
+| Tables, columns, keys, indexes, constraints | Catalog readers                                                                      | Information schema                          | Schema catalog and `PRAGMA` statements                   |
 | Stored objects                              | Routines, views, materialized views, triggers, event triggers, sequences, extensions | Routines, views, triggers, scheduled events | Persisted views and triggers                             |
 | Native RLS                                  | Table flags and policies                                                             | Capability unavailable                      | Capability unavailable                                   |
 | Authored quoting and explicit names         | Source evidence                                                                      | Source evidence                             | Source evidence                                          |

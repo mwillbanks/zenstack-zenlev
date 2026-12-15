@@ -28,7 +28,7 @@ function markedRegion(source: string, name: string): string {
 
 test('PostgreSQL docs example matches the testing guide fence', async () => {
   const guide = await readFile(
-    join(import.meta.dir, '../website/content/docs/guides/testing.mdx'),
+    join(import.meta.dir, '../website/content/docs/testing/postgresql.mdx'),
     'utf8',
   )
   const fence = fenceContaining(guide, 'PostgreSqlContainer')
@@ -38,7 +38,7 @@ test('PostgreSQL docs example matches the testing guide fence', async () => {
 
 test('MySQL memory docs example matches the testing guide fence', async () => {
   const guide = await readFile(
-    join(import.meta.dir, '../website/content/docs/guides/testing.mdx'),
+    join(import.meta.dir, '../website/content/docs/testing/mysql.mdx'),
     'utf8',
   )
   const fence = fenceContaining(guide, "from 'mysql-memory-server'")
@@ -48,7 +48,7 @@ test('MySQL memory docs example matches the testing guide fence', async () => {
 
 test('MySQL existing-server docs example matches the testing guide fence', async () => {
   const guide = await readFile(
-    join(import.meta.dir, '../website/content/docs/guides/testing.mdx'),
+    join(import.meta.dir, '../website/content/docs/testing/mysql.mdx'),
     'utf8',
   )
   const fence = fenceContaining(guide, 'provisionExistingMysql')

@@ -3,6 +3,36 @@ title: 'Programmatic API'
 description: 'Integrate the shared command service into deployment code.'
 ---
 
+## Check managed conventions
+
+```ts
+import { runConventions } from '@mwillbanks/zenstack-zenlev'
+
+const result = await runConventions({ command: 'check', cwd: process.cwd() })
+if (result.status === 'failed') {
+  process.exitCode = 1
+}
+```
+
+Use `generate` to render artifacts and `upgrade` to preview catalog changes. Pass `write: true` only to accept an upgrade. This API does not open a database connection or load the project config.
+
+For in-memory work, use the browser-safe conventions API. It does not read files or load project code.
+
+```ts
+import {
+  createManifest,
+  renderConventions,
+  type ManifestV1,
+} from '@mwillbanks/zenstack-zenlev/conventions'
+
+const manifest: ManifestV1 = createManifest()
+const { markdown, typescript } = renderConventions(manifest)
+```
+
+The same entry point exports `parseManifest`, `previewUpgrade`, `conventionCatalog`, `resolveSettings`, and `manifestSchema`. The package also exports `@mwillbanks/zenstack-zenlev/zenlev.conventions.v1.schema.json` for schema consumers.
+
+## Connect to the command service
+
 `createZenlev` loads project configuration and exposes the service used by both CLI aliases. Use it when deployment code needs structured plans, custom confirmation, or typed migration context.
 
 ```ts

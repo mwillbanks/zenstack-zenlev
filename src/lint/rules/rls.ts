@@ -1,15 +1,14 @@
+import { optionDefaults, ruleDefinitions } from './definitions'
 import type { LintNode, LintRule } from '../types'
 import {
   configuredRule,
   isTrue,
-  booleanValue,
   strings,
   matches,
   tableIdentity,
   selected,
   defineRule,
   report,
-  stringList,
 } from './shared'
 
 interface RlsState {
@@ -19,7 +18,7 @@ interface RlsState {
   policies: Map<string, LintNode>
 }
 
-const rls = defineRule('Check configured PostgreSQL native row security.', (context, config) => {
+const rls = defineRule((context, config) => {
   const states = new Map<string, RlsState>()
   for (const node of context.nodes) {
     if (
@@ -77,7 +76,7 @@ const rls = defineRule('Check configured PostgreSQL native row security.', (cont
       )
         return
       evaluated.add(key)
-      if (config.enabled !== false) {
+      if ((config.enabled ?? optionDefaults.rlsEnabled) !== false) {
         if (state.enabled === undefined) context.gap('RLS enabled state is unavailable.', anchor)
         else if (!state.enabled)
           report(context, anchor, 'Enable row-level security on ' + tableIdentity(anchor) + '.')
@@ -177,20 +176,5 @@ const nativeRls: LintRule = {
 }
 
 export const rlsRules = {
-  'postgres/rls': configuredRule(nativeRls, {
-    tables: stringList,
-    enabled: booleanValue,
-    force: booleanValue,
-    explicitWriteCheck: booleanValue,
-    explicitUsing: booleanValue,
-    noBroad: booleanValue,
-    allowedRoles: stringList,
-    defaultDeny: booleanValue,
-    roles: stringList,
-    commands: {
-      type: 'array',
-      uniqueItems: true,
-      items: { enum: ['select', 'insert', 'update', 'delete'] },
-    },
-  }),
+  'postgres/rls': configuredRule(nativeRls, ruleDefinitions['postgres/rls']),
 }

@@ -1,3 +1,4 @@
+import { ruleDefinitions } from './definitions'
 import {
   configuredRule,
   strings,
@@ -6,11 +7,9 @@ import {
   sameTable,
   defineTableRule,
   report,
-  stringList,
 } from './shared'
 
 const requiredCheck = defineTableRule(
-  'Require configured table CHECK constraints.',
   (context, config) => ({
     table(node) {
       if (!selected(node, config) || node.action === 'drop') return
@@ -37,5 +36,8 @@ const requiredCheck = defineTableRule(
 )
 
 export const constraintsRules = {
-  'constraints/required-check': configuredRule(requiredCheck, { names: stringList }),
+  'constraints/required-check': configuredRule(
+    requiredCheck,
+    ruleDefinitions['constraints/required-check'],
+  ),
 }

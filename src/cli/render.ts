@@ -1,5 +1,32 @@
+import type { ConventionsResult } from '../types'
 import { createApp } from '@mwillbanks/tuil'
 import { CellRendererBackend, encodeCellOutput, type CellFrame } from '@mwillbanks/tuil-cell'
+
+export function renderConventionsResult(result: ConventionsResult): string {
+  if (result.command === 'upgrade') {
+    const { fromCatalogVersion, toCatalogVersion, changes, blockers } = result.preview
+    return [
+      'Conventions catalog ' + fromCatalogVersion + ' → ' + toCatalogVersion,
+      ...changes.map(
+        ({ id, kind, before, after }) =>
+          kind +
+          ': ' +
+          id +
+          '  ' +
+          (before ? JSON.stringify(before.effective) : 'absent') +
+          ' → ' +
+          (after ? JSON.stringify(after.effective) : 'absent'),
+      ),
+      ...blockers.map(({ path, message }) => path + ': ' + message),
+      result.written ? 'Manifest updated: ' + result.manifestPath : 'Manifest unchanged.',
+      ...result.warnings,
+    ].join('\n')
+  }
+  return [
+    ...result.artifacts.map(({ path, state }) => state + ': ' + path),
+    ...result.warnings,
+  ].join('\n')
+}
 
 /** Render a single cell-backed result into terminal scrollback. */
 export async function renderTerminal(

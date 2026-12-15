@@ -7,6 +7,8 @@ Zenlev ships nine Agent Skills with its npm package. Each skill explains a migra
 
 Skills help an agent reason about the graph and database state. They do not grant permission to run migrations or replace your deployment controls.
 
+Use [linting and conventions](./guides/conventions) guidance first, then [testing](./guides/testing) and [deployment planning](./guides/deployments). Skills guide the work. They do not grant readiness or deployment approval.
+
 ## Install the pinned Intent CLI
 
 Zenlev requires Bun for its CLI and migrations. Intent also supports npm-based tooling. Install Zenlev and the pinned Intent development dependency using your project's package manager.
@@ -129,7 +131,7 @@ Exact skill permissions freeze names, not instructions. Updating Zenlev can chan
 
 Intent scans installed package files without importing dependency entry points, running their binaries, or invoking lifecycle scripts. Discovering a transitive dependency does not grant it permission: every source needs its own matching allowlist entry.
 
-Yarn Plug'n'Play is the documented exception: Intent loads the project's `.pnp.cjs` runtime to locate packages. It still does not execute discovered package entry points or lifecycle scripts. Consider that project runtime when reviewing your execution environment.
+Yarn `Plug'n'Play` is the documented exception: Intent loads the project's `.pnp.cjs` runtime to locate packages. It still does not execute discovered package entry points or lifecycle scripts. Consider that project runtime when reviewing your execution environment.
 
 Static discovery does not make skill instructions inherently trustworthy. Review the permitted content and preserve project authorization rules. Loading recovery guidance does not authorize releasing a lock or marking an interrupted attempt applied.
 

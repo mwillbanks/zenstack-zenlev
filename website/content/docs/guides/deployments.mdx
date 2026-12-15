@@ -15,16 +15,18 @@ Give these changes separate migration files. Assign namespaces to the groups you
 
 Suppose the application currently reads `email` and will move to `contact_email`. A safe release can use these changes.
 
-| Migration                    | Namespace    | Prerequisites                 | Readiness condition                                      |
-| ---------------------------- | ------------ | ----------------------------- | -------------------------------------------------------- |
-| Add nullable `contact_email` | `predeploy`  | Existing customer table       | Old application remains compatible                       |
-| Create its supporting index  | `predeploy`  | New column migration          | Review index cost and dialect restrictions               |
-| Backfill `contact_email`     | `deploy`     | New column migration          | Deployed application writes both columns                 |
-| Remove `email`               | `postdeploy` | Index and backfill migrations | Traffic uses the new column and old writers have stopped |
+| Migration                    | Namespace    | Prerequisites                 | Readiness condition                                               |
+| ---------------------------- | ------------ | ----------------------------- | ----------------------------------------------------------------- |
+| Add nullable `contact_email` | `predeploy`  | Existing customer table       | Old application remains compatible                                |
+| Create its supporting index  | `predeploy`  | New column migration          | Review index cost and dialect restrictions                        |
+| Backfill `contact_email`     | `deploy`     | New column migration          | Deployed application writes both columns                          |
+| Remove `email`               | `postdeploy` | Index and backfill migrations | No reader or writer uses the old column after the rollback window |
 
 <MigrationGraph />
 
 The graph captures database prerequisites. Pipeline checks enforce the application readiness conditions in the last column. Namespace spelling has no built-in release ordering.
+
+Use the <a href={import.meta.env.BASE_URL + 'tools/namespaces'}>namespace planner</a> to model these stages. Review exported TypeScript and operator instructions before use.
 
 ## Create the migration files
 
@@ -62,7 +64,7 @@ A pending prerequisite outside the selected scope blocks application. Apply the 
 
 ## Deploy compatible application code
 
-Deploy code that understands both columns and writes both values. Wait for the readiness check appropriate to your rollout.
+Keep reads on `email`. Deploy code that writes the same value to both columns through every web, worker, and batch path. Wait for old writers to drain before starting the backfill; an old writer can reintroduce a mismatch after a row is copied.
 
 Run the data migration when the application can maintain consistency during the backfill.
 
@@ -71,11 +73,13 @@ bun run zenlev --env staging migrate apply --namespace deploy --plan-only
 bun run zenlev --env staging migrate apply --namespace deploy
 ```
 
-Verify row counts and the application's read behavior. Switch reads to `contact_email` through your application release process.
+Make the backfill repeatable: update only rows whose target differs from the authoritative source. Use a null-safe comparison and avoid overwriting a newer concurrent write. Test batch interruption and restart on representative data.
+
+Measure missing rows and value mismatches, including nulls. Keep dual writes active while you switch reads to `contact_email`. During the rollback window, the old reader can still read `email`; verify that both columns remain current before rolling back. After retirement, an old binary is no longer a safe rollback path.
 
 ## Retire old storage after verification
 
-Confirm that old application instances and background workers have stopped using `email`. Decide whether the rollback window has closed.
+Close the old-binary rollback window before disabling dual writes. Switch every reader and writer to `contact_email` only, including the new dual writers. Verify that web instances, workers, scheduled jobs, and batch paths no longer read or write `email`. Drain any in-flight work using the old column before dropping it.
 
 ```sh
 bun run zenlev --env staging migrate apply --namespace postdeploy --plan-only
@@ -86,14 +90,20 @@ The cleanup migration's dependencies require the recorded backfill and index. Yo
 
 Repeat the reviewed sequence against production with `--env production`. Your factory must select its production connection. Each destination keeps its own applied history.
 
+## Test both histories when replacing the backfill
+
+Suppose preview already ran v1 and production has not. Create v2 with `--supersedes "$V1_ID"` and the required expansion dependency. Preview both destinations with `migrate tree` and `migrate apply --namespace deploy --plan-only`. Preview keeps its recorded v1 execution and plans pending v2. Production skips archived v1 and plans v2. Dependencies on v1 resolve to v2. Verify v2 against both starting states: supersession does not reverse v1's effects.
+
 ## Adjust the schedule while preserving dependencies
+
+Test locks, transaction support, and index creation on the target dialect with representative traffic and data size. Even an additive change can block traffic. Do not treat this sequence as a guarantee of zero downtime.
 
 Independent work can move between release checkpoints when application compatibility allows it.
 
-| Schedule                                | First      | Second                              | Third                               | Last                           |
-| --------------------------------------- | ---------- | ----------------------------------- | ----------------------------------- | ------------------------------ |
-| Build the index before deploying        | Add column | Build index                         | Deploy compatible code and backfill | Retire old column after checks |
-| Delay the index to a maintenance window | Add column | Deploy compatible code and backfill | Build index                         | Retire old column after checks |
+| Schedule                                | First      | Second                              | Third                               | Last                                                  |
+| --------------------------------------- | ---------- | ----------------------------------- | ----------------------------------- | ----------------------------------------------------- |
+| Build the index before deploying        | Add column | Build index                         | Deploy compatible code and backfill | Verify new-column-only access, then retire old column |
+| Delay the index to a maintenance window | Add column | Deploy compatible code and backfill | Build index                         | Verify new-column-only access, then retire old column |
 
 The second schedule requires the application to work acceptably while the index is pending. Use explicit IDs to preview the expansion on its own and to preview indexing in the later window. Set `EXPAND_ID` and `INDEX_ID` to the generated IDs.
 

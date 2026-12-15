@@ -10,6 +10,8 @@ metadata:
 
 # Lint database changes
 
+For managed conventions, edit the manifest and regenerate the handbook and lint export. Run both `zenlev conventions check` and `zenlev lint`. The first checks artifact drift; the second checks active project policy.
+
 1. Confirm the application directory, installed Zenlev version, configured inputs, and SQL dialect. Read the project's database conventions before changing rules.
 2. Install the matching optional parser peer for authored SQL text and SQLite catalog parsing of stored table definitions. SQLite catalog lint attempts to parse each stored table definition that exists, regardless of the configured rules. Without the SQLite parser, report parse coverage gaps and continue checks supported by available metadata, including PRAGMA results. If a table has no stored definition, only rule-specific facts that depend on it are unavailable. Supported Kysely schema builders and generated statement evidence use structured analysis and do not need a SQL parser peer. A SQLite catalog audit during `db push` still attempts to parse each stored table definition that exists.
 3. Run offline lint first. The default preset checks logical names, physical mappings, primary keys, and application queries selected by `lint.source`.

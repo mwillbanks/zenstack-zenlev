@@ -1,9 +1,12 @@
+import {
+  identifierPattern,
+  optionDefaults,
+  relationshipJoins,
+  ruleDefinitions,
+} from './definitions'
 import type { LintNode, LintRule } from '../types'
 import {
   configuredRule,
-  stringList,
-  stringValue,
-  booleanValue,
   strings,
   text,
   matches,
@@ -15,7 +18,7 @@ import {
   report,
   record,
 } from './shared'
-import { singular, plural, template, inflections, namingTemplate } from './inflection'
+import { singular, plural, template } from './inflection'
 
 const allocatedNaming = new Set([
   'zenlev/naming/table-case',
@@ -47,7 +50,7 @@ export function hasFormat(value: string, format: string): boolean {
 }
 
 export function tableNumberName(name: string, config: Record<string, unknown>): string {
-  const form = text(config.form, 'plural')
+  const form = text(config.form, optionDefaults.tableNumber)
   if (form === 'unchanged') return name
   if (!['singular', 'plural'].includes(form))
     throw new TypeError('form must be singular, plural, or unchanged')
@@ -57,7 +60,7 @@ export function tableNumberName(name: string, config: Record<string, unknown>): 
 
 export function foreignColumnNames(node: LintNode, config: Record<string, unknown>) {
   if (node.columns?.length === 1)
-    return [template(text(config.template, '{targetStem}_id'), node, config)]
+    return [template(text(config.template, optionDefaults.foreignTemplate), node, config)]
   if (config.composite === 'check' && node.columns?.length === node.targetColumns?.length)
     return node.targetColumns?.map((column) => singular(node.targetTable!, config) + '_' + column)
 }
@@ -68,7 +71,7 @@ export function constraintTemplate(node: LintNode, config: Record<string, unknow
 }
 
 function caseRule(kind: string, fallback: Format): LintRule {
-  return defineRule('Require the configured identifier case.', (context, config) => ({
+  return defineRule((context, config) => ({
     [kind](node) {
       if (
         node.constraintOnly ||
@@ -86,10 +89,10 @@ function caseRule(kind: string, fallback: Format): LintRule {
   }))
 }
 
-const identifier = defineRule('Configure physical identifier conventions.', (context, config) => {
+const identifier = defineRule((context, config) => {
   const denied = strings(config.deny)
   const reserved = strings(config.reserved)
-  const pattern = config.pattern === undefined ? undefined : new RegExp(text(config.pattern))
+  const pattern = identifierPattern(config.pattern === undefined ? undefined : text(config.pattern))
   return {
     '*': (node) => {
       if (
@@ -148,17 +151,17 @@ const identifier = defineRule('Configure physical identifier conventions.', (con
   }
 })
 
-const tableNumber = defineRule('Require configured table inflection.', (context, config) => ({
+const tableNumber = defineRule((context, config) => ({
   table(node) {
     if (node.constraintOnly || !selected(node, config) || node.action === 'drop') return
-    const form = text(config.form, 'plural')
+    const form = text(config.form, optionDefaults.tableNumber)
     const expected = tableNumberName(node.name, config)
     if (node.name !== expected)
       report(context, node, 'Use ' + form + ' table name ' + expected + '.')
   },
 }))
 
-const foreignName = defineRule('Configure foreign key column names.', (context, config) => ({
+const foreignName = defineRule((context, config) => ({
   'foreign-key'(node) {
     if (!selected(node, config) || node.action === 'drop') return
     if (!node.targetTable || !node.columns)
@@ -178,153 +181,101 @@ const foreignName = defineRule('Configure foreign key column names.', (context, 
   },
 }))
 
-const constraintName = defineRule(
-  'Configure constraint and index naming templates.',
-  (context, config) => ({
-    '*': (node) => {
-      if (
-        !['primary-key', 'foreign-key', 'index', 'unique', 'check', 'exclusion'].includes(
-          node.kind,
-        ) ||
-        !selected(node, config) ||
-        node.action === 'drop'
-      )
-        return
-      if (config.explicit !== undefined && typeof config.explicit !== 'boolean')
-        throw new TypeError('explicit must be boolean')
-      if (typeof config.explicit === 'boolean') {
-        const explicit =
-          node.explicit ??
-          ((node.origin === 'sql' || node.origin === 'migration') && node.generated !== undefined
-            ? !node.generated
-            : undefined)
-        if (explicit === undefined)
-          context.gap('Explicit constraint naming cannot be established from this evidence.', node)
-        else if (explicit !== config.explicit)
-          report(
-            context,
-            node,
-            config.explicit
-              ? 'Name the constraint or index explicitly.'
-              : 'Use the database-generated constraint name.',
-          )
-      }
-      const configured = record(config.templates)[node.kind] ?? config.template
-      if (configured === undefined) return
-      if (!node.name || node.nameKnown === false)
-        return context.gap('The final generated name is unavailable.', node)
-      if (
-        node.columnsKnown === false &&
-        typeof configured === 'string' &&
-        configured.includes('{columns}')
-      )
-        return context.gap(
-          'Index columns are incomplete, so the expected name cannot be established.',
+const constraintName = defineRule((context, config) => ({
+  '*': (node) => {
+    if (
+      !['primary-key', 'foreign-key', 'index', 'unique', 'check', 'exclusion'].includes(
+        node.kind,
+      ) ||
+      !selected(node, config) ||
+      node.action === 'drop'
+    )
+      return
+    if (config.explicit !== undefined && typeof config.explicit !== 'boolean')
+      throw new TypeError('explicit must be boolean')
+    if (typeof config.explicit === 'boolean') {
+      const explicit =
+        node.explicit ??
+        ((node.origin === 'sql' || node.origin === 'migration') && node.generated !== undefined
+          ? !node.generated
+          : undefined)
+      if (explicit === undefined)
+        context.gap('Explicit constraint naming cannot be established from this evidence.', node)
+      else if (explicit !== config.explicit)
+        report(
+          context,
           node,
+          config.explicit
+            ? 'Name the constraint or index explicitly.'
+            : 'Use the database-generated constraint name.',
         )
-      const expected = constraintTemplate(node, config)
+    }
+    const configured = record(config.templates)[node.kind] ?? config.template
+    if (configured === undefined) return
+    if (!node.name || node.nameKnown === false)
+      return context.gap('The final generated name is unavailable.', node)
+    if (
+      node.columnsKnown === false &&
+      typeof configured === 'string' &&
+      configured.includes('{columns}')
+    )
+      return context.gap(
+        'Index columns are incomplete, so the expected name cannot be established.',
+        node,
+      )
+    const expected = constraintTemplate(node, config)
+    if (node.name !== expected)
+      report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
+  },
+}))
+
+const joinTable = defineTableRule((context, config) => ({
+  table(node) {
+    if (!selected(node, config) || node.action === 'drop') return
+    for (const raw of relationshipJoins(config.joins)) {
+      const join = record(raw)
+      if (!matches(tableIdentity(node), text(join.table))) continue
+      const sides = [text(join.left), text(join.right)]
+      if ((join.order ?? optionDefaults.joinOrder) === 'lexical') sides.sort()
+      const expected = text(join.template, optionDefaults.joinTemplate)
+        .replaceAll('{left}', sides[0]!)
+        .replaceAll('{right}', sides[1]!)
       if (node.name !== expected)
-        report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
-    },
-  }),
-)
-
-const joinTable = defineTableRule(
-  'Configure explicitly selected relationship tables.',
-  (context, config) => ({
-    table(node) {
-      if (!selected(node, config) || node.action === 'drop') return
-      if (!Array.isArray(config.joins))
-        throw new TypeError('joins must contain explicit relationship table definitions')
-      for (const raw of config.joins) {
-        const join = record(raw)
-        if (!matches(tableIdentity(node), text(join.table))) continue
-        const sides = [text(join.left), text(join.right)]
-        if (join.order === 'lexical') sides.sort()
-        const expected = text(join.template, '{left}_{right}')
-          .replaceAll('{left}', sides[0]!)
-          .replaceAll('{right}', sides[1]!)
-        if (node.name !== expected)
-          report(context, node, 'Name this relationship table ' + expected + '.')
-        const keys = context.nodes.filter(
-          (candidate) =>
-            candidate.kind === 'primary-key' &&
-            sameTable(candidate, node) &&
-            candidate.action !== 'drop',
-        )
-        if (join.key === 'surrogate' && !keys.some((key) => key.columns?.length === 1))
-          report(
-            context,
-            node,
-            'Give the relationship table a single-column surrogate primary key.',
-          )
-        if (join.key === 'composite' && !keys.some((key) => (key.columns?.length ?? 0) > 1))
-          report(context, node, 'Give the relationship table a composite primary key.')
-      }
-    },
-  }),
-)
-
-const formatValue = {
-  enum: ['PascalCase', 'camelCase', 'snake_case', 'kebab-case', 'UPPER_SNAKE_CASE'],
-}
+        report(context, node, 'Name this relationship table ' + expected + '.')
+      const keys = context.nodes.filter(
+        (candidate) =>
+          candidate.kind === 'primary-key' &&
+          sameTable(candidate, node) &&
+          candidate.action !== 'drop',
+      )
+      if (join.key === 'surrogate' && !keys.some((key) => key.columns?.length === 1))
+        report(context, node, 'Give the relationship table a single-column surrogate primary key.')
+      if (join.key === 'composite' && !keys.some((key) => (key.columns?.length ?? 0) > 1))
+        report(context, node, 'Give the relationship table a composite primary key.')
+    }
+  },
+}))
 
 export const namingRules = {
-  'naming/model-case': configuredRule(caseRule('model', 'PascalCase'), { format: formatValue }),
-  'naming/field-case': configuredRule(caseRule('field', 'camelCase'), { format: formatValue }),
-  'naming/table-case': configuredRule(caseRule('table', 'snake_case'), { format: formatValue }),
-  'naming/column-case': configuredRule(caseRule('column', 'snake_case'), { format: formatValue }),
-  'naming/identifier': configuredRule(identifier, {
-    format: formatValue,
-    prefix: stringValue,
-    suffix: stringValue,
-    pattern: stringValue,
-    deny: stringList,
-    reserved: stringList,
-    maxLength: { type: 'integer', minimum: 1 },
-    quoted: booleanValue,
-    qualified: booleanValue,
-  }),
-  'naming/table-number': configuredRule(tableNumber, {
-    ...inflections,
-    form: { enum: ['singular', 'plural', 'unchanged'] },
-  }),
-  'naming/join-table': configuredRule(joinTable, {
-    joins: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['table', 'left', 'right'],
-        additionalProperties: false,
-        properties: {
-          table: stringValue,
-          left: stringValue,
-          right: stringValue,
-          template: stringValue,
-          order: { enum: ['declared', 'lexical'] },
-          key: { enum: ['surrogate', 'composite'] },
-        },
-      },
-    },
-  }),
-  'naming/foreign-key': configuredRule(foreignName, {
-    ...namingTemplate,
-    composite: { enum: ['skip', 'check'] },
-  }),
-  'naming/constraint': configuredRule(constraintName, {
-    ...namingTemplate,
-    explicit: booleanValue,
-    templates: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        'primary-key': stringValue,
-        'foreign-key': stringValue,
-        index: stringValue,
-        unique: stringValue,
-        check: stringValue,
-        exclusion: stringValue,
-      },
-    },
-  }),
+  'naming/model-case': configuredRule(
+    caseRule('model', optionDefaults.modelCase),
+    ruleDefinitions['naming/model-case'],
+  ),
+  'naming/field-case': configuredRule(
+    caseRule('field', optionDefaults.fieldCase),
+    ruleDefinitions['naming/field-case'],
+  ),
+  'naming/table-case': configuredRule(
+    caseRule('table', optionDefaults.physicalCase),
+    ruleDefinitions['naming/table-case'],
+  ),
+  'naming/column-case': configuredRule(
+    caseRule('column', optionDefaults.physicalCase),
+    ruleDefinitions['naming/column-case'],
+  ),
+  'naming/identifier': configuredRule(identifier, ruleDefinitions['naming/identifier']),
+  'naming/table-number': configuredRule(tableNumber, ruleDefinitions['naming/table-number']),
+  'naming/join-table': configuredRule(joinTable, ruleDefinitions['naming/join-table']),
+  'naming/foreign-key': configuredRule(foreignName, ruleDefinitions['naming/foreign-key']),
+  'naming/constraint': configuredRule(constraintName, ruleDefinitions['naming/constraint']),
 }

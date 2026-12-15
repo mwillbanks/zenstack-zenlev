@@ -1,7 +1,7 @@
 {
   "name": "@mwillbanks/zenstack-zenlev",
   "version": "0.5.1",
-  "description": "A Bun-native migration system for ZenStack V3 with a reusable Kysely migration engine.",
+  "description": "Database engineering toolkit for ZenStack V3: linting, testing, TypeScript migrations, Agent Skills and dynamic models. Lint and migrate with standalone Kysely.",
   "type": "module",
   "packageManager": "bun@1.4.5",
   "license": "MIT",
@@ -29,6 +29,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./conventions": {
+      "types": "./dist/conventions/index.d.ts",
+      "import": "./dist/conventions.js"
+    },
+    "./zenlev.conventions.v1.schema.json": "./dist/zenlev.conventions.v1.schema.json",
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
@@ -144,8 +149,17 @@
   },
   "keywords": [
     "bun",
+    "agent-skills",
     "database",
+    "database-migrations",
+    "dynamic-models",
     "kysely",
+    "linting",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "testing",
+    "typescript",
     "migrations",
     "tanstack-intent",
     "zenstack",

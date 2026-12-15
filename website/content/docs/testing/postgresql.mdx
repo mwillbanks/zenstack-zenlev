@@ -1,0 +1,102 @@
+---
+title: 'Policies and PostgreSQL RLS'
+description: 'Separate ZenStack access checks from native PostgreSQL role and row visibility tests.'
+---
+
+## Test two identities against the same data
+
+Use the application's generated client, policy plugin, and auth context when testing ZenStack access policies. Assert both allowed and denied operations against the database backend.
+
+ZenStack policies and PostgreSQL RLS are separate boundaries. To test native PostgreSQL RLS, create explicit test roles and switch to a non-bypass role. PGlite starts with a superuser; RLS assertions using that default role do not prove runtime-role restrictions. Register PGlite extensions explicitly, and use a native server for features the WASM build does not support.
+
+1. Seed a record for each of two workspaces through an authorized setup client. Record both IDs.
+2. Construct the normal application client with its policy plugin and computed fields. Set the authenticated user with the same context builder as production.
+3. Query both IDs as the first user. Require the owned record and exclude the other. Repeat with the second user. An empty result for both users does not prove isolation.
+4. Attempt a forbidden update. Read through the setup client afterward and verify that the stored value did not change.
+
+## Run the database role check
+
+Install `@testcontainers/postgresql`, `pg` and `@types/pg` as development dependencies. Use the [client factory](./testing/database) with your own generated schema. This example assumes a policy that hides the fixture from the application role. Keep the assertion client free of ORM filtering for this database-only check.
+
+Use a disposable PostgreSQL container to exercise native RLS. The migrations should enable RLS and grant table access to `zenlev_app`; the test administrator owns the setup and the application role does not bypass policies. The role is cluster-wide; this example creates it inside a disposable container, whose disposal removes it. For a shared server, provision and dispose the role through that server's lifecycle. Testcontainers requires Docker.
+
+```ts
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { PostgreSqlContainer } from '@testcontainers/postgresql'
+import { Pool } from 'pg'
+import { CompiledQuery, PostgresDialect, sql } from 'kysely'
+import { createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+import { schema } from '../generated/schema'
+import { createOwnedApplicationClient } from '../src/database'
+
+const pendingDisposals = new Set<() => Promise<void>>()
+
+const suite = await createZenStackTestSuite({
+  backend: 'postgresql',
+  provision: async () => {
+    const container = await new PostgreSqlContainer('postgres:16-alpine')
+      .withDatabase('zenlev_test')
+      .start()
+    const disposeTarget = async () => {
+      await container.stop()
+      pendingDisposals.delete(disposeTarget)
+    }
+    pendingDisposals.add(disposeTarget)
+    const pool = new Pool({
+      connectionString: container.getConnectionUri(),
+      options: '-c search_path=public',
+    })
+    return {
+      dialect: new PostgresDialect({ pool }),
+      release: () => pool.end(),
+      disposeTarget,
+    }
+  },
+  schema,
+  bootstrap: { mode: 'migrations', config: { cwd: import.meta.dir, migrationsDir: 'migrations' } },
+  beforeBootstrap: async (db) => {
+    await sql`CREATE ROLE zenlev_app NOLOGIN NOSUPERUSER NOBYPASSRLS`.execute(db)
+  },
+  createClient: ({ schema, dialect, purpose }) =>
+    createOwnedApplicationClient({ schema, dialect, purpose }),
+})
+let database: Awaited<ReturnType<typeof suite.open>>
+
+beforeAll(async () => {
+  database = await suite.open()
+})
+
+afterAll(async () => {
+  try {
+    await suite.close()
+  } finally {
+    await Promise.all([...pendingDisposals].map((dispose) => dispose()))
+  }
+})
+
+test('enforces native RLS as the application role', async () => {
+  await database!.client.user.create({ data: { id: 'rls-user', email: 'rls@example.test' } })
+  expect(await database!.client.user.findUnique({ where: { id: 'rls-user' } })).toMatchObject({
+    id: 'rls-user',
+  })
+  const visible = await database!.withRollback(async (client) => {
+    await client.$qb
+      .getExecutor()
+      .provideConnection((connection) =>
+        connection.executeQuery(CompiledQuery.raw('SET LOCAL ROLE zenlev_app')),
+      )
+    return client.user.findMany()
+  })
+  expect(visible).toEqual([])
+})
+```
+
+Keep `disposeTarget` an `async` wrapper around `container.stop()` rather than returning it directly, so its return type stays `Promise<void>`.
+
+The native PostgreSQL target must set an explicit application `search_path`. The example uses `public`; without it, a login role's same-named schema can resolve after Zenlev creates its default `zenlev` ledger schema. See the [PostgreSQL Testcontainers module](https://node.testcontainers.org/modules/postgresql/).
+
+## Diagnose an unexpected result
+
+A permission error and a filtered row are different outcomes. Check grants before changing a policy. Keep `SET LOCAL ROLE` and queries on the same transaction. Recheck the original role outside the callback before reusing a connection. Run driver, locking and concurrent-session assertions on native PostgreSQL.
+
+[Choose another testing task](./guides/testing)

@@ -1,0 +1,78 @@
+---
+title: 'First database test'
+description: 'Create a ZenStack client on a test dialect, seed a record and verify isolation with Bun.'
+---
+
+## Prepare the model
+
+Use a ZenStack V3 project with a PostgreSQL data source and this model. Regenerate the schema after changing ZModel.
+
+```prisma
+model User {
+  id    String @id
+  email String @unique
+}
+```
+
+```sh
+bun add -d @mwillbanks/zenstack-zenlev @electric-sql/pglite
+```
+
+## Open two independent databases
+
+Save `user.test.ts` next to `schema.zmodel`. Adjust the generated import. For an SQLite project, use `backend: 'sqlite'` and omit `snapshot`. The backend must match the generated provider.
+
+```ts
+import { afterAll, expect, test } from 'bun:test'
+import { ZenStackClient } from '@zenstackhq/orm'
+import { createZenStackTestSuite } from '@mwillbanks/zenstack-zenlev/testing'
+import { schema } from './generated/schema'
+
+const suite = await createZenStackTestSuite({
+  backend: 'pglite',
+  snapshot: true,
+  schema,
+  bootstrap: { mode: 'schema', cwd: import.meta.dir, zmodel: 'schema.zmodel' },
+  createClient({ schema, dialect }) {
+    const client = new ZenStackClient(schema, { dialect })
+    return { client, dispose: () => client.$disconnect() }
+  },
+  async seed(client) {
+    await client.user.create({ data: { id: 'u1', email: 'initial@example.test' } })
+  },
+})
+
+afterAll(() => suite.close())
+
+test('a write stays in its own database', async () => {
+  const where = { id: 'u1' }
+  const first = await suite.open()
+  try {
+    await first.client.user.update({ where, data: { email: 'updated@example.test' } })
+    expect(await first.client.user.findUnique({ where })).toMatchObject({
+      email: 'updated@example.test',
+    })
+  } finally {
+    await first.close()
+  }
+
+  const second = await suite.open()
+  try {
+    expect(await second.client.user.findUnique({ where })).toMatchObject({
+      email: 'initial@example.test',
+    })
+  } finally {
+    await second.close()
+  }
+})
+```
+
+## Verify the result
+
+Run `bun test user.test.ts`. The first read must see the update. The second must see the seed. Checking both prevents a failed write from looking like successful isolation.
+
+This minimal client does not install access policies. For application tests, supply the normal plugins, computed fields and client options. Always use the supplied dialect instead of reading the application connection string.
+
+[Choose how to build the schema](./testing/bootstrap) or [test a rollback](./testing/isolation).
+
+[Choose another testing task](./guides/testing)

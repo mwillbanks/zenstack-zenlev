@@ -10,6 +10,8 @@ metadata:
 
 # Set up the configured destination
 
+Adopt conventions or testing without switching migration ledgers. Import generated lint settings into existing configuration; keep client construction and plugins under project ownership.
+
 1. Inspect the installed package version, Bun runtime, project schema, and existing database factory. Reuse the configured connection.
 2. Choose exactly one connection source: `client`, `createClient`, or `adapter`. Use `defineConfig` in `zenlev.config.ts`.
 3. A supplied ZenStack client is borrowed. A factory receives `{ name, cwd }` and returns `{ client, dispose }`. Return an explicit disposer for factory-owned resources.

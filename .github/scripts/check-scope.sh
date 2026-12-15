@@ -41,10 +41,14 @@ git diff --no-renames --name-only -z "$base" "$head" -- | {
         package=true ;;
       website/content/docs/guides/_skills/*)
         skills=true ;;
-      website/content/docs/guides/testing.mdx)
+      website/content/docs/guides/testing.mdx|website/content/docs/testing/*|website/content/docs/reference/rules/*|website/content/docs/reference/lint-rules.mdx|website/src/lib/rule-directory.ts|src/*)
         package=true
         website=true ;;
-      scripts/skills.ts|test/skills.test.ts|package.json|bun.lock|.gitignore)
+      package.json|bun.lock)
+        skills=true
+        website=true
+        package=true ;;
+      scripts/skills.ts|test/skills.test.ts|.gitignore)
         skills=true
         package=true ;;
       .github/ISSUE_TEMPLATE/*|.github/scripts/lint-issue-templates.ts)
@@ -62,7 +66,7 @@ git diff --no-renames --name-only -z "$base" "$head" -- | {
         package=true ;;
       .github/workflows/*|.github/dependabot.yml|LICENSE|logo.svg|release-please-config.json)
         ;;
-      src/*|test/*|scripts/*)
+      test/*|scripts/*)
         package=true ;;
       *.md)
         markdown=true ;;

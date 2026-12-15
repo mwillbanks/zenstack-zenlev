@@ -10,6 +10,8 @@ metadata:
 
 # Test ZenStack code from its schema
 
+Test old readers, compatible dual writers, parity, new readers, and rollback before retiring a field. Exercise a replacement backfill both with and without the archived version's effects.
+
 Use the generated ZenStack schema as the source of truth. Choose the cheapest test surface that proves the behavior. Do not copy application table definitions into test fixtures.
 
 ## Choose the test mode

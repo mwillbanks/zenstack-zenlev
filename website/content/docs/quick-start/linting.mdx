@@ -1,0 +1,29 @@
+---
+title: 'Quick start: Linting'
+description: 'Check application queries for raw SQL without connecting to a database.'
+---
+
+[Install Zenlev](./guides/quick-start#install) if it is not already in your project.
+
+Check application queries without connecting to a database. In `zenlev.config.ts`, select your source files and enable a rule:
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    source: ['src/**/*.ts'],
+    rules: { 'zenlev/queries/no-raw': 'error' },
+  },
+})
+```
+
+## Run the check
+
+```sh
+bun run zenlev lint
+```
+
+A raw SQL query using Kysely’s `sql` template in a selected file produces a diagnostic. Zenlev reads source without running the query. For a [standalone Kysely project](./guides/linting#configure-a-standalone-kysely-project), also set `lint.zmodel` to `false` and specify `lint.dialect`.
+
+[Configure naming, keys and access policies](./guides/linting) or [generate a conventions handbook](./guides/conventions).

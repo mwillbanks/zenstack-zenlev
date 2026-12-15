@@ -1,0 +1,31 @@
+---
+title: 'Quick start: Testing'
+description: 'Test a missing-user fallback with a typed ZenStack mock and Bun.'
+---
+
+[Install Zenlev](./guides/quick-start#install) if it is not already in your project.
+
+Test an application decision without a database. This example assumes a generated ZenStack schema with a `User` model, a string `id` and a `name` field. Save it as `user.test.ts` and adjust the schema import.
+
+```ts
+import { expect, test } from 'bun:test'
+import { createZenStackMock } from '@mwillbanks/zenstack-zenlev/testing'
+import { schema } from './generated/schema'
+
+test('shows a guest label for a missing user', async () => {
+  const mock = createZenStackMock({ schema })
+  const args = { where: { id: 'user-1' }, select: { name: true } } as const
+  mock.when('user', 'findUnique').forArgs(args).returns(null)
+
+  const user = await mock.client.user.findUnique(args)
+  expect(user?.name ?? 'Guest').toBe('Guest')
+})
+```
+
+## Run the test
+
+```sh
+bun test user.test.ts
+```
+
+The test exercises the fallback, not SQL or access policies. [Use an isolated database](./guides/testing) to verify those behaviors.

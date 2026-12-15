@@ -1,6 +1,7 @@
 import pluralize from 'pluralize'
+import { optionDefaults } from './definitions'
 import type { LintNode } from '../types'
-import { record, strings, text, stringValue, stringList, type Options } from './shared'
+import { record, strings, text, type Options } from './shared'
 
 export function singular(value: string, config: Options): string {
   const irregular = record(config.irregular)
@@ -33,10 +34,12 @@ export function template(value: string, node: LintNode, config: Options): string
     schema: node.schema ?? '',
     table,
     tableStem: singular(table, config),
-    columns: (node.columns ?? []).join(text(config.separator, '_')),
+    columns: (node.columns ?? []).join(text(config.separator, optionDefaults.separator)),
     target: node.targetTable ?? '',
     targetStem: singular(node.targetTable ?? '', config),
-    targetColumns: (node.targetColumns ?? []).join(text(config.separator, '_')),
+    targetColumns: (node.targetColumns ?? []).join(
+      text(config.separator, optionDefaults.separator),
+    ),
     kind: node.kind,
   }
   return value.replace(/\{([A-Za-z]+)\}/g, (_, key: string) => {
@@ -44,9 +47,3 @@ export function template(value: string, node: LintNode, config: Options): string
     return variables[key]!
   })
 }
-
-export const inflections = {
-  irregular: { type: 'object', additionalProperties: stringValue },
-  uncountable: stringList,
-}
-export const namingTemplate = { ...inflections, template: stringValue, separator: stringValue }

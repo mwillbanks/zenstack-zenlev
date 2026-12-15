@@ -1,0 +1,45 @@
+---
+title: 'Typed mocks'
+description: 'Test a missing record, assert the query arguments and decide when to use a database.'
+---
+
+## Test an application decision
+
+Start with the [missing-user test](./quick-start/testing). Move the decision into a function that accepts a client. Importing a database singleton inside that function would bypass your mock.
+
+`createZenStackMock({ schema })` exposes generated delegates and operations with their schema-derived call types. Script return values, failures, and handlers. Unconfigured operations fail loudly. Use `forArgs` as a compile-time witness for a selection-specific return type; it does not match arguments at runtime.
+
+```ts
+import { expect } from 'bun:test'
+import { createZenStackMock } from '@mwillbanks/zenstack-zenlev/testing'
+import { schema } from '../generated/schema'
+
+const mock = createZenStackMock({ schema })
+
+async function loadUserLabel(client: typeof mock.client, id: string) {
+  const user = await client.user.findUnique({ where: { id }, select: { name: true } })
+  return user?.name ?? 'Guest'
+}
+
+mock
+  .when('user', 'findUnique')
+  .forArgs({ where: { id: 'user-1' }, select: { name: true } })
+  .returns({ name: 'Avery' })
+
+expect(await loadUserLabel(mock.client, 'user-1')).toBe('Avery')
+expect(mock.calls('user', 'findUnique')).toEqual([
+  { args: { where: { id: 'user-1' }, select: { name: true } } },
+])
+```
+
+## Catch an incorrect query
+
+Change the ID in the function under test. The script can still return Avery. The call assertion should fail. Restore the correct ID and run the test again.
+
+- Use `.forArgs()` to type the selected result, not as a runtime filter.
+- Script a missing row with `.returns(null)` for a nullable operation.
+- If the question is “Can this user see the row?”, [test policies against a database](./testing/postgresql).
+
+Mock transactions are explicit callback stubs. They share scripted operations but provide no atomicity or rollback. Call `mock.enableTransaction()` before using `$transaction` callback stubs, and read recorded history with `mock.calls(delegate, operation)`. Reset scripts and call history between tests, or create one mock per test. Do not use the mock to assert policy, query filtering, relational behavior, database defaults, or persistence.
+
+[Choose another testing task](./guides/testing)
