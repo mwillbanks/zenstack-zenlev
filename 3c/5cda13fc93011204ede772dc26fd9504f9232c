@@ -1,0 +1,70 @@
+src/lint/source/statement.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 5-36,128-140,259-273
+package.json
+  s_5aa68c294018f3::t_b3895ef4eda1e3 3
+test/lint/project.test.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 834-853
+src/lint/types.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 50
+src/lint/indexes.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 37-55,59,75-76
+src/lint/rules/naming.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 76-82,99,156
+src/lint/rules/keys.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 73-91,93-101,103-106
+src/lint/rules/shared.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 96-109,120,132,178,191
+website/content/docs/releases/0.5.1.mdx
+  s_5aa68c294018f3::t_b3895ef4eda1e3 1-9
+test/integration/dynamic-models.test.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 2211,2243,2262,2327,2371,2416,2487,2517
+src/lint/rules/constraints.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 12-36
+website/content/docs/releases/index.mdx
+  s_5aa68c294018f3::t_b3895ef4eda1e3 6
+website/content/docs/releases/meta.json
+  s_5aa68c294018f3::t_b3895ef4eda1e3 1-4
+test/lint/indexes.test.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 32-48,75-93
+  s_5aa68c294018f3::t_87af2e46aad069 94
+website/content/docs/guides/linting.mdx
+  s_5aa68c294018f3::t_b3895ef4eda1e3 259-260
+src/lint/rules/rls.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 24-29
+src/lint/zmodel.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 142-145,150-159,168,237
+src/lint/project.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 5,9,60-109,122-123
+test/lint/constraint-delta.test.ts
+  s_5aa68c294018f3::t_b3895ef4eda1e3 1-344
+.release-please-manifest.json
+  s_5aa68c294018f3::t_b3895ef4eda1e3 2
+.vale/styles/config/vocabularies/Zenlev/accept.txt
+  s_3271c896bb59c1::t_df4bc1c3b11d8d 7-8
+website/content/docs/guides/_skills/zenlev-linting/SKILL.md
+  s_5aa68c294018f3::t_1825f0948fe7bb 39-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3c5cda13fc93011204ede772dc26fd9504f9232c",
+  "prompts": {},
+  "sessions": {
+    "s_3271c896bb59c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b28-5744-70c1-a1b3-d633e96f0990",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_5aa68c294018f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b33-edb6-7b00-a789-3c78476af9a6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
