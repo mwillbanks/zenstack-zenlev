@@ -1,0 +1,25 @@
+.github/scripts/check-scope.sh
+  s_5aa68c294018f3::t_f40d0f05d65035 44,47-51,69
+.github/workflows/ci.yml
+  s_5aa68c294018f3::t_97e06888f6153d 208-210
+.github/workflows/docs.yml
+  s_5aa68c294018f3::t_06474e6afa58fe 8-10,37-39
+website/scripts/verify-build.ts
+  s_5aa68c294018f3::t_2a4300a0ec95be 146-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c7ce99e82c08a329d41c441dab6b260547b27edf",
+  "prompts": {},
+  "sessions": {
+    "s_5aa68c294018f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b33-edb6-7b00-a789-3c78476af9a6",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
