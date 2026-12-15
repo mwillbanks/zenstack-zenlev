@@ -21,7 +21,12 @@ interface RlsState {
 const rls = defineRule((context, config) => {
   const states = new Map<string, RlsState>()
   for (const node of context.nodes) {
-    if (node.dialect !== 'postgresql' || !['table', 'policy', 'rls'].includes(node.kind)) continue
+    if (
+      node.dialect !== 'postgresql' ||
+      node.constraintOnly ||
+      !['table', 'policy', 'rls'].includes(node.kind)
+    )
+      continue
     const key = tableIdentity(node)
     let state = states.get(key)
     if (!state) {

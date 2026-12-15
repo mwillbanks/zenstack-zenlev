@@ -10,9 +10,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 
+## [0.5.1] - 2026-12-11
+
 ### Fixed
 
 - Keep ZModel and application lint fingerprints stable when unrelated declarations or queries change. Existing exact exceptions can still match their original source.
+- Analyze supported PostgreSQL constraint-only ALTER statements as changes to existing tables. Reuse index evidence and keep missing catalog facts separate from proven violations.
 
 ## [0.5.0] - 2026-12-11
 

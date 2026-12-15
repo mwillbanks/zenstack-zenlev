@@ -70,35 +70,40 @@ const primaryType = defineRule((context, config) => ({
   },
 }))
 
-const foreignIndex = defineTableRule((context, config) => ({
-  table(table) {
-    const related = context.nodes.filter((node) => sameTable(node, table))
-    for (const node of related) {
-      if (node.kind !== 'foreign-key' || !selected(node, config)) continue
-      if (!node.columns?.length) {
-        context.gap('Foreign key column order is unavailable.', node)
-        continue
-      }
-      const covered = related.some(
-        (candidate) =>
-          ['index', 'unique', 'primary-key'].includes(candidate.kind) &&
-          candidate.partial !== true &&
-          node.columns!.every(
-            (column, index) =>
-              candidate.columns?.[index] !== undefined &&
-              sameColumn(candidate, candidate.columns[index], column),
-          ),
-      )
-      if (!covered) {
-        report(
-          context,
-          { ...node, source: node.source ?? table.source },
-          'Add an index beginning with ' + node.columns.join(', ') + '.',
+const foreignIndex = defineTableRule(
+  (context, config) => ({
+    table(table) {
+      const related = context.nodes.filter((node) => sameTable(node, table))
+      for (const node of related) {
+        if (node.kind !== 'foreign-key' || !selected(node, config)) continue
+        if (!node.columns?.length) {
+          context.gap('Foreign key column order is unavailable.', node)
+          continue
+        }
+        const covered = related.some(
+          (candidate) =>
+            ['index', 'unique', 'primary-key'].includes(candidate.kind) &&
+            candidate.partial !== true &&
+            node.columns!.every(
+              (column, index) =>
+                candidate.columns?.[index] !== undefined &&
+                sameColumn(candidate, candidate.columns[index], column),
+            ),
         )
+        if (!covered && table.constraintOnly) {
+          context.gap('Foreign key index coverage requires the existing table indexes.', node)
+        } else if (!covered) {
+          report(
+            context,
+            { ...node, source: node.source ?? table.source },
+            'Add an index beginning with ' + node.columns.join(', ') + '.',
+          )
+        }
       }
-    }
-  },
-}))
+    },
+  }),
+  true,
+)
 
 export const keysRules = {
   'keys/primary-name': configuredRule(primaryName, ruleDefinitions['keys/primary-name']),
