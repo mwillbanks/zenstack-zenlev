@@ -1,0 +1,295 @@
+website/src/components/rollout/editor.tsx
+  s_5aa68c294018f3::t_87e59a3384bbab 13-148,164,166
+  s_3271c896bb59c1::t_36de59ff9000d3 1-12,149-163,165,167-783
+scripts/pack-check.ts
+  s_5aa68c294018f3::t_3f12458ff1ebb2 285,290-312
+  s_3271c896bb59c1::t_c93cb08806ad0f 6-7,136-138,224-253,255-284,286-289,313-323,326,328-333,575
+test/migrate/rollout-editor.test.ts
+  s_5aa68c294018f3::t_89ccba7aa2adac 1-65,67-85,105,125
+  s_5aa68c294018f3::t_f57f060d232b9a 66,86-104,106-124
+test/website/discovery.test.ts
+  s_5aa68c294018f3::t_5c0b234c34a78f 5-8,45
+  s_3271c896bb59c1::t_cba63440e057ef 1-4,9-44,46-48
+website/src/components/rollout/state.ts
+  s_5aa68c294018f3::t_9984ad7af3c226 1-3,5-31,33-38,40-45,47-122,129-156,158-167
+  s_3271c896bb59c1::t_3f3a70d86087ba 4,32,39,46,123-128,157
+website/content/docs/guides/conventions.mdx
+  s_5aa68c294018f3::t_5c0b234c34a78f 14-19
+  s_3271c896bb59c1::t_e24ddfeae33df1 1-13,20-52
+website/package.json
+  s_5aa68c294018f3::t_07af03060e874f 32
+  s_5aa68c294018f3::t_a3c401115f6ce0 15,25-26
+  s_5aa68c294018f3::t_73d67a142a09ff 28
+website/content/docs/reference/commands.mdx
+  s_5aa68c294018f3::t_5c0b234c34a78f 41-45
+  s_8bd3f9c88bd85f::t_d79a529caeedfe 39-40,46-48,59,101
+website/content/docs/guides/comparison.mdx
+  s_5aa68c294018f3::t_5c0b234c34a78f 14-16,18-19
+  s_5aa68c294018f3::t_b9623249ff1282 1-13,17,20-25
+website/scripts/verify-build.ts
+  s_5aa68c294018f3::t_5c0b234c34a78f 28-30
+  s_5aa68c294018f3::t_c224cbfac14e54 63-65
+  s_8bd3f9c88bd85f::t_68d8e40207fbf4 4-8,10,18,35-62,66-107,118-151,170,175-176,184-186,196,211-221,239-241,255-258,265-316,322-323
+.vale.ini
+  s_8bd3f9c88bd85f::t_d0da00ff0c82d5 1-9
+.vale/styles/config/vocabularies/Zenlev/accept.txt
+  s_3271c896bb59c1::t_dacdd318815504 1-8
+CHANGELOG.md
+  s_5aa68c294018f3::t_032f7d2e223cdd 9-12
+README.md
+  s_3271c896bb59c1::t_1d506a850b4f2a 7,16,18,20,22,26,29,31,33,35-36,39,41,43,46,48-52,55,57-59,62,65,67,69,72,75,77,79-85,88-92
+package.json
+  s_3271c896bb59c1::t_acbdb17e8da02a 4,32-36,152,154-155,157-162
+scripts/build.ts
+  s_5aa68c294018f3::t_cea250f06b853e 3,30-41,60-63
+src/cli.ts
+  s_8bd3f9c88bd85f::t_859018425637a9 5,37-39,84-86,259-261,483-510,570-571
+src/cli/render.ts
+  s_8bd3f9c88bd85f::t_ff71b5c2d3dc75 1,5-30
+src/conventions/catalog.ts
+  s_8bd3f9c88bd85f::t_945238265b31db 1-201
+src/conventions/files.ts
+  s_8bd3f9c88bd85f::t_469035e5431d15 1-133
+src/conventions/index.ts
+  s_8bd3f9c88bd85f::t_0ded36cfa807b3 1-5
+src/conventions/manifest.ts
+  s_8bd3f9c88bd85f::t_4cbc47d8d1bfc8 1-274
+src/conventions/render.ts
+  s_8bd3f9c88bd85f::t_36f432a9ad4f63 1-201
+src/conventions/schema.ts
+  s_8bd3f9c88bd85f::t_b03b39a5145590 1-111
+src/conventions/service.ts
+  s_8bd3f9c88bd85f::t_02b09483978376 1-110
+src/conventions/upgrade.ts
+  s_8bd3f9c88bd85f::t_f4fecc2f521def 1-162
+src/engine.ts
+  s_8bd3f9c88bd85f::t_36a612dc6ed9ee 1-2
+src/index.ts
+  s_8bd3f9c88bd85f::t_66fbc6ecf3171f 31
+src/lint/rules.ts
+  s_8bd3f9c88bd85f::t_6f179e5acfa118 9-11
+src/lint/rules/columns.ts
+  s_8bd3f9c88bd85f::t_e693265ee88013 1,14-29,31-43,45-75,78-79
+src/lint/rules/constraints.ts
+  s_8bd3f9c88bd85f::t_4cc1f3d70c568a 1,12-32,35-38
+src/lint/rules/definitions.ts
+  s_8bd3f9c88bd85f::t_5aca57dbd0bffe 1-329
+src/lint/rules/inflection.ts
+  s_8bd3f9c88bd85f::t_7f8a6db455a951 2,4,37,40-42
+src/lint/rules/keys.ts
+  s_8bd3f9c88bd85f::t_f73dbe1ba27b2f 1,14,16-23,25-32,34-40,42-55,57-71,73-96,99-101,104-107
+src/lint/rules/naming.ts
+  s_8bd3f9c88bd85f::t_a11620a95aee03 1-6,21,53,63,74,86,89,147,150,157,177-199,201-203,205-223,225-250,253-273
+src/lint/rules/objects.ts
+  s_8bd3f9c88bd85f::t_b7e5e1c0b0280c 1,13,21,37-63,65-70,73-74
+src/lint/rules/policies.ts
+  s_8bd3f9c88bd85f::t_65486d2da01a71 1,3,5-18,20-30,32-34,37
+src/lint/rules/queries.ts
+  s_8bd3f9c88bd85f::t_d50f07e74d7743 1,5,10,20,26,32,39,43,46,48
+src/lint/rules/rls.ts
+  s_8bd3f9c88bd85f::t_ca34c2e8cbffd4 1,21,74,174
+src/migrate/files.ts
+  s_3271c896bb59c1::t_1855649c306aa8 15,372
+src/migrate/template.ts
+  s_3271c896bb59c1::t_0e09f15631f8da 1-11
+src/rollout/export.ts
+  s_3271c896bb59c1::t_11f4741b364b7d 1-145
+src/rollout/project.ts
+  s_8bd3f9c88bd85f::t_16a0875c758806 1-153
+src/rollout/schedule.ts
+  s_3271c896bb59c1::t_928ae7f94b5d99 1-68
+src/types.ts
+  s_8bd3f9c88bd85f::t_cb074ca892667b 5-27
+test/conventions/commands.test.ts
+  s_8bd3f9c88bd85f::t_73cc05d2728a6b 1-324
+test/conventions/editor.test.ts
+  s_5aa68c294018f3::t_d9eca39a6c2774 1-194
+test/conventions/manifest.test.ts
+  s_8bd3f9c88bd85f::t_b7a2fefed5b806 1-213
+test/conventions/render.test.ts
+  s_3271c896bb59c1::t_65bb298be6a49a 1-130
+test/lint/rules/registry.test.ts
+  s_8bd3f9c88bd85f::t_452fc8936d1135 6-131
+test/migrate/rollout.test.ts
+  s_3271c896bb59c1::t_0678db3f0f09cb 1-247
+test/website/toolkit.test.ts
+  s_5aa68c294018f3::t_122bf5e1e4a5c5 1-75
+website/bun.lock
+  s_5aa68c294018f3::t_733feb73751501 8,18-19,21,25,112-113,184-209,538-539,542,744-745,810,898-900
+website/content/docs/guides/_skills/zenlev-deployment-planning/SKILL.md
+  s_8bd3f9c88bd85f::t_3c369ac8c715d3 13-14,46
+website/content/docs/guides/_skills/zenlev-linting/SKILL.md
+  s_5aa68c294018f3::t_68615121a23f7a 13-14
+website/content/docs/guides/_skills/zenlev-migration-authoring/SKILL.md
+  s_5aa68c294018f3::t_f7aaab40cb2751 13-14
+website/content/docs/guides/_skills/zenlev-setup/SKILL.md
+  s_5aa68c294018f3::t_23610c3b038d9e 13-14
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  s_5aa68c294018f3::t_b5673836445804 13-14
+website/content/docs/guides/agent-skills.mdx
+  s_8bd3f9c88bd85f::t_6511b23e42b2d7 10-11,134
+website/content/docs/guides/deployments.mdx
+  s_5aa68c294018f3::t_cf6d46a80d56b6 18-23,29-30,67,76-78,82,93-96,99-100,103-106
+website/content/docs/guides/index.mdx
+  s_8bd3f9c88bd85f::t_b339f21040b611 3,6-99
+website/content/docs/guides/linting.mdx
+  s_3271c896bb59c1::t_87afe5db37702f 18-19,22,35,183
+website/content/docs/guides/meta.json
+  s_5aa68c294018f3::t_3e6c668b2a7eea 6-7,14-15
+website/content/docs/guides/migrations.mdx
+  s_3271c896bb59c1::t_68f4969781f42e 6-7,12-27
+website/content/docs/guides/namespaces.mdx
+  s_5aa68c294018f3::t_492137658d1510 15-16
+website/content/docs/guides/quick-start.mdx
+  s_3271c896bb59c1::t_989a18f766daa8 2-3,8,12,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45-47,49
+website/content/docs/guides/testing.mdx
+  s_8bd3f9c88bd85f::t_3fa875684a1b25 6-42,54,56,58,60,62,64,66,68,70,72,74,76,78,80,82,84,86
+website/content/docs/index.mdx
+  s_3271c896bb59c1::t_4bcf4dfb49273b 3,6,8,10-16,18,20,22,24,26,28
+website/content/docs/meta.json
+  s_8bd3f9c88bd85f::t_3b02008949c2bd 3-12
+website/content/docs/quick-start/agent-skills.mdx
+  s_3271c896bb59c1::t_65ec59709fad3d 1-35
+website/content/docs/quick-start/dynamic-tables.mdx
+  s_8bd3f9c88bd85f::t_76b742d5d069d6 1-54
+website/content/docs/quick-start/linting.mdx
+  s_8bd3f9c88bd85f::t_40c153bd649b86 1-29
+website/content/docs/quick-start/migrations.mdx
+  s_8bd3f9c88bd85f::t_eab37b17a9f1fd 1-81
+website/content/docs/quick-start/testing.mdx
+  s_8bd3f9c88bd85f::t_9a60b3cb65e582 1-31
+website/content/docs/reference/api.mdx
+  s_5aa68c294018f3::t_5796f2135dcefe 6-35
+website/content/docs/reference/configuration.mdx
+  s_5aa68c294018f3::t_0ab4906d94c731 10-13
+website/content/docs/reference/lint-rules.mdx
+  s_8bd3f9c88bd85f::t_7c38e4cb2eb8f0 6-13,16-17,24,30
+website/content/docs/testing/bootstrap.mdx
+  s_8f751bf0a55051::t_6a621a20575fea 1-82
+website/content/docs/testing/database.mdx
+  s_8bd3f9c88bd85f::t_7ab01c74ade4fa 1-78
+website/content/docs/testing/isolation.mdx
+  s_8f751bf0a55051::t_0afc0f877b62b8 1-60
+website/content/docs/testing/meta.json
+  s_8bd3f9c88bd85f::t_769f6bcb23a19b 1-4
+website/content/docs/testing/mocks.mdx
+  s_8f751bf0a55051::t_189ad013b82ca1 1-40
+website/content/docs/testing/mysql.mdx
+  s_8f751bf0a55051::t_d0d99b559d7ae6 1-130
+website/content/docs/testing/pglite.mdx
+  s_8f751bf0a55051::t_2273c65ae9f968 1-47
+website/content/docs/testing/postgresql.mdx
+  s_8f751bf0a55051::t_9a993a304b554c 1-102
+website/scripts/generate-discovery.ts
+  s_8bd3f9c88bd85f::t_8d4502026ac4db 1-2,4-10,17-18,34-52,54-73,80-87,89,106
+website/src/components/comparison.tsx
+  s_5aa68c294018f3::t_c13c35e76ff0cf 1-106
+website/src/components/conventions/editor.css
+  s_3271c896bb59c1::t_f9fdb11eaf75e5 1-139
+website/src/components/conventions/editor.tsx
+  s_3271c896bb59c1::t_0d73310c5d50be 1-705
+website/src/components/conventions/options.tsx
+  s_8bd3f9c88bd85f::t_7fb8ed561eef51 1-258
+website/src/components/conventions/preview.tsx
+  s_3271c896bb59c1::t_bb4e34d0f6b450 1-54
+website/src/components/conventions/state.ts
+  s_8bd3f9c88bd85f::t_5c5475fc92d35c 1-223
+website/src/components/deployment-graph.tsx
+  s_5aa68c294018f3::t_ea714693c0a4be 1-9,11-17,20-29,31-65
+website/src/components/file-preview.css
+  s_3271c896bb59c1::t_9d4d173fe66b4e 1-198
+website/src/components/file-preview.tsx
+  s_3271c896bb59c1::t_85ada1ecfbe848 1-247
+website/src/components/rollout/editor.css
+  s_3271c896bb59c1::t_3ce7934fcd4328 1-413
+website/src/components/rollout/graph.css
+  s_8bd3f9c88bd85f::t_0b0a19422a859e 1-87
+website/src/components/rollout/graph.tsx
+  s_3271c896bb59c1::t_a5f687252beb38 1-207
+website/src/components/rule-directory.tsx
+  s_8bd3f9c88bd85f::t_26e51efc4f8860 1-96
+website/src/components/toolkit-demos.tsx
+  s_5aa68c294018f3::t_b360c67301abbc 1-348
+website/src/components/toolkit-state.ts
+  s_5aa68c294018f3::t_a741e6abfaab72 1-166
+website/src/lib/layout.shared.tsx
+  s_3271c896bb59c1::t_7133095bfc535f 2-3,7-29
+website/src/lib/rule-directory.ts
+  s_8bd3f9c88bd85f::t_d1424c9a048d19 1-38
+website/src/lib/site.ts
+  s_3271c896bb59c1::t_3b37abc56ad257 3-26,39-45,47-60,65,70-76
+website/src/routes/docs/$.tsx
+  s_8bd3f9c88bd85f::t_10768db6537a9f 12,15,36-136,147,150,176
+website/src/routes/index.tsx
+  s_3271c896bb59c1::t_a75ac016859224 3,5-7,10-13,18,28-53,55,58-148,150-151,153-161,163-176
+website/src/routes/tools/conventions.tsx
+  s_5aa68c294018f3::t_8102ff20c8953c 1-21
+website/src/routes/tools/namespaces.tsx
+  s_5aa68c294018f3::t_41dcbfa611de2c 1-20
+website/src/styles/app.css
+  s_8bd3f9c88bd85f::t_8bae419d9585c6 30-229,231,233-248,250-259,262-304,306-307,309-311,313-319,321-331,334-336,340-341,344-347,349,353,355-357,359,361-363,365-367,369-370,372-374,376-377,380-382,384-385,387-389,391-394,396-399,401-404,407-417,419-420,422-424,426-428,430-436,438-439,441-443,445-447,449,453-454,456-461,463-466,468-469,471-474,476-477,479-481,483-484,486-488,490-491,493-506,508-567,570-572,574-576,579-581,583-584,588-589
+website/vite.config.ts
+  s_8bd3f9c88bd85f::t_979f179775fab9 22-23
+src/conventions/markdown.ts
+  s_d2c2199c3434df::t_05399ebf218312 1-30
+src/lint/rules/shared.ts
+  s_e2d1634c761074::t_2a568f5ff574eb 4,163,194,199-200
+src/lint/runner.ts
+  s_e2d1634c761074::t_272956fe5ae43c 1-9,15,61,209,211,214-215,272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1e07f3b4cd656733e6887243b0011382ce67c41c",
+  "prompts": {},
+  "sessions": {
+    "s_3271c896bb59c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b28-5744-70c1-a1b3-d633e96f0990",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_5aa68c294018f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b33-edb6-7b00-a789-3c78476af9a6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_8bd3f9c88bd85f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-69c2-7c11-9e95-9cd42a1a6aef",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_8f751bf0a55051": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "323e587b-960b-4b76-9173-20b575cbfc8d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_d2c2199c3434df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b64-b162-7741-b324-3a92169824fc",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e2d1634c761074": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b57-c274-7632-9152-259e257e33e1",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
