@@ -239,21 +239,21 @@ try {
   assert(websiteExport, 'Website policy must be exportable')
   const websiteManifest = parseManifest(JSON.parse(websiteExport.json))
   const driftedRule = 'zenlev/naming/table-case'
-  const historicalBaseline = {
+  const futureBaseline = {
     ...websiteManifest.baseline,
     optionDefaults: {
       ...websiteManifest.baseline.optionDefaults,
       [driftedRule]: [{ format: 'camelCase' }],
     },
   }
-  const historicalManifest = JSON.stringify({
+  const futureManifest = JSON.stringify({
     ...websiteManifest,
     catalogVersion: websiteManifest.catalogVersion + 1,
-    baseline: { ...historicalBaseline, digest: baselineDigest(historicalBaseline) },
+    baseline: { ...futureBaseline, digest: baselineDigest(futureBaseline) },
   })
   const fixtureSources = {
     'zenlev.conventions.json': websiteExport.json,
-    'historical-conventions.json': historicalManifest,
+    'future-conventions.json': futureManifest,
     'docs/DATABASE.md': websiteExport.markdown,
     'zenlev.lint.ts': websiteExport.typescript,
     'conventions-consumer.ts': `import assert from 'node:assert/strict'
@@ -305,21 +305,15 @@ const policyEdit = createManifest({
 })
 await Bun.write(manifestFile, JSON.stringify(policyEdit))
 assert.deepEqual(await artifactStates(), ['stale', 'stale'])
-const historical = await Bun.file(cwd + '/historical-conventions.json').text()
-await Bun.write(manifestFile, historical)
-const upgrade = await runConventions({ command: 'upgrade', cwd })
-assert.equal(upgrade.status, 'ok')
+const future = await Bun.file(cwd + '/future-conventions.json').text()
+await Bun.write(manifestFile, future)
+const upgrade = await runConventions({ command: 'upgrade', cwd, write: true })
+assert.equal(upgrade.status, 'failed')
 assert.equal(upgrade.command, 'upgrade')
 assert.equal(upgrade.written, false)
-assert.deepEqual(upgrade.preview.changes.map(({ id, kind, before, after }) => ({
-  id, kind, before: before?.optionDefaults, after: after?.optionDefaults,
-})), [{
-  id: 'zenlev/naming/table-case',
-  kind: 'changed',
-  before: [{ format: 'camelCase' }],
-  after: [{ format: 'snake_case' }],
-}])
-assert.equal(await Bun.file(manifestFile).text(), historical)
+assert.deepEqual(upgrade.preview.blockers.map(({ path }) => path), ['/catalogVersion'])
+assert.equal(upgrade.preview.manifest, undefined)
+assert.equal(await Bun.file(manifestFile).text(), future)
 `,
     'lint-consumer.ts': `import assert from 'node:assert/strict'
 import { lintPlugin, lintProject, recommendedLintConfig, type LintResult } from '@mwillbanks/zenstack-zenlev'

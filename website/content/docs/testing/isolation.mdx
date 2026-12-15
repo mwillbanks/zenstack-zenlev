@@ -30,16 +30,27 @@ Pass `tx` through every repository helper. A helper that opens its own connectio
 
 ## Reset a set of tables
 
-For a serial PostgreSQL suite, reset both sides of a foreign key. Use the physical names, not model names.
+Use the seeded suite from the first example. The model has no table mapping, so the physical table name is `User`.
 
 ```ts
-await database.reset({
-  tables: [
-    { schema: 'public', name: 'order_lines' },
-    { schema: 'public', name: 'orders' },
-  ],
+test('reset restores the seeded user', async () => {
+  const database = await suite.open()
+  try {
+    const where = { id: 'u1' }
+    await database.client.user.delete({ where })
+    expect(await database.client.user.findUnique({ where })).toBeNull()
+
+    await database.reset({ tables: [{ schema: 'public', name: 'User' }] })
+    expect(await database.client.user.findUnique({ where })).toMatchObject({
+      email: 'initial@example.test',
+    })
+  } finally {
+    await database.close()
+  }
 })
 ```
+
+Include every table that the seed inserts into, or make the seed safe to repeat. Otherwise, an existing row can cause a duplicate key error. For related tables, include both sides of each foreign key.
 
 ## Choose an isolation strategy
 

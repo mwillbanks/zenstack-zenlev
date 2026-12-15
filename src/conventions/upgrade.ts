@@ -94,6 +94,19 @@ function state(
 
 export function previewUpgrade(input: unknown): UpgradePreview {
   const previous = readHistoricalManifest(input)
+  if (previous.catalogVersion > conventionCatalog.version) {
+    return {
+      fromCatalogVersion: previous.catalogVersion,
+      toCatalogVersion: conventionCatalog.version,
+      changes: [],
+      blockers: [
+        {
+          path: '/catalogVersion',
+          message: 'This manifest requires a newer Zenlev catalog. Update Zenlev before upgrading.',
+        },
+      ],
+    }
+  }
   const blockers: { path: string; message: string }[] = []
   const checkIds = (choices: object, path: string) => {
     for (const id of Object.keys(choices))

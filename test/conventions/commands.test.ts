@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { simulatePriorCatalog } from './historical'
 import {
   link,
   lstat,
@@ -32,6 +33,27 @@ beforeEach(async () => {
   await writeFile(manifest, JSON.stringify(createManifest()))
 })
 afterEach(async () => rm(cwd, { recursive: true, force: true }))
+
+test('rejects invalid API options without generating artifacts', async () => {
+  await expect(runConventions({ command: 'chek' as never, cwd })).rejects.toThrow(TypeError)
+  await expect(
+    runConventions({ command: 'upgrade', write: 'false' as never, cwd }),
+  ).rejects.toThrow(TypeError)
+  expect(await readRegularFile(markdown)).toBeUndefined()
+  expect(await readRegularFile(lint)).toBeUndefined()
+})
+
+test('never downgrades a newer catalog even with explicit write', async () => {
+  const current = createManifest()
+  const future = JSON.stringify({ ...current, catalogVersion: current.catalogVersion + 1 })
+  await writeFile(manifest, future)
+  expect(await runConventions({ command: 'upgrade', cwd, write: true })).toMatchObject({
+    status: 'failed',
+    written: false,
+    preview: { blockers: [{ path: '/catalogVersion' }] },
+  })
+  expect(await readFile(manifest, 'utf8')).toBe(future)
+})
 
 test('generates shared bytes and preserves identical files on repeat', async () => {
   const expected = renderConventions(createManifest())
@@ -108,9 +130,10 @@ test('CLI works offline and distinguishes help, drift and execution errors', asy
     ...current.baseline,
     rules: { ...current.baseline.rules, [id]: 'off' as const },
   }
+  using _catalog = simulatePriorCatalog()
   const previous = {
     ...current,
-    catalogVersion: current.catalogVersion + 1,
+    catalogVersion: current.catalogVersion - 1,
     baseline: { ...baseline, digest: baselineDigest(baseline) },
   }
   await writeFile(manifest, JSON.stringify(previous))
@@ -165,7 +188,8 @@ test('resolves overrides from the manifest and rejects paths with shared identit
 
 test('previews upgrade and updates only the manifest with explicit write', async () => {
   const current = createManifest()
-  const historical = { ...current, catalogVersion: current.catalogVersion + 1 }
+  using _catalog = simulatePriorCatalog()
+  const historical = { ...current, catalogVersion: current.catalogVersion - 1 }
   await runConventions({ command: 'generate', cwd })
   const artifact = await readFile(lint)
   await writeFile(manifest, JSON.stringify(historical))

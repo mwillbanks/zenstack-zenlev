@@ -74,18 +74,29 @@ export function exportRollout(project: RolloutProject): RolloutFiles {
     instructions.push('', `## ${name}`)
     if (!steps.length)
       instructions.push('', 'No pending effective migrations in the supplied history.')
-    for (const { namespace, migrationIds, prerequisites, blockers } of steps) {
+    for (const { namespace, migrationIds, blockers } of steps) {
       instructions.push('', `### ${namespace}: ${migrationIds.join(', ')}`)
-      if (prerequisites.length)
-        instructions.push('', `Confirm prerequisites are applied: ${prerequisites.join(', ')}.`)
-      if (blockers.length || [...migrationIds, ...prerequisites].some((id) => drafts.has(id))) {
+      const withheld = migrationIds.filter((id) => drafts.has(id))
+      if (withheld.length) instructions.push('', `Drafts excluded: ${withheld.join(', ')}.`)
+      const ready = migrationIds.filter((id) => !drafts.has(id))
+      if (!ready.length || blockers.length) {
         instructions.push(
           '',
           'Resolve draft migrations or outstanding blockers before running this selection.',
         )
         continue
       }
-      const command = `bunx --no-install zenlev migrate apply --env ${name} --namespace ${namespace} --only ${migrationIds.join(',')}`
+      const prerequisites = new Set(
+        ready.flatMap((id) =>
+          graph.nodes.get(id)!.dependencies.filter((dep) => !ready.includes(dep)),
+        ),
+      )
+      if (prerequisites.size)
+        instructions.push(
+          '',
+          `Confirm prerequisites are applied: ${[...prerequisites].join(', ')}.`,
+        )
+      const command = `bunx --no-install zenlev migrate apply --env ${name} --namespace ${namespace} --only ${ready.join(',')}`
       const plan = `${command} --plan-only`
       instructions.push(
         '',

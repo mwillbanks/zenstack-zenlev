@@ -152,6 +152,30 @@ test('exports gated commands, literal source, drafts and optional manual workflo
   expect(draft.files['.github/workflows/zenlev-rollout.yml']).toBeUndefined()
 })
 
+test('keeps reviewed prerequisites runnable when their namespace also contains drafts', () => {
+  const { files } = exportRollout({
+    ...project,
+    workflow: true,
+    migrations: [
+      ...project.migrations,
+      { id: 'v4', name: 'draft', namespace: 'pre-deploy', createdAt },
+      { ...project.migrations[2]!, id: 'v5', name: 'waiting', dependsOn: ['v4'] },
+    ],
+  })
+  const instructions = files['rollout.md']!
+  expect(instructions).toContain('Drafts excluded: v4.')
+  expect(instructions).toContain('Drafts excluded: v5.')
+  expect(instructions).toContain('Confirm prerequisites are applied: v2.')
+  for (const output of [instructions, files['.github/workflows/zenlev-rollout.yml']!]) {
+    const commands = output.split('\n').filter((line) => line.includes('--plan-only'))
+    expect(commands).toHaveLength(4)
+    expect(commands[0]).toContain('--namespace pre-deploy --only v2 --plan-only')
+    expect(commands[1]).toContain('--namespace post-deploy --only v3 --plan-only')
+    expect(output).not.toContain('--only v4')
+    expect(output).not.toContain('--only v5')
+  }
+})
+
 test('requires review and excludes obvious no-op bodies even after review', () => {
   const [first] = project.migrations
   for (const migration of [

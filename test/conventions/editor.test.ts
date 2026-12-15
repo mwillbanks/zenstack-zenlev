@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { simulatePriorCatalog } from './historical'
 import {
   acceptUpgrade,
   createEditor,
@@ -184,7 +185,8 @@ test('rejects unknown fields and incompatible modes', () => {
 
 test('requires explicit upgrade confirmation before output', () => {
   const initial = JSON.parse(editorOutput(createEditor())!.json)
-  initial.catalogVersion = 2
+  using _catalog = simulatePriorCatalog()
+  initial.catalogVersion -= 1
   delete initial.baseline.optionDefaults['zenlev/postgres/rls']
   initial.baseline.digest = baselineDigest(initial.baseline)
   const pending = importPolicy(JSON.stringify(initial))

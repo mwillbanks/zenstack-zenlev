@@ -305,6 +305,20 @@ for (const rule of ruleDirectory) {
 }
 for (const category of Object.values(families))
   if (!listing.includes('>' + category + '<')) throw new Error('Missing filter: ' + category)
+const testingGuide = readFileSync(join(root, 'docs/guides/testing/index.html'), 'utf8')
+for (const anchor of [
+  'create-an-isolated-database-suite',
+  'select-one-bootstrap-source',
+  'apply-the-zmodel',
+  'replay-migrations',
+  'test-access-policies-and-postgresql-rls',
+  'test-mysql-behavior',
+  'use-typed-mocks-for-application-decisions',
+  'choose-an-isolation-strategy',
+]) {
+  if (!testingGuide.includes(' id="' + anchor + '"'))
+    throw new Error('Missing testing guide anchor: ' + anchor)
+}
 for (const page of pages.filter((page) => page.route.startsWith('/docs/testing/'))) {
   const content = readFileSync(join(root, page.route, 'index.html'), 'utf8')
   if (

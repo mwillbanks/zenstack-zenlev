@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { simulatePriorCatalog } from './historical'
 import {
   baselineDigest,
   createManifest,
@@ -89,7 +90,8 @@ describe('conventions manifest', () => {
       rules: { 'zenlev/keys/primary-name': ['warn', { separator: '-' }] },
       overrides: [{ files: ['db/**/*.sql'], rules: { 'zenlev/queries/no-raw': 'off' } }],
     })
-    const previous = { ...current, catalogVersion: current.catalogVersion + 1 }
+    using _catalog = simulatePriorCatalog()
+    const previous = { ...current, catalogVersion: current.catalogVersion - 1 }
     const priorBaseline = {
       ...previous.baseline,
       optionDefaults: {
@@ -151,9 +153,10 @@ describe('conventions manifest', () => {
         ],
       },
     }
+    using _catalog = simulatePriorCatalog()
     const preview = previewUpgrade({
       ...current,
-      catalogVersion: current.catalogVersion + 1,
+      catalogVersion: current.catalogVersion - 1,
       baseline: { ...snapshot, digest: baselineDigest(snapshot) },
       rules: { ...current.rules, [removed]: 'off' },
     })
@@ -188,9 +191,10 @@ describe('conventions manifest', () => {
       rules: { ...manifest.baseline.rules, [id]: 'warn' as const },
       optionDefaults,
     }
+    using _catalog = simulatePriorCatalog()
     const incompatible = {
       ...manifest,
-      catalogVersion: manifest.catalogVersion + 1,
+      catalogVersion: manifest.catalogVersion - 1,
       baseline: { ...snapshot, digest: baselineDigest(snapshot) },
     }
     expect(() => parseManifest(incompatible)).toThrow('/catalogVersion')

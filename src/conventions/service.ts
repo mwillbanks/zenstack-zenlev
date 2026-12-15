@@ -20,7 +20,16 @@ function overlaps(parent: string, child: string): boolean {
 let pending = Promise.resolve()
 
 export async function runConventions(options: ConventionsOptions): Promise<ConventionsResult> {
-  const result = pending.then(() => invokeConventions(options))
+  const request = { ...options }
+  if (!['generate', 'check', 'upgrade'].includes(request.command))
+    throw new TypeError('Invalid conventions command')
+  if (
+    request.command === 'upgrade' &&
+    request.write !== undefined &&
+    typeof request.write !== 'boolean'
+  )
+    throw new TypeError('Conventions write must be a boolean')
+  const result = pending.then(() => invokeConventions(request))
   pending = result.then(
     () => undefined,
     () => undefined,
