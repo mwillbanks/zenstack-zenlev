@@ -1,0 +1,57 @@
+src/conventions/service.ts
+  s_8bd3f9c88bd85f::t_a70bb5588154a8 23-32
+src/conventions/upgrade.ts
+  s_3271c896bb59c1::t_2b193182203b53 97-109
+src/rollout/export.ts
+  s_5aa68c294018f3::t_c10eeb24275905 77,79-82,89-99
+test/conventions/commands.test.ts
+  s_3271c896bb59c1::t_f9cd75e4a29cbb 2,37-57,133,136,191-192
+test/conventions/editor.test.ts
+  s_3271c896bb59c1::t_e98ac0d24c3417 2,188-189
+test/conventions/historical.ts
+  s_3271c896bb59c1::t_f83f557a1d6fe5 1-19
+test/conventions/manifest.test.ts
+  s_3271c896bb59c1::t_5b7c5128b1fbb9 2,93-94,156,159,194,197
+test/migrate/rollout.test.ts
+  s_3271c896bb59c1::t_ee0a9384c86bc8 155-178
+website/content/docs/guides/testing.mdx
+  s_3271c896bb59c1::t_dbaae458c75ea2 61-62
+website/content/docs/testing/isolation.mdx
+  s_3271c896bb59c1::t_e82961d12c331e 33,36-49,53-54
+website/scripts/verify-build.ts
+  s_3271c896bb59c1::t_846e51fcfb850e 308-321
+scripts/pack-check.ts
+  s_5aa68c294018f3::t_b3b3d3c84a6943 242,249,252,256,308-311,314-316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "843e59b7e8405fc6be0168209fbe04f8a5a79a2b",
+  "prompts": {},
+  "sessions": {
+    "s_3271c896bb59c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b28-5744-70c1-a1b3-d633e96f0990",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_5aa68c294018f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b33-edb6-7b00-a789-3c78476af9a6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_8bd3f9c88bd85f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-69c2-7c11-9e95-9cd42a1a6aef",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
