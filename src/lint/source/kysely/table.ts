@@ -1,4 +1,5 @@
 import type { CallExpression, Node } from 'oxc-parser'
+import type { LintNode } from '../../types'
 import { serialType } from '../tokens'
 import { constraint, emit, expression, sequentialDefault, type BuilderContext } from './context'
 import { methodOf, modifierCalls, qualified, staticSql, staticString, strings } from './ast'
@@ -42,6 +43,18 @@ function unwrap(node: Node | undefined): Node | undefined {
   return current
 }
 
+const postgresType = new RegExp(postgresArrayType.source.replace(/\+\$$/, '*$'), 'i')
+
+function compactType(fragment: string): string {
+  return fragment
+    .trim()
+    .replace(
+      /"(?:[^"]|"")*"|\s*([,(.[\]])\s*|\s*(\))|\s+/g,
+      (match, punctuation: string | undefined, close: string | undefined) =>
+        match.startsWith('"') ? match : (punctuation ?? close ?? ' '),
+    )
+}
+
 function columnType(argument: Node | undefined, context: BuilderContext): string | undefined {
   const node = unwrap(argument)
   const literal = staticString(node)
@@ -49,14 +62,41 @@ function columnType(argument: Node | undefined, context: BuilderContext): string
   if (context.dialect && context.dialect !== 'postgresql') return
   const fragment = staticSql(node, context.isSql)
   if (fragment === undefined) return
-  const compact = fragment
-    .trim()
-    .replace(
-      /"(?:[^"]|"")*"|\s*([,(.[\]])\s*|\s*(\))|\s+/g,
-      (match, punctuation: string | undefined, close: string | undefined) =>
-        match.startsWith('"') ? match : (punctuation ?? close ?? ' '),
-    )
+  const compact = compactType(fragment)
   return postgresArrayType.test(compact) ? compact : undefined
+}
+
+function alteredType(argument: Node | undefined, context: BuilderContext): string | undefined {
+  const node = unwrap(argument)
+  const literal = staticString(node)
+  if (literal !== undefined) return literal
+  if (context.dialect !== 'postgresql') return
+  const fragment = staticSql(node, context.isSql)
+  if (fragment === undefined) return
+  const compact = compactType(fragment.split(/\s+using\s+/i)[0]!)
+  return postgresType.test(compact) ? compact : undefined
+}
+
+function alterColumn(call: CallExpression, context: BuilderContext): void {
+  const name = staticString(call.arguments[0])
+  if (!name) {
+    context.gap(call, 'Dynamic Kysely column alteration cannot be analyzed.')
+    return
+  }
+  const values: { -readonly [K in keyof LintNode]?: LintNode[K] } = {}
+  for (const modifier of modifierCalls(call.arguments[1], context.gap)) {
+    const method = methodOf(modifier)
+    if (method === 'setDataType') {
+      const type = alteredType(modifier.arguments[0], context)
+      if (type === undefined)
+        context.gap(modifier, 'Dynamic Kysely column type cannot be analyzed.')
+      else values.type = type
+    } else if (method === 'setNotNull') values.nullable = false
+    else if (method === 'dropNotNull') values.nullable = true
+    else context.gap(modifier, 'Kysely column modifier is outside static analysis: ' + method)
+  }
+  if (Object.keys(values).length)
+    emit(context, 'column', name, { ...values, action: 'alter', partial: true })
 }
 
 function addColumn(call: CallExpression, context: BuilderContext): void {
@@ -134,6 +174,7 @@ export function readTable(calls: readonly CallExpression[], initial: BuilderCont
     const method = methodOf(call)
     if (['ifNotExists', 'temporary'].includes(method)) continue
     if (method === 'addColumn') addColumn(call, context)
+    else if (method === 'alterColumn') alterColumn(call, context)
     else if (
       ['addPrimaryKeyConstraint', 'addUniqueConstraint', 'addForeignKeyConstraint'].includes(method)
     ) {
