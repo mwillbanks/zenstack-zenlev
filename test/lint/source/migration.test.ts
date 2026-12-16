@@ -1062,3 +1062,14 @@ test('Kysely alterColumn records statically known type, nullability and default 
     'Unqualified function call cannot be resolved without catalog search-path information.',
   ])
 })
+
+test('Kysely alterTable keeps function calls in column defaults as calls', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').addColumn('id', 'uuid', (col) => col.notNull().defaultTo(sql`pg_catalog.gen_random_uuid()`)).alterColumn('token', (col) => col.setDefault(sql`pg_catalog.gen_random_uuid()`)).execute(); }",
+    'postgresql',
+  )
+  const calls = input.nodes.filter(({ kind }) => kind === 'function')
+  expect(calls).toHaveLength(2)
+  expect(calls.every(({ action }) => action === 'call')).toBe(true)
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({ action: 'alter' })
+})
