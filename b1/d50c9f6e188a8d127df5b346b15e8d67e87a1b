@@ -1,0 +1,19 @@
+test/lint/rules/columns.test.ts
+  s_3113ca9684543a::t_26f9cbd5c2dcea 133-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1d50c9f6e188a8d127df5b346b15e8d67e87a1b",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
