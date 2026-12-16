@@ -494,3 +494,21 @@ test('validates source input and query options before scanning', async () => {
     lint({ rules: { [prefix + 'no-direct-kysely']: ['error', { mode: 'unknown' }] } }),
   ).rejects.toThrow('Invalid lint options')
 })
+
+test('resolves execution of tagged SQL templates against a database value', async () => {
+  await write(
+    'app/setup.ts',
+    [
+      "import { Kysely, sql } from 'kysely'",
+      'export async function setup(db: Kysely<unknown>) {',
+      '  await sql`select 1`.execute(db)',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps).toEqual([])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-raw', 3],
+    [prefix + 'no-raw', 3],
+  ])
+})

@@ -306,6 +306,8 @@ export function applicationValue(
     if (callee?.kind === 'unknown') return unknownValue
     return callee?.result
   }
+  if (node.type === 'TaggedTemplateExpression')
+    return applicationValue(node.tag, scope)?.kind === 'sql' ? { kind: 'sql' } : undefined
   if (node.type === 'AwaitExpression') return applicationValue(node.argument, scope)
   const expression = unwrapApplicationExpression(node)
   if (expression !== node) return applicationValue(expression, scope)
