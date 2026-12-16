@@ -177,8 +177,22 @@ export function readTable(calls: readonly CallExpression[], initial: BuilderCont
   }
   for (const call of calls) {
     const method = methodOf(call)
-    if (['ifNotExists', 'temporary'].includes(method)) continue
-    if (method === 'addColumn') addColumn(call, context)
+    if (['ifNotExists', 'ifExists', 'temporary'].includes(method)) continue
+    if (method === 'renameColumn' || method === 'renameConstraint') {
+      const from = staticString(call.arguments[0])
+      const to = staticString(call.arguments[1])
+      if (!from || !to) context.gap(call, 'Dynamic Kysely rename cannot be analyzed.')
+      else
+        emit(context, method === 'renameColumn' ? 'column' : 'constraint', to, {
+          action: 'rename',
+          previousName: from,
+          partial: true,
+        })
+    } else if (method === 'dropConstraint') {
+      const name = staticString(call.arguments[0])
+      if (!name) context.gap(call, 'Dynamic Kysely constraint cannot be analyzed.')
+      else emit(context, 'constraint', name, { action: 'drop' })
+    } else if (method === 'addColumn') addColumn(call, context)
     else if (method === 'alterColumn') alterColumn(call, context)
     else if (
       ['addPrimaryKeyConstraint', 'addUniqueConstraint', 'addForeignKeyConstraint'].includes(method)

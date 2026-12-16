@@ -107,3 +107,26 @@ test('required column types compare PostgreSQL aliases as one type', () => {
     }).reports,
   ).toEqual([])
 })
+
+test('column conventions resolve renamed and altered columns from the known column state', () => {
+  const created = node('column', 'active', { table: 'orders', type: 'boolean' })
+  const renamed = node('column', 'is_active', {
+    table: 'orders',
+    action: 'rename',
+    previousName: 'active',
+    partial: true,
+  })
+  const altered = node('column', 'is_active', { table: 'orders', action: 'alter', partial: true })
+  const config = { types: ['boolean'], prefixes: ['is_'], allowedTypes: ['boolean'] }
+  const resolved = inspect('columns/conventions', [created, renamed, altered], config, [
+    renamed,
+    altered,
+  ])
+  expect(resolved.gaps).toHaveLength(0)
+  expect(resolved.reports).toHaveLength(0)
+  expect(
+    inspect('columns/conventions', [renamed], { types: ['boolean'] }, [renamed]).gaps,
+  ).toHaveLength(1)
+  const wrong = { ...renamed, name: 'active_flag' }
+  expect(inspect('columns/conventions', [created, wrong], config, [wrong]).reports).toHaveLength(1)
+})

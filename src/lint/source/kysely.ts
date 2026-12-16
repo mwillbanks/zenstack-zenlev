@@ -250,7 +250,7 @@ export function readKyselyBuilder(
         for (const node of context.nodes)
           if (node.kind === 'table')
             Object.assign(node, { checksKnown: false, constraintOnly: true })
-          else if (node.action !== 'call') Object.assign(node, { action: 'alter' })
+          else if (node.action === 'create') Object.assign(node, { action: 'alter' })
       }
     }
     addInput({ nodes: context.nodes, gaps: context.gaps })

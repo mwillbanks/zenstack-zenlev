@@ -155,6 +155,34 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
         ? [node.columns, node.targetTable, node.targetColumns, node.source]
         : undefined,
     ])
+    if (node.action === 'rename' && node.previousName) {
+      const previousName = node.previousName
+      const match = [...active].find(
+        ([, previous]) =>
+          (previous.kind === node.kind ||
+            (node.kind === 'constraint' && !['column', 'table'].includes(previous.kind))) &&
+          sameTable(previous, node) &&
+          sameColumn(previous, previous.name, previousName),
+      )
+      if (match) {
+        active.delete(match[0])
+        const moved = {
+          ...match[1],
+          name: node.name,
+          spelling: node.spelling,
+          identity: node.identity,
+        }
+        active.set(
+          JSON.stringify([
+            moved.kind,
+            moved.identity ?? [moved.schema, moved.table, moved.name, moved.signature],
+            undefined,
+          ]),
+          moved,
+        )
+        continue
+      }
+    }
     if (node.action === 'drop') active.delete(key)
     else {
       const previous = active.get(key)
