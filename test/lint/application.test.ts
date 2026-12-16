@@ -518,3 +518,37 @@ test('resolves database values passed to local helpers whose parameter declares 
     [5, 10],
   ])
 })
+
+test('treats executed query results as data rather than database values', async () => {
+  await write(
+    'app/results.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      "const rows = await db.selectFrom('items').select('id').execute()",
+      "const first = await db.selectFrom('items').select('id').executeTakeFirst()",
+      'format(rows.map((row) => row.id), first)',
+      'format(db)',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 8]])
+})
+
+test('resolves database values passed to parameters declared with a function type', async () => {
+  await write(
+    'app/callbacks.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'type Query = (client: Kysely<Schema>, id: string) => Promise<unknown>',
+      'const db = new Kysely(options)',
+      'export async function run(query: Query, inline: (client: Kysely<Schema>) => void, loose) {',
+      "  await query(db, 'a')",
+      '  inline(db)',
+      '  loose(db)',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[7, 9]])
+})

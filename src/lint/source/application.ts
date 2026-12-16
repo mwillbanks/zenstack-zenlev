@@ -557,6 +557,19 @@ async function readApplication(
         scope.set(binding.local.name, value)
       }
     }
+    for (const statement of module.program.body) {
+      const declaration =
+        statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+      if (
+        declaration?.type === 'TSTypeAliasDeclaration' &&
+        declaration.typeAnnotation.type === 'TSFunctionType' &&
+        !scope.has(declaration.id.name)
+      )
+        scope.set(declaration.id.name, {
+          kind: 'other',
+          result: applicationValue(declaration.typeAnnotation, scope),
+        })
+    }
     predeclare(hoistedDeclarations(module.program), scope, true)
     predeclare(module.program.body, scope)
     for (const statement of module.program.body) visit(statement, scope)
