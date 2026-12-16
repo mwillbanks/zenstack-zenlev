@@ -1034,9 +1034,9 @@ test('Kysely alterTable operations outside static analysis remain gaps', async (
   ])
 })
 
-test('Kysely alterColumn records statically known type and nullability changes', async () => {
+test('Kysely alterColumn records statically known type, nullability and default changes', async () => {
   const input = await migration(
-    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.alterTable('seeds').alterColumn('owner', (col) => col.setDataType(sql`uuid using owner::uuid`)).alterColumn('label', (col) => col.setNotNull()).alterColumn('note', (col) => col.dropNotNull()).alterColumn('other', (col) => col.setDataType('text')).alterColumn('dynamic', (col) => col.setDataType(sql`${ctx.type}`)).alterColumn('defaulted', (col) => col.setDefault(1)).alterColumn(ctx.name, (col) => col.setNotNull()).execute(); }",
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.alterTable('seeds').alterColumn('owner', (col) => col.setDataType(sql`uuid using owner::uuid`)).alterColumn('label', (col) => col.setNotNull()).alterColumn('note', (col) => col.dropNotNull()).alterColumn('other', (col) => col.setDataType('text')).alterColumn('dynamic', (col) => col.setDataType(sql`${ctx.type}`)).alterColumn('defaulted', (col) => col.setDefault(sql`gen_random_uuid()`)).alterColumn('cleared', (col) => col.dropDefault()).alterColumn('computed', (col) => col.setDefault(ctx.value)).alterColumn('renamed', (col) => col.setDataType('text').setNotNull().dropIdentity()).alterColumn(ctx.name, (col) => col.setNotNull()).execute(); }",
     'postgresql',
   )
   const columns = input.nodes.filter(({ kind }) => kind === 'column')
@@ -1047,10 +1047,18 @@ test('Kysely alterColumn records statically known type and nullability changes',
     { name: 'label', type: undefined, nullable: false, action: 'alter' },
     { name: 'note', type: undefined, nullable: true, action: 'alter' },
     { name: 'other', type: 'text', nullable: undefined, action: 'alter' },
+    { name: 'defaulted', type: undefined, nullable: undefined, action: 'alter' },
+    { name: 'cleared', type: undefined, nullable: undefined, action: 'alter' },
+    { name: 'renamed', type: 'text', nullable: false, action: 'alter' },
   ])
+  expect(columns.find(({ name }) => name === 'defaulted')?.default).toBe('gen_random_uuid ( )')
+  const cleared = columns.find(({ name }) => name === 'cleared')!
+  expect(Object.hasOwn(cleared, 'default') && cleared.default === undefined).toBe(true)
   expect(input.gaps.map(({ message }) => message)).toEqual([
     'Dynamic Kysely column type cannot be analyzed.',
-    'Kysely column modifier is outside static analysis: setDefault',
+    'Dynamic Kysely default cannot be analyzed.',
+    'Kysely column modifier is outside static analysis: dropIdentity',
     'Dynamic Kysely column alteration cannot be analyzed.',
+    'Unqualified function call cannot be resolved without catalog search-path information.',
   ])
 })

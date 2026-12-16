@@ -93,6 +93,11 @@ function alterColumn(call: CallExpression, context: BuilderContext): void {
       else values.type = type
     } else if (method === 'setNotNull') values.nullable = false
     else if (method === 'dropNotNull') values.nullable = true
+    else if (method === 'setDefault') {
+      const value = expression(modifier.arguments[0], context)
+      if (value === undefined) context.gap(modifier, 'Dynamic Kysely default cannot be analyzed.')
+      else values.default = value
+    } else if (method === 'dropDefault') values.default = undefined
     else context.gap(modifier, 'Kysely column modifier is outside static analysis: ' + method)
   }
   if (Object.keys(values).length)
