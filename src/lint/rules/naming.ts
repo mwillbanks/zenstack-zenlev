@@ -181,6 +181,14 @@ const foreignName = defineRule((context, config) => ({
   },
 }))
 
+function postgresPrimaryKeyName(node: LintNode): string | undefined {
+  if (node.kind !== 'primary-key' || node.dialect !== 'postgresql' || node.generated !== true)
+    return
+  // PostgreSQL truncates the table part once table + '_pkey' exceeds 63 bytes.
+  if (!node.table || new TextEncoder().encode(node.table).length > 58) return
+  return node.table + '_pkey'
+}
+
 const constraintName = defineRule((context, config) => ({
   '*': (node) => {
     if (
@@ -212,7 +220,8 @@ const constraintName = defineRule((context, config) => ({
     }
     const configured = record(config.templates)[node.kind] ?? config.template
     if (configured === undefined) return
-    if (!node.name || node.nameKnown === false)
+    const name = node.name || postgresPrimaryKeyName(node)
+    if (!name || node.nameKnown === false)
       return context.gap('The final generated name is unavailable.', node)
     if (
       node.columnsKnown === false &&
@@ -224,8 +233,7 @@ const constraintName = defineRule((context, config) => ({
         node,
       )
     const expected = constraintTemplate(node, config)
-    if (node.name !== expected)
-      report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
+    if (name !== expected) report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
   },
 }))
 
