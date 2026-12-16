@@ -1,0 +1,16 @@
+src/lint/rules/keys.ts
+  h_0d88d2d82561a7 70
+test/lint/rules/keys.test.ts
+  h_0d88d2d82561a7 252-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f7383f437e347fef857e8c10ddf2cab667cf459e",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
