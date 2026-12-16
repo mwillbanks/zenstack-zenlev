@@ -67,7 +67,7 @@ const primaryType = defineRule((context, config) => ({
             sameColumn(candidate, candidate.name, node.name),
         )) ||
       node
-    const allowed = strings(config.types)
+    const allowed = node.action === 'alter' && node.type === undefined ? [] : strings(config.types)
     if (allowed.length && state.type === undefined)
       context.gap('Primary key type is unavailable.', node)
     else if (allowed.length && !allowed.some((type) => sameType(node, state.type!, type)))
