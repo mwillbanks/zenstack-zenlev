@@ -178,7 +178,16 @@ export function readKyselyBuilder(
     const first = chain[0]
     if (!first) return false
     const method = methodOf(first)
-    if (!['createTable', 'dropTable', 'createIndex', 'dropIndex', 'createSchema'].includes(method))
+    if (
+      ![
+        'createTable',
+        'alterTable',
+        'dropTable',
+        'createIndex',
+        'dropIndex',
+        'createSchema',
+      ].includes(method)
+    )
       return false
     const objectName = staticString(first.arguments[0])
     if (!objectName) {
@@ -233,9 +242,14 @@ export function readKyselyBuilder(
       emit(context, 'table', target.name, {
         table: undefined,
         identity: identity(target.schema, target.name),
-        action: method === 'dropTable' ? 'drop' : 'create',
+        action: method === 'dropTable' ? 'drop' : method === 'alterTable' ? 'alter' : 'create',
       })
       if (method === 'createTable') readTable(chain.slice(1), context)
+      else if (method === 'alterTable') {
+        readTable(chain.slice(1), context)
+        for (const node of context.nodes)
+          Object.assign(node, node.kind === 'table' ? { checksKnown: false } : { action: 'alter' })
+      }
     }
     addInput({ nodes: context.nodes, gaps: context.gaps })
     return true

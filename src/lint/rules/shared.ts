@@ -1,4 +1,5 @@
 import { identity } from '../../identity'
+import { physicalType } from '../../schema/diff/comparison'
 import { columnNameKey, tableNameKey } from '../../schema/catalog/shared'
 import type { Dialect } from '../../types'
 import type { RuleDefinition } from './definitions'
@@ -35,6 +36,46 @@ export function matches(value: string, pattern: string): boolean {
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('.*')
   return new RegExp('^' + expression + '$').test(value)
+}
+
+const postgresqlAliases: readonly (readonly [RegExp, string])[] = [
+  [/^timestamptz\b/, 'timestamp with time zone'],
+  [/^timetz\b/, 'time with time zone'],
+  [/^(?:int4|int)$/, 'integer'],
+  [/^int8$/, 'bigint'],
+  [/^int2$/, 'smallint'],
+  [/^bool$/, 'boolean'],
+  [/^float8$/, 'double precision'],
+  [/^float4$/, 'real'],
+  [/^bpchar\b/, 'character'],
+  [/^char\b/, 'character'],
+  [/^varbit\b/, 'bit varying'],
+  [/^serial4$/, 'serial'],
+  [/^serial8$/, 'bigserial'],
+  [/^serial2$/, 'smallserial'],
+]
+
+function canonicalType(type: string, dialect: string | undefined): string {
+  if (dialect !== 'mysql' && dialect !== 'postgresql' && dialect !== 'sqlite')
+    return type.toLowerCase().replace(/\s+/g, ' ').trim()
+  const physical = physicalType(type, dialect)
+  if (dialect !== 'postgresql') return physical
+  const compact = physical
+    .replace(/\s*\(\s*/g, '(')
+    .replace(/\s*,\s*/g, ',')
+    .replace(/\s*\)/g, ')')
+  return postgresqlAliases.reduce((value, [alias, name]) => value.replace(alias, name), compact)
+}
+
+export function sameType(node: LintNode, actual: string, configured: string): boolean {
+  return canonicalType(actual, node.dialect) === canonicalType(configured, node.dialect)
+}
+
+export function sqlExpression(value: string): string {
+  return value
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim()
 }
 
 export function qualified(node: LintNode): string {
