@@ -1073,3 +1073,31 @@ test('Kysely alterTable keeps function calls in column defaults as calls', async
   expect(calls.every(({ action }) => action === 'call')).toBe(true)
   expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({ action: 'alter' })
 })
+
+test('Kysely alterTable renames and constraint drops become table evidence', async () => {
+  const input = await migration(
+    "export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').renameColumn('active', 'is_active').execute(); await ctx.db.schema.withSchema('app').alterTable('seeds').renameConstraint('seeds_active_check', 'seeds_is_active_check').execute(); await ctx.db.schema.withSchema('app').alterTable('seeds').dropConstraint('fk_seeds_owner_id').ifExists().execute(); await ctx.db.schema.alterTable('seeds').renameColumn(ctx.from, 'to').execute(); await ctx.db.schema.alterTable('seeds').dropConstraint('fk_cascade').cascade().execute(); }",
+    'postgresql',
+  )
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({
+    name: 'is_active',
+    previousName: 'active',
+    table: 'seeds',
+    schema: 'app',
+    action: 'rename',
+    partial: true,
+  })
+  expect(
+    input.nodes
+      .filter(({ kind }) => kind === 'constraint')
+      .map(({ name, previousName, action }) => ({ name, previousName, action })),
+  ).toEqual([
+    { name: 'seeds_is_active_check', previousName: 'seeds_active_check', action: 'rename' },
+    { name: 'fk_seeds_owner_id', previousName: undefined, action: 'drop' },
+    { name: 'fk_cascade', previousName: undefined, action: 'drop' },
+  ])
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Dynamic Kysely rename cannot be analyzed.',
+    'Kysely schema modifier is outside static analysis: cascade',
+  ])
+})
