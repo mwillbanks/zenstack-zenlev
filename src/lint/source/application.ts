@@ -23,6 +23,7 @@ import {
   bindApplicationValue,
   clientOnlyMember,
   knownApplicationModule,
+  reflectedProperty,
   unknownValue,
   uncertainApplicationValue,
   unresolvedQueryMember,
@@ -576,6 +577,7 @@ async function readApplication(
           else {
             const argumentValue = applicationValue(argument, local)
             const resolved =
+              reflectedProperty(node, local) !== undefined ||
               (callee?.defined !== undefined && linted.has(callee.defined)) ||
               (callee?.parameters
                 ? applicationDatabaseValue(callee.parameters[index])
