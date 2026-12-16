@@ -249,4 +249,8 @@ test('primary key alterations are checked against the resolved column state', ()
   expect(
     inspect('keys/primary-type', [primary, created, cleared], config, [cleared]).reports,
   ).toHaveLength(1)
+  const nullability = { ...base, type: undefined, action: 'alter' as const, nullable: false }
+  const untyped = inspect('keys/primary-type', [primary, nullability], { types: ['uuid'] })
+  expect(untyped.gaps).toEqual([])
+  expect(untyped.reports).toEqual([])
 })
