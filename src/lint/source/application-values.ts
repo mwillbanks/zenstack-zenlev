@@ -357,8 +357,10 @@ export function applicationValue(
       node.typeName.type === 'Identifier' &&
       derivedTypes.has(node.typeName.name) &&
       !scope.has(node.typeName.name)
-    )
-      return applicationValue(wrapped, scope)
+    ) {
+      const value = applicationValue(wrapped, scope)
+      if (applicationDatabaseValue(value)) return value
+    }
     const named = applicationValue(node.typeName, scope)
     return named?.result ?? applicationTypeMembers(node) ?? (named ? typedValue : undefined)
   }
