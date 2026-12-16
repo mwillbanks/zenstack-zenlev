@@ -672,3 +672,23 @@ test('follows workspace package re-exports to typed helpers', async () => {
   const result = await lint({ source: ['app/*.ts'] })
   expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
 })
+
+test('resolves helper parameters typed through utility, union, and intersection types', async () => {
+  await write(
+    'app/derived.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      'picked(db)',
+      'combined(db)',
+      'either(db)',
+      'plain(db)',
+      "function picked(client: Readonly<Partial<Pick<Kysely<Schema>, 'selectFrom'>>>) {}",
+      'function combined(client: Extra & Omit<Kysely<Schema>, "schema">) {}',
+      'function either(client: Kysely<Schema> | Other) {}',
+      'function plain(client: Pick<Other, "id">) {}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
+})
