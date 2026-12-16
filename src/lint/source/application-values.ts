@@ -22,6 +22,8 @@ export interface ApplicationValue {
   readonly query?: 'query-builder' | 'query-api' | 'raw' | 'schema-change' | undefined
   readonly direct?: 'kysely' | 'low-level' | undefined
   readonly transaction?: boolean | undefined
+  /** Declared parameter types of a function analyzed in the same module. */
+  readonly parameters?: readonly (ApplicationValue | undefined)[] | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>
