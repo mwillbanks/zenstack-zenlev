@@ -130,3 +130,28 @@ test('column conventions resolve renamed and altered columns from the known colu
   const wrong = { ...renamed, name: 'active_flag' }
   expect(inspect('columns/conventions', [created, wrong], config, [wrong]).reports).toHaveLength(1)
 })
+
+test('column conventions check partial alterations against the resolved column state', () => {
+  const created = node('column', 'is_active', { table: 'orders', type: 'boolean' })
+  const altered = node('column', 'is_active', {
+    table: 'orders',
+    action: 'alter',
+    partial: true,
+    nullable: false,
+  })
+  const resolved = inspect('columns/conventions', [created, altered], {
+    types: ['boolean'],
+    prefixes: ['is_'],
+    allowedTypes: ['boolean'],
+  })
+  expect(resolved.gaps).toHaveLength(0)
+  expect(resolved.reports).toHaveLength(0)
+  const other = node('column', 'is_active', { table: 'invoices', type: 'boolean' })
+  expect(
+    inspect('columns/conventions', [other, altered], { types: ['boolean'] }).gaps,
+  ).toHaveLength(1)
+  const typed = { ...altered, type: 'text' }
+  expect(
+    inspect('columns/conventions', [created, typed], { allowedTypes: ['boolean'] }).reports,
+  ).toHaveLength(1)
+})
