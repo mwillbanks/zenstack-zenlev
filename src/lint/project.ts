@@ -124,7 +124,7 @@ async function readOffline(
   }
   if (application.length > 0) {
     const { createApplicationLintReader } = await import('./source/application')
-    const readApplicationLintInput = createApplicationLintReader()
+    const readApplicationLintInput = createApplicationLintReader(source)
     const mode = applicationMode(project, schema.dialect)
     for (const path of application) {
       batches.push(await readApplicationLintInput(path, dialect, mode))

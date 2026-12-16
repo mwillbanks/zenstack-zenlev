@@ -495,28 +495,95 @@ test('validates source input and query options before scanning', async () => {
   ).rejects.toThrow('Invalid lint options')
 })
 
-test('resolves database values passed to local helpers whose parameter declares the client type', async () => {
+test('resolves database values passed to unlinted helpers whose parameter declares the client type', async () => {
   await write(
-    'app/helpers.ts',
+    'lib/helpers.ts',
     [
       "import { Kysely } from 'kysely'",
-      'const db = new Kysely(options)',
-      'typed(db, 1)',
-      'untyped(db)',
-      'typed(1, db)',
-      'function typed(client: Kysely<Schema>, count: number) {',
+      'export function typed(client: Kysely<Schema>, count: number) {',
       "  return client.selectFrom('items').selectAll()",
       '}',
-      'function untyped(client) {',
+      'export function untyped(client) {',
       '  return client',
       '}',
     ].join('\n'),
   )
-  const result = await lint()
+  await write(
+    'app/helpers.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "import { typed, untyped } from '../lib/helpers.ts'",
+      'const db = new Kysely(options)',
+      'typed(db, 1)',
+      'untyped(db)',
+      'typed(1, db)',
+    ].join('\n'),
+  )
+  const result = await lint({ source: ['app/*.ts'] })
   expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([
-    [4, 9],
-    [5, 10],
+    [5, 9],
+    [6, 10],
   ])
+})
+
+test('treats database values passed to helpers defined in linted source as covered', async () => {
+  await write(
+    'app/linted-helper.ts',
+    [
+      "import { sql } from 'kysely'",
+      'export function shared(client) {',
+      '  sql`select 1`',
+      '  return client',
+      '}',
+    ].join('\n'),
+  )
+  await write('lib/outside.ts', 'export function outside(client) {\n  return client\n}')
+  await write(
+    'app/covered.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "import { shared } from './linted-helper.ts'",
+      "import { outside } from '../lib/outside.ts'",
+      "import { installed } from 'some-package'",
+      'const db = new Kysely(options)',
+      'const local = (client) => client',
+      'function declared(client) { return client }',
+      'shared(db)',
+      'local(db)',
+      'declared(db)',
+      'outside(db)',
+      'installed(db)',
+      'handlers[name](db)',
+    ].join('\n'),
+  )
+  const result = await lint({ source: ['app/*.ts'] })
+  expect(
+    result.coverage.gaps.map(({ source }) => [source?.path, source?.line, source?.column]),
+  ).toEqual([
+    ['app/covered.ts', 11, 9],
+    ['app/covered.ts', 12, 11],
+    ['app/covered.ts', 13, 16],
+  ])
+  expect(
+    result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.path, source?.line]),
+  ).toContainEqual([prefix + 'no-raw', 'app/linted-helper.ts', 3])
+})
+
+test('follows linted helper modules beyond the per-file module limit', async () => {
+  const names = Array.from({ length: 70 }, (_, index) => 'h' + index)
+  for (const name of names)
+    await write('app/helpers/' + name + '.ts', 'export function ' + name + '(client) {}')
+  await write(
+    'app/many.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      ...names.map((name) => 'import { ' + name + " } from './helpers/" + name + ".ts'"),
+      'const db = new Kysely(options)',
+      ...names.map((name) => name + '(db)'),
+    ].join('\n'),
+  )
+  const result = await lint({ source: ['app/**/*.ts'] })
+  expect(result.coverage.gaps).toEqual([])
 })
 
 test('treats executed query results as data rather than database values', async () => {
@@ -587,22 +654,29 @@ test('follows workspace package re-exports to typed helpers', async () => {
 
 test('resolves helper parameters typed through utility, union, and intersection types', async () => {
   await write(
+    'lib/derived.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "export function picked(client: Readonly<Partial<Pick<Kysely<Schema>, 'selectFrom'>>>) {}",
+      'export function combined(client: Extra & Omit<Kysely<Schema>, "schema">) {}',
+      'export function either(client: Kysely<Schema> | Other) {}',
+      'export function plain(client: Pick<Other, "id">) {}',
+    ].join('\n'),
+  )
+  await write(
     'app/derived.ts',
     [
       "import { Kysely } from 'kysely'",
+      "import { picked, combined, either, plain } from '../lib/derived.ts'",
       'const db = new Kysely(options)',
       'picked(db)',
       'combined(db)',
       'either(db)',
       'plain(db)',
-      "function picked(client: Readonly<Partial<Pick<Kysely<Schema>, 'selectFrom'>>>) {}",
-      'function combined(client: Extra & Omit<Kysely<Schema>, "schema">) {}',
-      'function either(client: Kysely<Schema> | Other) {}',
-      'function plain(client: Pick<Other, "id">) {}',
     ].join('\n'),
   )
-  const result = await lint()
-  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
+  const result = await lint({ source: ['app/*.ts'] })
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[7, 7]])
 })
 
 test('treats Kysely operation node factories and keyed collections as non-query values', async () => {

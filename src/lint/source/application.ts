@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
 import type { LintGap, LintInput, LintNode, LintSource } from '../types'
@@ -47,7 +48,12 @@ function workspaceSource(target: string): boolean {
   return /\.[cm]?tsx?$/.test(target) && !target.split(sep).includes('node_modules')
 }
 
-function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = false): void {
+function predeclare(
+  body: readonly Node[],
+  scope: ApplicationScope,
+  hoisted = false,
+  defined?: string,
+): void {
   for (const statement of body) {
     const declaration =
       statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
@@ -58,6 +64,7 @@ function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = fa
       scope.set(declaration.id.name, {
         kind: 'other',
         parameters: declaration.params.map((parameter) => applicationParameter(parameter, scope)),
+        defined,
       })
   }
   for (const statement of body) {
@@ -154,10 +161,22 @@ async function readParsedModule(
   return pending
 }
 
-/** Share bounded parsed source snapshots within one lint invocation. */
-export function createApplicationLintReader(): ApplicationLintReader {
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/**
+ * Share bounded parsed source snapshots within one lint invocation. Functions defined in `linted`
+ * files are linted directly, so database values passed to them need no parameter types.
+ */
+export function createApplicationLintReader(linted: Iterable<string> = []): ApplicationLintReader {
   const parsed: ParsedModules = new Map()
-  return (path, dialect, mode) => readApplication(path, dialect, mode, parsed)
+  const analysed = new Set([...linted].map(realPath))
+  return (path, dialect, mode) => readApplication(path, dialect, mode, parsed, analysed)
 }
 
 async function readApplication(
@@ -165,6 +184,7 @@ async function readApplication(
   dialect: string | undefined,
   mode: 'zenstack' | 'standalone',
   parsed: ParsedModules,
+  linted: ReadonlySet<string>,
 ): Promise<LintInput> {
   const modules = new Map<string, ApplicationValue>()
   const input: { nodes: LintNode[]; gaps: LintGap[] } = { nodes: [], gaps: [] }
@@ -207,7 +227,12 @@ async function readApplication(
           /* Unresolved provenance is reported at query use. */
         }
         if (target && !specifier.startsWith('.') && !workspaceSource(target)) target = undefined
-        if (target && !parents.has(target) && parents.size < 12 && modules.size < 64) {
+        if (
+          target &&
+          !parents.has(target) &&
+          parents.size < 12 &&
+          (modules.size < 64 || linted.has(realPath(target)))
+        ) {
           module = modules.get(target)
           if (!module) {
             modules.set(target, unknownValue)
@@ -226,6 +251,7 @@ async function readApplication(
     const scope: ApplicationScope = new Map()
     const exports = new Map<string, ApplicationValue>()
     const fingerprint = module.fingerprint
+    const defined = realPath(module.path)
     const base: LintSource = { path: module.path, line: 1, column: 1, fingerprint }
     const invocations = new WeakMap<Node, Node>()
     const locations = new WeakMap<Node, LintSource>()
@@ -343,7 +369,7 @@ async function readApplication(
         bind(parameter, index === 0 ? transaction : undefined, local)
       if (node.body) {
         const body = new Map(local)
-        predeclare(hoistedDeclarations(node.body), body, true)
+        predeclare(hoistedDeclarations(node.body), body, true, defined)
         for (const name of parameters.keys()) body.set(name, local.get(name))
         visit(node.body, body)
       }
@@ -371,7 +397,7 @@ async function readApplication(
       if (node.type === 'BlockStatement') {
         const block = new Map(local)
         const shadowed: ApplicationScope = new Map()
-        predeclare(node.body, block)
+        predeclare(node.body, block, false, defined)
         predeclare(node.body, shadowed)
         for (const statement of node.body) visit(statement, block)
         mergeAssignments(local, block, false, shadowed)
@@ -469,7 +495,15 @@ async function readApplication(
       }
       if (node.type === 'VariableDeclarator') {
         if (node.init) visit(node.init, local)
-        const value = applicationValue(node.init, local)
+        const init = node.init && unwrapApplicationExpression(node.init)
+        const value =
+          init?.type === 'ArrowFunctionExpression' || init?.type === 'FunctionExpression'
+            ? {
+                kind: 'other' as const,
+                parameters: init.params.map((parameter) => applicationParameter(parameter, local)),
+                defined,
+              }
+            : applicationValue(node.init, local)
         if (node.init?.type === 'Identifier' && value?.direct === 'low-level')
           effects(node.init, value, node.init.name)
         bind(node.id, value, local)
@@ -521,6 +555,7 @@ async function readApplication(
             const argumentValue = applicationValue(argument, local)
             const resolved =
               reflectedProperty(node, local) !== undefined ||
+              (callee?.defined !== undefined && linted.has(callee.defined)) ||
               (callee?.parameters
                 ? applicationDatabaseValue(callee.parameters[index])
                 : callee !== undefined && callee.kind !== 'unknown')
@@ -576,8 +611,8 @@ async function readApplication(
           result: applicationValue(declaration.typeAnnotation, scope),
         })
     }
-    predeclare(hoistedDeclarations(module.program), scope, true)
-    predeclare(module.program.body, scope)
+    predeclare(hoistedDeclarations(module.program), scope, true, defined)
+    predeclare(module.program.body, scope, false, defined)
     for (const statement of module.program.body) visit(statement, scope)
     for (const statement of module.program.body) {
       if (statement.type === 'ExportDefaultDeclaration') {
