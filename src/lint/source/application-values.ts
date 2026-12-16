@@ -226,8 +226,15 @@ export function applicationProperty(
     return { kind: 'method', query: 'query-api' }
   if (value.kind === 'builder') {
     if (name === 'schema') return { kind: 'schema', query: 'schema-change', direct: value.direct }
-    if (name === 'transaction')
+    if (name === 'transaction' || name === 'connection')
       return { kind: 'method', result: { ...value, transaction: true }, direct: value.direct }
+    if (value.transaction && name === 'execute')
+      return {
+        kind: 'method',
+        transaction: true,
+        result: { ...value, transaction: undefined, query: undefined },
+        direct: value.direct,
+      }
     if (executionMethods.has(name))
       return { kind: 'method', query: undefined, direct: value.direct }
     return {
