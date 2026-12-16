@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
 import type { LintGap, LintInput, LintNode, LintSource } from '../types'
 import { sourceAt } from './tokens'
@@ -8,6 +8,7 @@ import {
   applicationIterationValue,
   applicationMember,
   applicationName,
+  applicationParameter,
   applicationProperty,
   applicationTypeDeclaration,
   applicationValue,
@@ -42,6 +43,11 @@ function declarations(statement: Node): readonly Node[] {
   return []
 }
 
+/** A bare specifier is followed only into workspace TypeScript source, never into installed packages. */
+function workspaceSource(target: string): boolean {
+  return /\.[cm]?tsx?$/.test(target) && !target.split(sep).includes('node_modules')
+}
+
 function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = false): void {
   for (const statement of body) {
     const declaration =
@@ -52,11 +58,7 @@ function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = fa
     if (declaration?.type === 'FunctionDeclaration' && declaration.id)
       scope.set(declaration.id.name, {
         kind: 'other',
-        parameters: declaration.params.map((parameter) =>
-          parameter.type === 'Identifier' && parameter.typeAnnotation
-            ? applicationValue(parameter.typeAnnotation, scope)
-            : undefined,
-        ),
+        parameters: declaration.params.map((parameter) => applicationParameter(parameter, scope)),
       })
   }
   for (const statement of body) {
@@ -198,13 +200,14 @@ async function readApplication(
       if (!statement.source) continue
       const specifier = statement.source.value
       let module = knownApplicationModule(specifier)
-      if (!module && specifier.startsWith('.')) {
+      if (!module) {
         let target: string | undefined
         try {
           target = Bun.resolveSync(specifier, dirname(filePath))
         } catch {
           /* Unresolved provenance is reported at query use. */
         }
+        if (target && !specifier.startsWith('.') && !workspaceSource(target)) target = undefined
         if (target && !parents.has(target) && parents.size < 12 && modules.size < 64) {
           module = modules.get(target)
           if (!module) {

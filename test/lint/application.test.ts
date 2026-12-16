@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { lintProject, type LintConfig } from '../../src'
 
@@ -639,4 +639,36 @@ test('resolves database values passed to parameters declared with a function typ
   )
   const result = await lint()
   expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[7, 9]])
+})
+
+test('follows workspace package re-exports to typed helpers', async () => {
+  await write(
+    'packages/data/package.json',
+    JSON.stringify({ name: '@acme/data', type: 'module', exports: { '.': './src/index.ts' } }),
+  )
+  await write('packages/data/src/index.ts', "export { scoped } from './clients.ts'")
+  await write(
+    'packages/data/src/clients.ts',
+    [
+      "import type { ClientContract } from '@zenstackhq/orm'",
+      'export function scoped(name: string, client: ClientContract<Schema> = fallback()) {',
+      '  return client',
+      '}',
+    ].join('\n'),
+  )
+  await mkdir(join(cwd, 'node_modules/@acme'), { recursive: true })
+  await symlink(join(cwd, 'packages/data'), join(cwd, 'node_modules/@acme/data'))
+  await write(
+    'app/workspace.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "import { scoped } from '@acme/data'",
+      "import { other } from 'unresolvable-package'",
+      'const db = new Kysely(options)',
+      "scoped('trusted', db)",
+      'other(db)',
+    ].join('\n'),
+  )
+  const result = await lint({ source: ['app/*.ts'] })
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
 })

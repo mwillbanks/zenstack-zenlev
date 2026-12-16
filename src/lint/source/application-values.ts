@@ -138,7 +138,10 @@ export function knownApplicationModule(name: string): ApplicationValue | undefin
   if (name === '@zenstackhq/orm')
     return {
       kind: 'module',
-      members: new Map([['ZenStackClient', { kind: 'constructor', result: client }]]),
+      members: new Map<string, ApplicationValue>([
+        ['ZenStackClient', { kind: 'constructor', result: client }],
+        ['ClientContract', { kind: 'other', result: client }],
+      ]),
     }
   if (
     [
@@ -354,14 +357,21 @@ export function applicationValue(
   if (node.type === 'TSFunctionType')
     return {
       kind: 'other',
-      parameters: node.params.map((parameter) =>
-        parameter.type === 'Identifier' && parameter.typeAnnotation
-          ? applicationValue(parameter.typeAnnotation, scope)
-          : undefined,
-      ),
+      parameters: node.params.map((parameter) => applicationParameter(parameter, scope)),
     }
   if (node.type === 'TSQualifiedName')
     return applicationProperty(applicationValue(node.left, scope), node.right.name)
+}
+
+/** The declared type of a parameter, including one with a default value. */
+export function applicationParameter(
+  parameter: Node,
+  scope: ApplicationScope,
+): ApplicationValue | undefined {
+  const target = parameter.type === 'AssignmentPattern' ? parameter.left : parameter
+  return target.type === 'Identifier' && target.typeAnnotation
+    ? applicationValue(target.typeAnnotation, scope)
+    : undefined
 }
 
 export function unwrapApplicationExpression(node: Node): Node {
