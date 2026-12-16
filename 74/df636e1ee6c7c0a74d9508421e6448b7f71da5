@@ -1,0 +1,21 @@
+src/lint/source/application-values.ts
+  s_3113ca9684543a::t_c7da4e5f55be5a 70-82,117,319-325
+test/lint/application.test.ts
+  s_3113ca9684543a::t_7a6b84dd3fcc38 497-535
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "74df636e1ee6c7c0a74d9508421e6448b7f71da5",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
