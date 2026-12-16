@@ -83,6 +83,14 @@ const keyedCollection: ApplicationValue = {
     ]),
   ]),
 }
+/** Builder methods that run the query and resolve to rows, not to another builder. */
+const executionMethods = new Set([
+  'execute',
+  'executeTakeFirst',
+  'executeTakeFirstOrThrow',
+  'executeQuery',
+  'stream',
+])
 const rawMethods = new Set(['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe'])
 const driverMethods = new Set([
   'query',
@@ -230,6 +238,8 @@ export function applicationProperty(
     if (name === 'schema') return { kind: 'schema', query: 'schema-change', direct: value.direct }
     if (name === 'transaction')
       return { kind: 'method', result: { ...value, transaction: true }, direct: value.direct }
+    if (executionMethods.has(name))
+      return { kind: 'method', query: undefined, direct: value.direct }
     return {
       kind: 'method',
       result: { ...value, query: undefined },
@@ -241,7 +251,8 @@ export function applicationProperty(
   if (value.kind === 'schema') return { kind: 'method', result: value, direct: value.direct }
   if (value.kind === 'sql') return { kind: 'method', query: 'raw', result: { kind: 'sql' } }
   if (value.kind === 'driver') {
-    if (driverMethods.has(name)) return { kind: 'method', query: 'raw', result: driver }
+    if (driverMethods.has(name))
+      return { kind: 'method', query: 'raw', result: name === 'prepare' ? driver : undefined }
     if (['connect', 'promise', 'getConnection'].includes(name))
       return { kind: 'method', result: driver }
   }
@@ -340,6 +351,15 @@ export function applicationValue(
   }
   if (node.type === 'TSTypeLiteral' || node.type === 'TSInterfaceBody')
     return applicationTypeMembers(node)
+  if (node.type === 'TSFunctionType')
+    return {
+      kind: 'other',
+      parameters: node.params.map((parameter) =>
+        parameter.type === 'Identifier' && parameter.typeAnnotation
+          ? applicationValue(parameter.typeAnnotation, scope)
+          : undefined,
+      ),
+    }
   if (node.type === 'TSQualifiedName')
     return applicationProperty(applicationValue(node.left, scope), node.right.name)
 }
