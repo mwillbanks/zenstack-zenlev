@@ -5,6 +5,7 @@ import {
   text,
   selected,
   sameTable,
+  sameColumn,
   defineRule,
   defineTableRule,
   report,
@@ -54,10 +55,21 @@ const requiredColumns = defineTableRule((context, config) => ({
 const columnConventions = defineRule((context, config) => ({
   column(node) {
     if (!selected(node, config) || node.action === 'drop') return
+    const type =
+      node.type ??
+      (node.action === 'alter'
+        ? context.nodes.findLast(
+            (candidate) =>
+              candidate.kind === 'column' &&
+              candidate.action !== 'drop' &&
+              candidate.type !== undefined &&
+              sameTable(candidate, node) &&
+              sameColumn(candidate, candidate.name, node.name),
+          )?.type
+        : undefined)
     const types = strings(config.types)
-    if (types.length && node.type === undefined)
-      return context.gap('Column type is unavailable.', node)
-    if (types.length && !types.includes(node.type!)) return
+    if (types.length && type === undefined) return context.gap('Column type is unavailable.', node)
+    if (types.length && !types.includes(type!)) return
     const prefixes = strings(config.prefixes)
     if (prefixes.length && !prefixes.some((prefix) => node.name.startsWith(prefix)))
       report(context, node, 'Use a column prefix from ' + prefixes.join(', ') + '.')
@@ -67,8 +79,8 @@ const columnConventions = defineRule((context, config) => ({
       report(context, node, 'Remove the prohibited column suffix.')
     const allowed = strings(config.allowedTypes)
     if (allowed.length) {
-      if (node.type === undefined) context.gap('Column type is unavailable.', node)
-      else if (!allowed.includes(node.type))
+      if (type === undefined) context.gap('Column type is unavailable.', node)
+      else if (!allowed.includes(type))
         report(context, node, 'Use a permitted column type: ' + allowed.join(', ') + '.')
     }
   },
