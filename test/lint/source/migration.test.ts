@@ -1033,3 +1033,24 @@ test('Kysely alterTable operations outside static analysis remain gaps', async (
     'Kysely schema modifier is outside static analysis: dropColumn',
   ])
 })
+
+test('Kysely alterColumn records statically known type and nullability changes', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.alterTable('seeds').alterColumn('owner', (col) => col.setDataType(sql`uuid using owner::uuid`)).alterColumn('label', (col) => col.setNotNull()).alterColumn('note', (col) => col.dropNotNull()).alterColumn('other', (col) => col.setDataType('text')).alterColumn('dynamic', (col) => col.setDataType(sql`${ctx.type}`)).alterColumn('defaulted', (col) => col.setDefault(1)).alterColumn(ctx.name, (col) => col.setNotNull()).execute(); }",
+    'postgresql',
+  )
+  const columns = input.nodes.filter(({ kind }) => kind === 'column')
+  expect(
+    columns.map(({ name, type, nullable, action }) => ({ name, type, nullable, action })),
+  ).toEqual([
+    { name: 'owner', type: 'uuid', nullable: undefined, action: 'alter' },
+    { name: 'label', type: undefined, nullable: false, action: 'alter' },
+    { name: 'note', type: undefined, nullable: true, action: 'alter' },
+    { name: 'other', type: 'text', nullable: undefined, action: 'alter' },
+  ])
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Dynamic Kysely column type cannot be analyzed.',
+    'Kysely column modifier is outside static analysis: setDefault',
+    'Dynamic Kysely column alteration cannot be analyzed.',
+  ])
+})
