@@ -1,0 +1,31 @@
+src/lint/source/application-values.ts
+  s_3113ca9684543a::t_d71b6223097a23 383,409-413
+  s_3113ca9684543a::t_359e178d02564a 279-288,291-292
+  s_3113ca9684543a::t_a7354f4b209e91 77
+  s_3113ca9684543a::t_c6ac4275bc3d30 289-290
+  s_3113ca9684543a::t_e85dfb8deae5c1 278
+  s_3113ca9684543a::t_5085c0ae20b3c5 374-379,418
+  s_3113ca9684543a::t_5887201fcac364 293-296,380-382,384,414-417
+src/lint/source/application.ts
+  s_3113ca9684543a::t_f7171f823f6cf6 579-580,582-584
+  s_3113ca9684543a::t_8b03718527c316 26
+test/lint/application.test.ts
+  s_3113ca9684543a::t_db47569648a1e2 872
+  s_3113ca9684543a::t_c7ddcad9ab7282 842-871,873-875
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f02081eaf0218ecf520a26b276b23afa13956d01",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
