@@ -643,3 +643,37 @@ test('still reviews database values passed to shadowed collection constructors',
   const result = await lint()
   expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([5])
 })
+
+test('resolves helpers reached through Reflect.get, optional function types, and typed maps', async () => {
+  await write(
+    'app/dispatch.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      'type Check = (client: Kysely<Schema>) => Promise<void>',
+      'const db = new Kysely(options)',
+      'const orm = new ZenStackClient(schema, options)',
+      'let bound: Check | undefined',
+      'export async function run(key: string, untyped: Map<string, Check>) {',
+      '  await bound?.(db)',
+      '  const readers = new Map<string, Check>([])',
+      '  await readers.get(key)?.(db)',
+      '  await new Map().get(key)(db)',
+      "  const options = Reflect.get(orm, '$options')",
+      "  await Reflect.get(orm, 'item').findMany()",
+      '  Reflect.get(orm, key)',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint({
+    rules: { [prefix + 'allowed-types']: ['error', { allow: ['query-builder'] }] },
+  })
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([
+    [11, 28],
+    [14, 15],
+  ])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-direct-kysely', 4],
+    [prefix + 'allowed-types', 13],
+  ])
+})

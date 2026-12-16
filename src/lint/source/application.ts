@@ -13,6 +13,7 @@ import {
   applicationValue,
   bindApplicationValue,
   knownApplicationModule,
+  reflectedProperty,
   unknownValue,
   uncertainApplicationValue,
   unresolvedQueryMember,
@@ -518,9 +519,11 @@ async function readApplication(
             visitFunction(argument, local, callee.result)
           else {
             const argumentValue = applicationValue(argument, local)
-            const resolved = callee?.parameters
-              ? applicationDatabaseValue(callee.parameters[index])
-              : callee !== undefined && callee.kind !== 'unknown'
+            const resolved =
+              reflectedProperty(node, local) !== undefined ||
+              (callee?.parameters
+                ? applicationDatabaseValue(callee.parameters[index])
+                : callee !== undefined && callee.kind !== 'unknown')
             if (
               !resolved &&
               argumentValue &&

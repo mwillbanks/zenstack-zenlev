@@ -79,6 +79,7 @@ const executionMethods = new Set([
   'executeQuery',
   'stream',
 ])
+const absentTypes = new Set(['TSUndefinedKeyword', 'TSNullKeyword', 'TSVoidKeyword'])
 const keyedCollections = new Set(['Map', 'WeakMap', 'Set', 'WeakSet'])
 /** Built-in collections may key on a database value; values read back stay unresolved. */
 const keyedCollection: ApplicationValue = {
@@ -262,6 +263,25 @@ export function applicationProperty(
   }
 }
 
+/** The literal key of an unshadowed `Reflect.get(target, 'key')`. */
+export function reflectedProperty(node: Node, scope: ApplicationScope): string | undefined {
+  if (
+    node.type !== 'CallExpression' ||
+    node.callee.type !== 'MemberExpression' ||
+    node.callee.object.type !== 'Identifier' ||
+    node.callee.object.name !== 'Reflect' ||
+    scope.has('Reflect')
+  )
+    return
+  const key = node.arguments[1]
+  if (
+    applicationMember(node.callee) === 'get' &&
+    key?.type === 'Literal' &&
+    typeof key.value === 'string'
+  )
+    return key.value
+}
+
 export function applicationValue(
   node: Node | null | undefined,
   scope: ApplicationScope,
@@ -339,8 +359,17 @@ export function applicationValue(
       node.callee.type === 'Identifier' &&
       keyedCollections.has(node.callee.name) &&
       !scope.has(node.callee.name)
-    )
-      return keyedCollection
+    ) {
+      const stored = node.typeArguments?.params[1]
+      const element = stored && applicationValue(stored, scope)
+      if (!element) return keyedCollection
+      const members = new Map(keyedCollection.members)
+      members.set('get', { kind: 'method', result: element })
+      return { ...keyedCollection, members }
+    }
+    const key = reflectedProperty(node, scope)
+    if (key !== undefined)
+      return applicationProperty(applicationValue(node.arguments[0], scope), key)
     const callee = applicationValue(node.callee, scope)
     if (callee?.kind === 'unknown') return unknownValue
     return callee?.result
@@ -362,10 +391,16 @@ export function applicationValue(
     }
     return applicationValue(node.typeName, scope)?.result
   }
-  if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType')
-    return node.types
-      .map((type) => applicationValue(type, scope))
-      .find((value) => applicationDatabaseValue(value))
+  if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType') {
+    const values = node.types.map((type) => applicationValue(type, scope))
+    const present = node.types.filter((type) => !absentTypes.has(type.type))
+    return (
+      values.find((value) => applicationDatabaseValue(value)) ??
+      (node.type === 'TSUnionType' && present.length === 1
+        ? applicationValue(present[0], scope)
+        : undefined)
+    )
+  }
   if (node.type === 'TSFunctionType')
     return {
       kind: 'other',
