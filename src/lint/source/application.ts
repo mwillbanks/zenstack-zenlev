@@ -49,6 +49,15 @@ function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = fa
     if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'var' && !hoisted)
       continue
     for (const id of declarations(statement)) bindApplicationValue(id, undefined, scope)
+    if (declaration?.type === 'FunctionDeclaration' && declaration.id)
+      scope.set(declaration.id.name, {
+        kind: 'other',
+        parameters: declaration.params.map((parameter) =>
+          parameter.type === 'Identifier' && parameter.typeAnnotation
+            ? applicationValue(parameter.typeAnnotation, scope)
+            : undefined,
+        ),
+      })
   }
   for (const statement of body) {
     const declaration =
@@ -505,7 +514,7 @@ async function readApplication(
           effects(node, callee?.result, applicationName(node.callee) ?? 'constructor')
         if (node.callee.type !== 'MemberExpression' && callee?.query)
           effects(node, callee, applicationName(node.callee) ?? 'query')
-        for (const argument of node.arguments) {
+        for (const [index, argument] of node.arguments.entries()) {
           if (
             callee?.transaction &&
             (argument.type === 'ArrowFunctionExpression' || argument.type === 'FunctionExpression')
@@ -513,8 +522,11 @@ async function readApplication(
             visitFunction(argument, local, callee.result)
           else {
             const argumentValue = applicationValue(argument, local)
+            const resolved = callee?.parameters
+              ? applicationDatabaseValue(callee.parameters[index])
+              : callee !== undefined && callee.kind !== 'unknown'
             if (
-              (!callee || callee.kind === 'unknown') &&
+              !resolved &&
               argumentValue &&
               ['client', 'builder', 'delegate', 'driver', 'sql', 'schema'].includes(
                 argumentValue.kind,

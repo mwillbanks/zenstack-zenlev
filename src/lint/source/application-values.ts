@@ -23,6 +23,8 @@ export interface ApplicationValue {
   readonly direct?: 'kysely' | 'low-level' | undefined
   readonly transaction?: boolean | undefined
   readonly typed?: boolean | undefined
+  /** Declared parameter types of a function analyzed in the same module. */
+  readonly parameters?: readonly (ApplicationValue | undefined)[] | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>

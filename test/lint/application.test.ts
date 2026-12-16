@@ -582,3 +582,27 @@ test('still reviews database values passed to shadowed collection constructors',
   const result = await lint()
   expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([5])
 })
+
+test('resolves database values passed to local helpers whose parameter declares the client type', async () => {
+  await write(
+    'app/helpers.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      'typed(db, 1)',
+      'untyped(db)',
+      'typed(1, db)',
+      'function typed(client: Kysely<Schema>, count: number) {',
+      "  return client.selectFrom('items').selectAll()",
+      '}',
+      'function untyped(client) {',
+      '  return client',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([
+    [4, 9],
+    [5, 10],
+  ])
+})
