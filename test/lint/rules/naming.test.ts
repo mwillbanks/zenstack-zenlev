@@ -134,6 +134,20 @@ test('constraint naming supports explicit and generated names with ordered colum
   expect(() => inspect('naming/constraint', [index], { explicit: 'yes' })).toThrow('boolean')
 })
 
+test('constraint naming derives the PostgreSQL default name of an unnamed primary key', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const matching = inspect('naming/constraint', [unnamed], { template: '{table}_pkey' })
+  expect(matching.gaps).toHaveLength(0)
+  expect(matching.reports).toHaveLength(0)
+  expect(inspect('naming/constraint', [unnamed], { template: 'pk_{table}' }).messages[0]).toContain(
+    'pk_orders',
+  )
+  const long = { ...unnamed, table: 'a'.repeat(59) }
+  expect(inspect('naming/constraint', [long], { template: '{table}_pkey' }).gaps).toHaveLength(1)
+  const mysql = { ...unnamed, dialect: 'mysql' }
+  expect(inspect('naming/constraint', [mysql], { template: '{table}_pkey' }).gaps).toHaveLength(1)
+})
+
 test('explicit join definitions support side ordering, templates, and key strategy', () => {
   const relation = node('table', 'role_user_relations')
   const key = node('primary-key', '', { table: relation.name, columns: ['id'] })
