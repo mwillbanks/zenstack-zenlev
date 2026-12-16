@@ -238,3 +238,15 @@ test('primary key defaults match the documented glob against tokenised SQL expre
       .reports,
   ).toHaveLength(0)
 })
+
+test('primary key alterations are checked against the resolved column state', () => {
+  const created = { ...id, default: 'gen_random_uuid ( )' }
+  const { default: _, ...base } = created
+  const retyped = { ...base, action: 'alter' as const, type: 'uuid' }
+  const config = { types: ['uuid'], defaults: ['*gen_random_uuid()*'] }
+  expect(inspect('keys/primary-type', [primary, created, retyped], config).reports).toEqual([])
+  const cleared = { ...id, action: 'alter' as const, default: undefined }
+  expect(
+    inspect('keys/primary-type', [primary, created, cleared], config, [cleared]).reports,
+  ).toHaveLength(1)
+})
