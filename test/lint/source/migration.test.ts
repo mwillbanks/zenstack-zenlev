@@ -25,6 +25,17 @@ async function migration(
 }
 
 describe('migration source inspection', () => {
+  test('marks builder identifiers quoted only when unquoted spelling would change them', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createTable('audit_log').addColumn('event_id','text').addColumn('EventKind','text').addColumn('select me','text').execute(); }",
+      'postgresql',
+    )
+    expect(node(input, 'table', 'audit_log')).toMatchObject({ quoted: false })
+    expect(node(input, 'column', 'event_id')).toMatchObject({ quoted: false })
+    expect(node(input, 'column', 'EventKind')).toMatchObject({ quoted: true })
+    expect(node(input, 'column', 'select me')).toMatchObject({ quoted: true })
+  })
+
   test.each(['postgresql', 'mysql'])(
     'projects %s SERIAL unique evidence consistently with SQL',
     async (dialect) => {
