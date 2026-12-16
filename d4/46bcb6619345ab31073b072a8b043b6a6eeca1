@@ -1,0 +1,21 @@
+src/lint/source/statement.ts
+  s_3113ca9684543a::t_6e17957f86b088 280
+test/lint/source/sql.test.ts
+  s_3113ca9684543a::t_c1dcd17df441d9 324-335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d446bcb6619345ab31073b072a8b043b6a6eeca1",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
