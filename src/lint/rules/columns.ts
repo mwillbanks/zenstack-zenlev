@@ -5,6 +5,8 @@ import {
   text,
   selected,
   sameTable,
+  sameType,
+  sqlExpression,
   defineRule,
   defineTableRule,
   report,
@@ -30,7 +32,7 @@ const requiredColumns = defineTableRule((context, config) => ({
       }
       if (required.type !== undefined) {
         if (column.type === undefined) context.gap('Column type is unavailable.', column)
-        else if (column.type !== required.type)
+        else if (!sameType(column, column.type, text(required.type)))
           report(context, column, 'Use type ' + text(required.type) + ' for ' + name + '.')
       }
       if (required.nullable !== undefined) {
@@ -42,7 +44,11 @@ const requiredColumns = defineTableRule((context, config) => ({
             'Set ' + name + ' nullability to ' + String(required.nullable) + '.',
           )
       }
-      if (required.default !== undefined && column.default !== required.default) {
+      if (
+        required.default !== undefined &&
+        (column.default === undefined ||
+          sqlExpression(column.default) !== sqlExpression(text(required.default)))
+      ) {
         if (column.partial && !Object.hasOwn(column, 'default'))
           context.gap('Column default is unavailable.', column)
         else report(context, column, 'Use the configured default for ' + name + '.')
@@ -57,7 +63,7 @@ const columnConventions = defineRule((context, config) => ({
     const types = strings(config.types)
     if (types.length && node.type === undefined)
       return context.gap('Column type is unavailable.', node)
-    if (types.length && !types.includes(node.type!)) return
+    if (types.length && !types.some((type) => sameType(node, node.type!, type))) return
     const prefixes = strings(config.prefixes)
     if (prefixes.length && !prefixes.some((prefix) => node.name.startsWith(prefix)))
       report(context, node, 'Use a column prefix from ' + prefixes.join(', ') + '.')
@@ -68,7 +74,7 @@ const columnConventions = defineRule((context, config) => ({
     const allowed = strings(config.allowedTypes)
     if (allowed.length) {
       if (node.type === undefined) context.gap('Column type is unavailable.', node)
-      else if (!allowed.includes(node.type))
+      else if (!allowed.some((type) => sameType(node, node.type!, type)))
         report(context, node, 'Use a permitted column type: ' + allowed.join(', ') + '.')
     }
   },

@@ -1010,3 +1010,33 @@ describe('migration source inspection', () => {
     ])
   })
 })
+
+test('Kysely alterTable columns keep SQL defaults as column evidence', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').addColumn('id', 'uuid', (col) => col.notNull().defaultTo(sql`gen_random_uuid()`)).addPrimaryKeyConstraint('seeds_pkey', ['id']).execute(); }",
+    'postgresql',
+  )
+  expect(input.gaps.filter(({ message }) => message.includes('SQL parser'))).toEqual([])
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({
+    name: 'id',
+    table: 'seeds',
+    type: 'uuid',
+    nullable: false,
+    action: 'alter',
+    default: 'gen_random_uuid ( )',
+  })
+  expect(input.nodes.find(({ kind }) => kind === 'primary-key')).toMatchObject({
+    columns: ['id'],
+    action: 'alter',
+  })
+})
+
+test('Kysely alterTable operations outside static analysis remain gaps', async () => {
+  const input = await migration(
+    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').dropColumn('old').execute(); }",
+    'postgresql',
+  )
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Kysely schema modifier is outside static analysis: dropColumn',
+  ])
+})
