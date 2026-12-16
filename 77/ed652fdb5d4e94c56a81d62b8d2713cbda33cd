@@ -1,0 +1,16 @@
+src/lint/source/kysely/context.ts
+  h_0d88d2d82561a7 36
+test/lint/source/migration.test.ts
+  h_0d88d2d82561a7 28-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77ed652fdb5d4e94c56a81d62b8d2713cbda33cd",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
