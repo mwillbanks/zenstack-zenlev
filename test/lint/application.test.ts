@@ -543,3 +543,42 @@ test('validates source input and query options before scanning', async () => {
     lint({ rules: { [prefix + 'no-direct-kysely']: ['error', { mode: 'unknown' }] } }),
   ).rejects.toThrow('Invalid lint options')
 })
+
+test('treats Kysely operation node factories and keyed collections as non-query values', async () => {
+  await write(
+    'app/nodes.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      "import { ColumnNode, ValueNode, sql } from 'kysely'",
+      'const db = new ZenStackClient(schema, options)',
+      'const seen = new WeakMap()',
+      'const cache = new Map()',
+      "ColumnNode.create('updated_by')",
+      "ValueNode.create('actor')",
+      'seen.set(db.$qb, true)',
+      'cache.get(db.$qb)',
+      'seen.delete(db)',
+      'sql`select 1`',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps).toEqual([])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-raw', 11],
+  ])
+})
+
+test('still reviews database values passed to shadowed collection constructors', async () => {
+  await write(
+    'app/shadow.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      "import { WeakMap } from './collections'",
+      'const db = new ZenStackClient(schema, options)',
+      'const seen = new WeakMap()',
+      'seen.set(db.$qb, true)',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([5])
+})
