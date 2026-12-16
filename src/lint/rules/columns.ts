@@ -1,3 +1,4 @@
+import type { LintNode } from '../types'
 import { ruleDefinitions } from './definitions'
 import {
   configuredRule,
@@ -5,6 +6,7 @@ import {
   text,
   selected,
   sameTable,
+  sameColumn,
   sameType,
   sqlExpression,
   defineRule,
@@ -57,13 +59,25 @@ const requiredColumns = defineTableRule((context, config) => ({
   },
 }))
 
+function resolvedType(nodes: readonly LintNode[], node: LintNode): string | undefined {
+  if (node.type !== undefined || (node.action !== 'alter' && node.action !== 'rename'))
+    return node.type
+  return nodes.find(
+    (candidate) =>
+      candidate.kind === 'column' &&
+      candidate.type !== undefined &&
+      sameTable(candidate, node) &&
+      sameColumn(candidate, candidate.name, node.name),
+  )?.type
+}
+
 const columnConventions = defineRule((context, config) => ({
   column(node) {
     if (!selected(node, config) || node.action === 'drop') return
+    const type = resolvedType(context.nodes, node)
     const types = strings(config.types)
-    if (types.length && node.type === undefined)
-      return context.gap('Column type is unavailable.', node)
-    if (types.length && !types.some((type) => sameType(node, node.type!, type))) return
+    if (types.length && type === undefined) return context.gap('Column type is unavailable.', node)
+    if (types.length && !types.some((candidate) => sameType(node, type!, candidate))) return
     const prefixes = strings(config.prefixes)
     if (prefixes.length && !prefixes.some((prefix) => node.name.startsWith(prefix)))
       report(context, node, 'Use a column prefix from ' + prefixes.join(', ') + '.')
@@ -73,8 +87,8 @@ const columnConventions = defineRule((context, config) => ({
       report(context, node, 'Remove the prohibited column suffix.')
     const allowed = strings(config.allowedTypes)
     if (allowed.length) {
-      if (node.type === undefined) context.gap('Column type is unavailable.', node)
-      else if (!allowed.some((type) => sameType(node, node.type!, type)))
+      if (type === undefined) context.gap('Column type is unavailable.', node)
+      else if (!allowed.some((candidate) => sameType(node, type, candidate)))
         report(context, node, 'Use a permitted column type: ' + allowed.join(', ') + '.')
     }
   },
