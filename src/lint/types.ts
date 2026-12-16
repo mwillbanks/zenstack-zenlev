@@ -80,6 +80,7 @@ export interface LintInput {
   readonly nodes: readonly LintNode[]
   readonly gaps: readonly LintGap[]
   readonly capabilities?: readonly string[] | undefined
+  readonly trustedSinkUses?: readonly LintTrustedSinkUse[] | undefined
 }
 
 export interface LintReport {
@@ -138,6 +139,17 @@ export interface LintException {
   readonly fingerprint?: string
 }
 
+/** A third-party export that receives a database client by design. */
+export interface LintTrustedSink {
+  readonly module: string
+  readonly export: string
+  readonly reason: string
+}
+
+export interface LintTrustedSinkUse extends LintTrustedSink {
+  readonly source: LintSource
+}
+
 export interface LintCatalogContext {
   readonly physical: Kysely<any>
   readonly dialect: string
@@ -166,6 +178,7 @@ export interface LintConfig {
   readonly overrides?: readonly LintOverride[]
   readonly plugins?: readonly LintPluginSpecifier[]
   readonly exceptions?: readonly LintException[]
+  readonly trustedSinks?: readonly LintTrustedSink[]
   readonly catalog?: LintCatalogProvider
 }
 
@@ -194,5 +207,7 @@ export interface LintResult {
   }
   readonly suppressed: number
   readonly staleExceptions: readonly LintException[]
+  readonly trustedSinkUses: readonly LintTrustedSinkUse[]
+  readonly staleTrustedSinks: readonly LintTrustedSink[]
   readonly files: number
 }

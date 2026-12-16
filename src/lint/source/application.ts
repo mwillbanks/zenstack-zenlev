@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
-import type { LintGap, LintInput, LintNode, LintSource } from '../types'
+import type {
+  LintGap,
+  LintInput,
+  LintNode,
+  LintSource,
+  LintTrustedSink,
+  LintTrustedSinkUse,
+} from '../types'
 import { sourceAt } from './tokens'
 import {
   applicationDatabaseValue,
@@ -173,10 +180,14 @@ function realPath(path: string): string {
  * Share bounded parsed source snapshots within one lint invocation. Functions defined in `linted`
  * files are linted directly, so database values passed to them need no parameter types.
  */
-export function createApplicationLintReader(linted: Iterable<string> = []): ApplicationLintReader {
+export function createApplicationLintReader(
+  linted: Iterable<string> = [],
+  trustedSinks: readonly LintTrustedSink[] = [],
+): ApplicationLintReader {
   const parsed: ParsedModules = new Map()
   const analysed = new Set([...linted].map(realPath))
-  return (path, dialect, mode) => readApplication(path, dialect, mode, parsed, analysed)
+  return (path, dialect, mode) =>
+    readApplication(path, dialect, mode, parsed, analysed, trustedSinks)
 }
 
 async function readApplication(
@@ -185,9 +196,14 @@ async function readApplication(
   mode: 'zenstack' | 'standalone',
   parsed: ParsedModules,
   linted: ReadonlySet<string>,
+  trustedSinks: readonly LintTrustedSink[],
 ): Promise<LintInput> {
   const modules = new Map<string, ApplicationValue>()
-  const input: { nodes: LintNode[]; gaps: LintGap[] } = { nodes: [], gaps: [] }
+  const input: { nodes: LintNode[]; gaps: LintGap[]; trustedSinkUses: LintTrustedSinkUse[] } = {
+    nodes: [],
+    gaps: [],
+    trustedSinkUses: [],
+  }
 
   async function readModule(
     filePath: string,
@@ -559,13 +575,15 @@ async function readApplication(
               (callee?.parameters
                 ? applicationDatabaseValue(callee.parameters[index])
                 : callee !== undefined && callee.kind !== 'unknown')
-            if (
-              !resolved &&
-              argumentValue &&
+            const database =
+              argumentValue !== undefined &&
               ['client', 'builder', 'delegate', 'driver', 'sql', 'schema'].includes(
                 argumentValue.kind,
               )
-            )
+            if (database && callee?.sink) {
+              if (primary)
+                input.trustedSinkUses.push({ ...callee.sink, source: location(argument) })
+            } else if (database && !resolved)
               gap(argument, 'Database value passed to an unresolved helper requires manual review.')
             visit(argument, local)
           }
@@ -594,7 +612,14 @@ async function readApplication(
             : binding.type === 'ImportDefaultSpecifier'
               ? 'default'
               : applicationName(binding.imported)
-        const value = name === undefined ? imported : applicationProperty(imported, name)
+        const sink = trustedSinks.find(
+          (entry) => entry.module === statement.source.value && entry.export === name,
+        )
+        const value = sink
+          ? { kind: 'other' as const, sink }
+          : name === undefined
+            ? imported
+            : applicationProperty(imported, name)
         scope.set(binding.local.name, value)
       }
     }

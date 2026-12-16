@@ -774,3 +774,53 @@ test('checks schema builders reached through Kysely transaction and connection c
   ])
   expect(result.coverage.gaps).toEqual([])
 })
+
+test('reports database values passed to trusted sinks as reviewable uses and flags stale sinks', async () => {
+  await write(
+    'app/auth.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      "import { adapter as authAdapter } from 'auth-library/adapters'",
+      "import other from 'auth-library/other'",
+      'const db = new ZenStackClient(schema, options)',
+      'authAdapter(db, { provider: "pg" })',
+      'other(db)',
+    ].join('\n'),
+  )
+  const trustedSinks = [
+    {
+      module: 'auth-library/adapters',
+      export: 'adapter',
+      reason: 'ORM adapter receives the client by design',
+    },
+    { module: 'auth-library/unused', export: 'default', reason: 'No longer imported' },
+  ]
+  const result = await lint({ trustedSinks })
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
+  expect(result.trustedSinkUses).toEqual([
+    {
+      ...trustedSinks[0]!,
+      source: expect.objectContaining({ path: 'app/auth.ts', line: 5, column: 13 }),
+    },
+  ])
+  expect(result.staleTrustedSinks).toEqual([trustedSinks[1]!])
+  const budget = (maxWarnings: number) =>
+    lintProject({ cwd, lint: { source, trustedSinks } }, { maxWarnings })
+  expect((await budget(1)).status).toBe('failed')
+  expect((await budget(2)).status).toBe('ok')
+})
+
+test('rejects trusted sinks without a module, export, or reason', async () => {
+  for (const entry of [
+    { module: '', export: 'adapter', reason: 'reason' },
+    { module: 'pkg', export: 'adapter', reason: ' ' },
+    { module: 'pkg', reason: 'reason' },
+  ])
+    await expect(lint({ trustedSinks: [entry as never] })).rejects.toThrow(
+      'Invalid lint trusted sink',
+    )
+  const entry = { module: 'pkg', export: 'adapter', reason: 'reason' }
+  await expect(lint({ trustedSinks: [entry, { ...entry }] })).rejects.toThrow(
+    'Duplicate lint trusted sink',
+  )
+})
