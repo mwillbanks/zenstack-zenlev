@@ -10,6 +10,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 
+### Fixed
+
+- Treat Kysely schema-builder identifiers as quoted only when their spelling is not a plain lower-case identifier, so `naming/identifier` with `quoted: false` passes on snake_case builder migrations.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

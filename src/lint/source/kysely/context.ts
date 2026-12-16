@@ -33,7 +33,7 @@ export function emit(
     origin: 'migration',
     action: 'create',
     spelling: name,
-    ...(context.dialect ? { quoted: true } : {}),
+    ...(context.dialect ? { quoted: !/^[a-z_][a-z0-9_]*$/.test(name) } : {}),
     explicit: true,
     ...values,
   }
