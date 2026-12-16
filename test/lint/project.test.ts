@@ -910,3 +910,33 @@ test('prints coverage gaps and stale exceptions in plain CLI output', async () =
   expect(lines[0]).toContain('zenlev/coverage')
   expect(lines[0]).toContain('Stale exception')
 })
+
+test('prints trusted sink uses and stale trusted sinks in plain CLI output', async () => {
+  await write('lint.json', {
+    lint: {
+      zmodel: false,
+      migrations: false,
+      source: ['app.ts'],
+      trustedSinks: [
+        { module: 'auth-library', export: 'adapter', reason: 'Adapter receives the client' },
+        { module: 'auth-library', export: 'retired', reason: 'No longer used' },
+      ],
+    },
+  })
+  await Bun.write(
+    join(cwd, 'app.ts'),
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      "import { adapter } from 'auth-library'",
+      'adapter(new ZenStackClient(schema, options))',
+    ].join('\n'),
+  )
+  const lines: string[] = []
+  await runCli(['lint', '--cwd', cwd, '--config', 'lint.json'], {
+    stdout: (value) => {
+      lines.push(value)
+    },
+  })
+  expect(lines[0]).toContain('Stale trusted sink · auth-library · retired')
+  expect(lines[0]).toContain('1 trusted sink uses')
+})

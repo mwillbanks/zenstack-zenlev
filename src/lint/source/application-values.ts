@@ -1,4 +1,5 @@
 import type { Node } from 'oxc-parser'
+import type { LintTrustedSink } from '../types'
 
 export interface ApplicationValue {
   readonly kind:
@@ -24,6 +25,7 @@ export interface ApplicationValue {
   readonly transaction?: boolean | undefined
   /** Declared parameter types of a function analyzed in the same module. */
   readonly parameters?: readonly (ApplicationValue | undefined)[] | undefined
+  readonly sink?: LintTrustedSink | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>
