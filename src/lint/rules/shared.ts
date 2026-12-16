@@ -189,7 +189,7 @@ function activeNodes(context: LintRuleContext): readonly LintNode[] {
       if (node.constraintOnly && previous && !previous.constraintOnly) continue
       active.set(
         key,
-        previous && (node.action === 'alter' || node.kind === 'rls')
+        previous && (node.action === 'alter' || node.action === 'rename' || node.kind === 'rls')
           ? {
               ...previous,
               ...Object.fromEntries(
