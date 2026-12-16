@@ -485,6 +485,55 @@ test('preserves provenance across definite and uncertain bindings', async () => 
   expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([6, 8, 9, 11, 12])
 })
 
+test('resolves typed parameters through Pick, aliases, interfaces, and imported types', async () => {
+  await write(
+    'db/client.ts',
+    'export type QuerySql = { unsafe(query: string, params?: unknown[]): PromiseLike<unknown> }',
+  )
+  await write(
+    'app/admin.ts',
+    [
+      "import { type QuerySql } from '../db/client'",
+      "export async function drop(sql: QuerySql) { await sql.unsafe('drop table accounts') }",
+    ].join('\n'),
+  )
+  await write(
+    'app/report.ts',
+    [
+      "import type { Db } from '@acme/db'",
+      "export type ReportDb = Pick<Db, '$qb' | '$qbRaw'>",
+      'function rawOf(db: ReportDb) { return db.$qbRaw }',
+      "function typed(db: ReportDb) { return db.$qb.selectFrom('accounts').selectAll() }",
+    ].join('\n'),
+  )
+  await write(
+    'app/users.ts',
+    [
+      "import type { Db } from '@acme/db'",
+      "export function read(client: Pick<Db, '$qbRaw'>) { return client.$qbRaw.selectFrom('users') }",
+      'export function opaque(client: Db) { return client.$qbRaw }',
+      "export function plain(client: Db, map: Map<string, number>) { client.$qb.selectFrom('x'); map.delete('a') }",
+      'interface Store { unsafe(query: string): unknown }',
+      "export function store(s: Store, text: string) { s.unsafe('select 1'); text.at(0) }",
+    ].join('\n'),
+  )
+  const result = await lint()
+  const found = (path: string) =>
+    result.diagnostics
+      .filter(({ source }) => source?.path === path)
+      .map(({ ruleId, source }) => [ruleId, source?.line])
+  expect(found('app/admin.ts')).toEqual([[prefix + 'no-raw', 2]])
+  expect(found('app/report.ts')).toEqual([[prefix + 'no-direct-kysely', 3]])
+  expect(found('app/users.ts')).toEqual([
+    [prefix + 'no-direct-kysely', 2],
+    [prefix + 'no-raw', 6],
+  ])
+  expect(found('db/client.ts')).toEqual([])
+  expect(result.coverage.gaps.map(({ source }) => [source?.path, source?.line])).toEqual([
+    ['app/users.ts', 3],
+  ])
+})
+
 test('validates source input and query options before scanning', async () => {
   await expect(lint({ source: [''] })).rejects.toThrow('lint.source')
   await expect(

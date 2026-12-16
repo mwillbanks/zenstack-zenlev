@@ -10,6 +10,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 
+### Fixed
+
+- Check application queries on type-annotated clients and drivers, including `Pick<>` client types, local and imported type aliases, and interfaces with `unsafe`. Report `$qbRaw` and raw client methods on clients whose type cannot be resolved as coverage gaps instead of passing silently.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

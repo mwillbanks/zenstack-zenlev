@@ -1,4 +1,4 @@
-import type { Node } from 'oxc-parser'
+import { visitorKeys, type Node } from 'oxc-parser'
 import type { LintTrustedSink } from '../types'
 
 export interface ApplicationValue {
@@ -28,6 +28,7 @@ export interface ApplicationValue {
   /** Real path of the source file whose body defines this function. */
   readonly defined?: string | undefined
   readonly sink?: LintTrustedSink | undefined
+  readonly typed?: boolean | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>
@@ -400,7 +401,8 @@ export function applicationValue(
       const value = applicationValue(wrapped, scope)
       if (applicationDatabaseValue(value)) return value
     }
-    return applicationValue(node.typeName, scope)?.result
+    const named = applicationValue(node.typeName, scope)
+    return named?.result ?? applicationTypeMembers(node) ?? (named ? typedValue : undefined)
   }
   if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType') {
     const values = node.types.map((type) => applicationValue(type, scope))
@@ -417,6 +419,8 @@ export function applicationValue(
       kind: 'other',
       parameters: node.params.map((parameter) => applicationParameter(parameter, scope)),
     }
+  if (node.type === 'TSTypeLiteral' || node.type === 'TSInterfaceBody')
+    return applicationTypeMembers(node)
   if (node.type === 'TSQualifiedName')
     return applicationProperty(applicationValue(node.left, scope), node.right.name)
 }
@@ -486,6 +490,53 @@ export function bindApplicationValue(
     bindApplicationValue(pattern.left, assigned, scope, observer)
   } else if (pattern.type === 'RestElement')
     bindApplicationValue(pattern.argument, undefined, scope, observer)
+}
+
+const typedValue: ApplicationValue = { kind: 'other', typed: true }
+
+/** ZenStack client members whose names identify the receiver without its declared type. */
+export function clientOnlyMember(name: string): boolean {
+  return name === '$qbRaw' || rawMethods.has(name)
+}
+
+function applicationTypeMembers(node: Node): ApplicationValue | undefined {
+  const names = new Set<string>()
+  const pending = [node]
+  for (const current of pending) {
+    if (current.type === 'TSLiteralType' && current.literal.type === 'Literal')
+      names.add(String(current.literal.value))
+    if (
+      (current.type === 'TSPropertySignature' || current.type === 'TSMethodSignature') &&
+      !current.computed
+    ) {
+      const name = applicationName(current.key)
+      if (name !== undefined) names.add(name)
+    }
+    const fields = current as unknown as Record<string, Node | Node[] | null>
+    for (const key of visitorKeys[current.type] ?? []) {
+      const child = fields[key]
+      if (Array.isArray(child))
+        pending.push(...child.filter((value): value is Node => value != null))
+      else if (child) pending.push(child)
+    }
+  }
+  if ([...names].some((name) => name === '$qb' || clientOnlyMember(name))) return client
+  if (names.has('unsafe')) return driver
+}
+
+/** Bind a declared type alias or interface so annotated parameters resolve through it. */
+export function applicationTypeDeclaration(
+  node: Node,
+  scope: ApplicationScope,
+): ApplicationValue | undefined {
+  const body =
+    node.type === 'TSTypeAliasDeclaration'
+      ? node.typeAnnotation
+      : node.type === 'TSInterfaceDeclaration'
+        ? node.body
+        : undefined
+  const result = body && applicationValue(body, scope)
+  return result && result !== typedValue ? { kind: 'other', result } : undefined
 }
 
 export function unresolvedQueryMember(name: string): boolean {
