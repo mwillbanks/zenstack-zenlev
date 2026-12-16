@@ -1,0 +1,19 @@
+test/lint/source/migration.test.ts
+  s_3113ca9684543a::t_b567eb5a800c95 1036-1056
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "81e08df018237846528feee1e38c07790ae800aa",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
