@@ -1,0 +1,21 @@
+src/lint/rules/columns.ts
+  s_3113ca9684543a::t_12dda92f1a96e8 8,58-69,71-72,82-83
+test/lint/rules/columns.test.ts
+  s_3113ca9684543a::t_db352fc6d5cfad 76-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a5f97870326a13c2f3ec92a95e57cf8896aca4f0",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
