@@ -1,0 +1,35 @@
+src/lint/project.ts
+  s_3113ca9684543a::t_8bdaa90294b515 147
+src/lint/source/application-values.ts
+  s_3113ca9684543a::t_1404c5efbe1ae0 28-29
+test/lint/application.test.ts
+  s_3113ca9684543a::t_325106b94b80e8 586-598,603,608-623,628-653,655-674,744-753,758,766-767
+website/content/docs/guides/linting.mdx
+  s_3113ca9684543a::t_a8b2d2169c16ed 92-97
+src/lint/source/application.ts
+  s_2a3077c8869878::t_0ca461dae10fcd 2,52-57,68,165-177,179-180,188,231-236,255,378,406,504-512,562-566,619-620
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "db063816d72d5ab4f994cf2b00f5ed79fb418f5a",
+  "prompts": {},
+  "sessions": {
+    "s_2a3077c8869878": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a1dcd18962167a2b3",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
