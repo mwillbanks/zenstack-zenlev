@@ -335,8 +335,10 @@ export function applicationValue(
       node.typeName.type === 'Identifier' &&
       derivedTypes.has(node.typeName.name) &&
       !scope.has(node.typeName.name)
-    )
-      return applicationValue(wrapped, scope)
+    ) {
+      const value = applicationValue(wrapped, scope)
+      if (applicationDatabaseValue(value)) return value
+    }
     return applicationValue(node.typeName, scope)?.result
   }
   if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType')
