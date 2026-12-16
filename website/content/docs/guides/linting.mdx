@@ -89,6 +89,12 @@ Discovered migrations are exempt from application query rules, even when `lint.m
 
 The Oxc analysis follows statically traceable aliases, destructuring, bracket access, and transaction clients. Unrelated methods with matching names do not establish a database operation. Dynamic wrappers can leave coverage gaps. Review those gaps before claiming compliance.
 
+When application code passes a client, builder, or SQL value to a function, lint decides whether the call needs review:
+
+- The function is declared in a file matched by `lint.source`. The call is covered. Lint checks that function's body directly, so a raw query inside it is still reported at its own location. This applies to function declarations and to `const` arrow and function expressions, in the same file or imported from another linted file. Linted helper modules do not count toward the per-file limit on followed imports.
+- The function is declared in workspace source outside `lint.source`. The call is covered only when the matching parameter declares a client, builder, or SQL type, including through `Pick`, `Omit`, unions, and intersections.
+- The function comes from an installed package, an unresolved import, or a dynamic expression such as `handlers[name](db)`. The call is a coverage gap.
+
 Use existing `lint.overrides` to scope exceptions by file. For example, a reviewed maintenance command can disable one rule without disabling application checks elsewhere.
 
 ```ts

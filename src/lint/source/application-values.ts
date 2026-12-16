@@ -24,6 +24,8 @@ export interface ApplicationValue {
   readonly transaction?: boolean | undefined
   /** Declared parameter types of a function analyzed in the same module. */
   readonly parameters?: readonly (ApplicationValue | undefined)[] | undefined
+  /** Real path of the source file whose body defines this function. */
+  readonly defined?: string | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>
