@@ -62,9 +62,10 @@ const requiredColumns = defineTableRule((context, config) => ({
 function resolvedType(nodes: readonly LintNode[], node: LintNode): string | undefined {
   if (node.type !== undefined || (node.action !== 'alter' && node.action !== 'rename'))
     return node.type
-  return nodes.find(
+  return nodes.findLast(
     (candidate) =>
       candidate.kind === 'column' &&
+      candidate.action !== 'drop' &&
       candidate.type !== undefined &&
       sameTable(candidate, node) &&
       sameColumn(candidate, candidate.name, node.name),
