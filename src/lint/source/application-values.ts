@@ -67,6 +67,19 @@ const builderMethods = new Set([
   'with',
   'withRecursive',
 ])
+const keyedCollections = new Set(['Map', 'WeakMap', 'Set', 'WeakSet'])
+/** Built-in collections may key on a database value; values read back stay unresolved. */
+const keyedCollection: ApplicationValue = {
+  kind: 'module',
+  complete: true,
+  members: new Map<string, ApplicationValue>([
+    ['get', { kind: 'method', result: unknownValue }],
+    ...['set', 'add', 'has', 'delete', 'clear'].map((name): [string, ApplicationValue] => [
+      name,
+      { kind: 'method' },
+    ]),
+  ]),
+}
 const rawMethods = new Set(['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe'])
 const driverMethods = new Set([
   'query',
@@ -101,6 +114,7 @@ export function knownApplicationModule(name: string): ApplicationValue | undefin
         ['sql', { kind: 'sql' }],
         ['CompiledQuery', { kind: 'sql' }],
       ]),
+      complete: true,
     }
   if (name === 'bun')
     return {
@@ -302,6 +316,13 @@ export function applicationValue(
         return knownApplicationModule(source.value) ?? unknownValue
       return unknownValue
     }
+    if (
+      node.type === 'NewExpression' &&
+      node.callee.type === 'Identifier' &&
+      keyedCollections.has(node.callee.name) &&
+      !scope.has(node.callee.name)
+    )
+      return keyedCollection
     const callee = applicationValue(node.callee, scope)
     if (callee?.kind === 'unknown') return unknownValue
     return callee?.result
