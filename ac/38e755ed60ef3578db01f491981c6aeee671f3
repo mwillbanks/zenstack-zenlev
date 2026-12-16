@@ -1,0 +1,30 @@
+src/lint/source/application-values.ts
+  s_3113ca9684543a::t_febb74e9586bdd 360-361
+  s_07e528b701100f::t_0ec1f6b6c1bcfe 86-87,354-359,367-370
+test/lint/application.test.ts
+  s_3113ca9684543a::t_e3a2192d5fa5a4 675-694
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ac38e755ed60ef3578db01f491981c6aeee671f3",
+  "prompts": {},
+  "sessions": {
+    "s_07e528b701100f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dea-b73b-7fb2-9e82-0ffcefda9166",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
