@@ -910,3 +910,29 @@ test('prints coverage gaps and stale exceptions in plain CLI output', async () =
   expect(lines[0]).toContain('zenlev/coverage')
   expect(lines[0]).toContain('Stale exception')
 })
+
+test('resolves partial migration column alterations from the ZModel column state', async () => {
+  await write(
+    'schema.zmodel',
+    'datasource db { provider = "postgresql" }\nmodel Item {\n  id String @id @db.Uuid\n  isActive Boolean @map("is_active")\n  @@map("items")\n}\n',
+  )
+  await write(
+    'migrations/aaaa_items.ts',
+    `export const meta = {}
+export async function up(ctx: any) {
+  await ctx.db.schema.withSchema('public').alterTable('items').renameColumn('active', 'is_active').execute()
+  await ctx.db.schema.withSchema('public').alterTable('items').alterColumn('is_active', (col: any) => col.setNotNull()).execute()
+}
+`,
+  )
+  const lint: LintConfig = {
+    rules: { 'zenlev/columns/conventions': ['error', { types: ['boolean'], prefixes: ['is_'] }] },
+  }
+  const result = await lintProject({ cwd, migrationsDir: 'migrations', lint })
+  expect(
+    result.coverage.gaps.filter(({ message }) => message.includes('Column type is unavailable')),
+  ).toEqual([])
+  expect(
+    result.diagnostics.filter(({ ruleId }) => ruleId === 'zenlev/columns/conventions'),
+  ).toEqual([])
+})
