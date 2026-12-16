@@ -299,6 +299,9 @@ function lintSummary(result: LintResult): string {
       (entry) =>
         'Stale exception · ' + entry.ruleId + ' · ' + (entry.identity ?? entry.fingerprint),
     ),
+    ...result.staleTrustedSinks.map(
+      (entry) => 'Stale trusted sink · ' + entry.module + ' · ' + entry.export,
+    ),
     'Database lint · ' +
       result.status +
       ' · ' +
@@ -307,7 +310,10 @@ function lintSummary(result: LintResult): string {
       result.coverage.gaps.length +
       ' coverage gaps · ' +
       result.suppressed +
-      ' suppressed',
+      ' suppressed' +
+      (result.trustedSinkUses.length
+        ? ' · ' + result.trustedSinkUses.length + ' trusted sink uses'
+        : ''),
   ].join('\n')
 }
 
