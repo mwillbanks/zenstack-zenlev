@@ -9,8 +9,10 @@ import {
   applicationMember,
   applicationName,
   applicationProperty,
+  applicationTypeDeclaration,
   applicationValue,
   bindApplicationValue,
+  clientOnlyMember,
   knownApplicationModule,
   unknownValue,
   uncertainApplicationValue,
@@ -272,6 +274,11 @@ async function readApplication(
     ): void {
       if (name !== undefined) {
         effects(node, applicationProperty(object, name), name)
+        if (object?.typed && clientOnlyMember(name))
+          gap(
+            node,
+            'Query client type cannot be resolved statically; review this application query.',
+          )
         if (object?.kind === 'unknown' && unresolvedQueryMember(name))
           gap(
             node,
@@ -545,6 +552,19 @@ async function readApplication(
         scope.set(binding.local.name, value)
       }
     }
+    const typeDeclarations = module.program.body.map((statement) =>
+      statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement,
+    )
+    for (let pass = 0; pass < 2; pass++)
+      for (const declaration of typeDeclarations) {
+        if (
+          declaration?.type !== 'TSTypeAliasDeclaration' &&
+          declaration?.type !== 'TSInterfaceDeclaration'
+        )
+          continue
+        const value = applicationTypeDeclaration(declaration, scope)
+        if (value && !scope.has(declaration.id.name)) scope.set(declaration.id.name, value)
+      }
     predeclare(hoistedDeclarations(module.program), scope, true)
     predeclare(module.program.body, scope)
     for (const statement of module.program.body) visit(statement, scope)
@@ -559,6 +579,12 @@ async function readApplication(
         for (const declaration of declarations(statement))
           if (declaration.type === 'Identifier')
             exports.set(declaration.name, scope.get(declaration.name) ?? unknownValue)
+        const type = statement.declaration
+        if (
+          (type?.type === 'TSTypeAliasDeclaration' || type?.type === 'TSInterfaceDeclaration') &&
+          scope.get(type.id.name)
+        )
+          exports.set(type.id.name, scope.get(type.id.name)!)
         const imported = statement.source && module.imports.get(statement.source.value)
         for (const binding of statement.specifiers) {
           const name = applicationName(binding.exported)
