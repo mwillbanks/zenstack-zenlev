@@ -1,0 +1,21 @@
+src/lint/source/kysely.ts
+  s_07e528b701100f::t_efde53d3a2376e 251-256
+test/lint/source/migration.test.ts
+  s_07e528b701100f::t_11da720b8cf40a 1021-1024
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "22ea652ff427a6870c5269e9a8bce734b9ccfc7f",
+  "prompts": {},
+  "sessions": {
+    "s_07e528b701100f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dea-b73b-7fb2-9e82-0ffcefda9166",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
