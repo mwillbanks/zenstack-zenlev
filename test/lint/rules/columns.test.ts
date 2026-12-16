@@ -73,3 +73,37 @@ test('column conventions report evidence gaps for unknown type and nullability',
   const knownAbsent = { ...incomplete, default: undefined }
   expect(inspect('columns/required', [table, knownAbsent], config).reports).toHaveLength(1)
 })
+
+test('required column types compare PostgreSQL aliases as one type', () => {
+  const created = node('column', 'created_at', {
+    table: 'orders',
+    type: 'timestamp with time zone',
+    nullable: false,
+    default: 'now ( )',
+  })
+  const config = {
+    columns: { created_at: { type: 'timestamptz', nullable: false, default: 'now()' } },
+  }
+  expect(inspect('columns/required', [table, created], config).reports).toEqual([])
+  for (const [actual, configured] of [
+    ['int4', 'integer'],
+    ['bool', 'boolean'],
+    ['character varying(255)', 'varchar(255)'],
+    ['int8', 'bigint'],
+    ['timetz', 'time with time zone'],
+    ['float8', 'double precision'],
+  ])
+    expect(
+      inspect('columns/required', [table, { ...created, type: actual }], {
+        columns: { created_at: { type: configured } },
+      }).reports,
+    ).toEqual([])
+  expect(
+    inspect('columns/required', [table, { ...created, type: 'timestamp' }], config).reports,
+  ).toHaveLength(1)
+  expect(
+    inspect('columns/conventions', [{ ...created, type: 'timestamptz' }], {
+      allowedTypes: ['timestamp with time zone'],
+    }).reports,
+  ).toEqual([])
+})

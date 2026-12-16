@@ -7,6 +7,8 @@ import {
   selected,
   sameTable,
   sameColumn,
+  sameType,
+  sqlExpression,
   defineRule,
   defineTableRule,
   report,
@@ -59,12 +61,13 @@ const primaryType = defineRule((context, config) => ({
     const allowed = strings(config.types)
     if (allowed.length && node.type === undefined)
       context.gap('Primary key type is unavailable.', node)
-    else if (allowed.length && !allowed.includes(node.type!))
+    else if (allowed.length && !allowed.some((type) => sameType(node, node.type!, type)))
       report(context, node, 'Use a permitted primary key type: ' + allowed.join(', ') + '.')
     const defaults = strings(config.defaults)
     if (
       defaults.length &&
-      (node.default === undefined || !defaults.some((pattern) => matches(node.default!, pattern)))
+      (node.default === undefined ||
+        !defaults.some((pattern) => matches(sqlExpression(node.default!), sqlExpression(pattern))))
     )
       report(context, node, 'Use a permitted primary key default generator.')
   },

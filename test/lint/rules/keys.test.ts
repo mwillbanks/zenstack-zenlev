@@ -221,3 +221,20 @@ test('foreign key names and composite names use resolved physical targets', () =
       .gaps,
   ).toHaveLength(1)
 })
+
+test('primary key defaults match the documented glob against tokenised SQL expressions', () => {
+  const tokenised = { ...id, default: 'gen_random_uuid ( )' }
+  expect(
+    inspect('keys/primary-type', [primary, tokenised], { defaults: ['*gen_random_uuid()*'] })
+      .reports,
+  ).toHaveLength(0)
+  expect(
+    inspect('keys/primary-type', [primary, { ...id, default: 'uuid_generate_v4 ( )' }], {
+      defaults: ['*gen_random_uuid()*'],
+    }).reports,
+  ).toHaveLength(1)
+  expect(
+    inspect('keys/primary-type', [primary, { ...id, type: 'int4' }], { types: ['integer'] })
+      .reports,
+  ).toHaveLength(0)
+})
