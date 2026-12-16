@@ -69,6 +69,8 @@ const builderMethods = new Set([
   'with',
   'withRecursive',
 ])
+/** Utility types whose first argument keeps the client's provenance. */
+const derivedTypes = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly', 'NonNullable'])
 /** Builder methods that run the query and resolve to rows, not to another builder. */
 const executionMethods = new Set([
   'execute',
@@ -326,7 +328,21 @@ export function applicationValue(
   const expression = unwrapApplicationExpression(node)
   if (expression !== node) return applicationValue(expression, scope)
   if (node.type === 'TSTypeAnnotation') return applicationValue(node.typeAnnotation, scope)
-  if (node.type === 'TSTypeReference') return applicationValue(node.typeName, scope)?.result
+  if (node.type === 'TSTypeReference') {
+    const wrapped = node.typeArguments?.params[0]
+    if (
+      wrapped &&
+      node.typeName.type === 'Identifier' &&
+      derivedTypes.has(node.typeName.name) &&
+      !scope.has(node.typeName.name)
+    )
+      return applicationValue(wrapped, scope)
+    return applicationValue(node.typeName, scope)?.result
+  }
+  if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType')
+    return node.types
+      .map((type) => applicationValue(type, scope))
+      .find((value) => applicationDatabaseValue(value))
   if (node.type === 'TSFunctionType')
     return {
       kind: 'other',
