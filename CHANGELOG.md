@@ -10,6 +10,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 
+### Fixed
+
+- `naming/constraint` derives the PostgreSQL default `<table>_pkey` name for an unnamed primary key, uses it for `{name}` templates, and reports a coverage gap when another linted relation in the same schema already holds that name.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

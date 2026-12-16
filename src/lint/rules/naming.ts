@@ -181,6 +181,14 @@ const foreignName = defineRule((context, config) => ({
   },
 }))
 
+function postgresPrimaryKeyName(node: LintNode): string | undefined {
+  if (node.kind !== 'primary-key' || node.dialect !== 'postgresql' || node.generated !== true)
+    return
+  // PostgreSQL truncates the table part once table + '_pkey' exceeds 63 bytes.
+  if (!node.table || new TextEncoder().encode(node.table).length > 58) return
+  return node.table + '_pkey'
+}
+
 const constraintName = defineRule((context, config) => ({
   '*': (node) => {
     if (
@@ -212,7 +220,22 @@ const constraintName = defineRule((context, config) => ({
     }
     const configured = record(config.templates)[node.kind] ?? config.template
     if (configured === undefined) return
-    if (!node.name || node.nameKnown === false)
+    const derived = node.name ? undefined : postgresPrimaryKeyName(node)
+    // PostgreSQL appends a number when another relation in the schema already holds the name.
+    // Relations outside the linted nodes and catalog stay unchecked.
+    if (
+      derived &&
+      context.nodes.some(
+        (other) =>
+          other !== node &&
+          other.name === derived &&
+          other.schema === node.schema &&
+          other.action !== 'drop',
+      )
+    )
+      return context.gap('The generated primary key name collides with another relation.', node)
+    const name = node.name || derived
+    if (!name || node.nameKnown === false)
       return context.gap('The final generated name is unavailable.', node)
     if (
       node.columnsKnown === false &&
@@ -223,9 +246,8 @@ const constraintName = defineRule((context, config) => ({
         'Index columns are incomplete, so the expected name cannot be established.',
         node,
       )
-    const expected = constraintTemplate(node, config)
-    if (node.name !== expected)
-      report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
+    const expected = constraintTemplate({ ...node, name }, config)
+    if (name !== expected) report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
   },
 }))
 
