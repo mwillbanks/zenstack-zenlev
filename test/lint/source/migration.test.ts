@@ -1029,6 +1029,10 @@ test('Kysely alterTable columns keep SQL defaults as column evidence', async () 
     columns: ['id'],
     action: 'alter',
   })
+  expect(input.nodes.find(({ kind }) => kind === 'table')).toMatchObject({
+    action: 'alter',
+    constraintOnly: true,
+  })
 })
 
 test('Kysely alterTable operations outside static analysis remain gaps', async () => {

@@ -248,7 +248,12 @@ export function readKyselyBuilder(
       else if (method === 'alterTable') {
         readTable(chain.slice(1), context)
         for (const node of context.nodes)
-          Object.assign(node, node.kind === 'table' ? { checksKnown: false } : { action: 'alter' })
+          Object.assign(
+            node,
+            node.kind === 'table'
+              ? { checksKnown: false, constraintOnly: true }
+              : { action: 'alter' },
+          )
       }
     }
     addInput({ nodes: context.nodes, gaps: context.gaps })
