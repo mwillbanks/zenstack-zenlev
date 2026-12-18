@@ -73,3 +73,79 @@ test('column conventions report evidence gaps for unknown type and nullability',
   const knownAbsent = { ...incomplete, default: undefined }
   expect(inspect('columns/required', [table, knownAbsent], config).reports).toHaveLength(1)
 })
+
+test('required column types compare PostgreSQL aliases as one type', () => {
+  const created = node('column', 'created_at', {
+    table: 'orders',
+    type: 'timestamp with time zone',
+    nullable: false,
+    default: 'now ( )',
+  })
+  const config = {
+    columns: { created_at: { type: 'timestamptz', nullable: false, default: 'now()' } },
+  }
+  expect(inspect('columns/required', [table, created], config).reports).toEqual([])
+  for (const [actual, configured] of [
+    ['int4', 'integer'],
+    ['bool', 'boolean'],
+    ['character varying(255)', 'varchar(255)'],
+    ['int8', 'bigint'],
+    ['timetz', 'time with time zone'],
+    ['float8', 'double precision'],
+  ])
+    expect(
+      inspect('columns/required', [table, { ...created, type: actual }], {
+        columns: { created_at: { type: configured } },
+      }).reports,
+    ).toEqual([])
+  expect(
+    inspect('columns/required', [table, { ...created, type: 'timestamp' }], config).reports,
+  ).toHaveLength(1)
+  expect(
+    inspect('columns/conventions', [{ ...created, type: 'timestamptz' }], {
+      allowedTypes: ['timestamp with time zone'],
+    }).reports,
+  ).toEqual([])
+})
+
+test('column conventions resolve renamed and altered columns from the known column state', () => {
+  const created = node('column', 'active', { table: 'orders', type: 'boolean' })
+  const renamed = node('column', 'is_active', {
+    table: 'orders',
+    action: 'rename',
+    previousName: 'active',
+    partial: true,
+  })
+  const altered = node('column', 'is_active', { table: 'orders', action: 'alter', partial: true })
+  const config = { types: ['boolean'], prefixes: ['is_'], allowedTypes: ['boolean'] }
+  const resolved = inspect('columns/conventions', [created, renamed, altered], config, [
+    renamed,
+    altered,
+  ])
+  expect(resolved.gaps).toHaveLength(0)
+  expect(resolved.reports).toHaveLength(0)
+  expect(
+    inspect('columns/conventions', [renamed], { types: ['boolean'] }, [renamed]).gaps,
+  ).toHaveLength(1)
+  const wrong = { ...renamed, name: 'active_flag' }
+  expect(inspect('columns/conventions', [created, wrong], config, [wrong]).reports).toHaveLength(1)
+})
+
+test('column conventions resolve partial alterations from the latest type on the same table', () => {
+  const created = node('column', 'is_active', { table: 'orders', type: 'text' })
+  const changed = node('column', 'is_active', { table: 'orders', action: 'alter', type: 'boolean' })
+  const altered = node('column', 'is_active', {
+    table: 'orders',
+    action: 'alter',
+    partial: true,
+    nullable: false,
+  })
+  const config = { types: ['boolean'], prefixes: ['is_'], allowedTypes: ['boolean'] }
+  const resolved = inspect('columns/conventions', [created, changed, altered], config, [altered])
+  expect(resolved.gaps).toHaveLength(0)
+  expect(resolved.reports).toHaveLength(0)
+  const other = node('column', 'is_active', { table: 'invoices', type: 'boolean' })
+  expect(
+    inspect('columns/conventions', [other, altered], { types: ['boolean'] }, [altered]).gaps,
+  ).toHaveLength(1)
+})

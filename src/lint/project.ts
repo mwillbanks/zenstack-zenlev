@@ -105,6 +105,26 @@ async function readOffline(
           : !droppedIndexes.has(identity(node.schema, node.name)) &&
             !unqualifiedDroppedIndexes.has(node.name)),
     )
+    const partialColumns = input.nodes.filter(
+      (node) =>
+        node.kind === 'column' &&
+        node.type === undefined &&
+        (node.action === 'alter' || node.action === 'rename'),
+    )
+    context.push(
+      ...schema.nodes.filter(
+        (node) =>
+          node.kind === 'column' &&
+          partialColumns.some(
+            (column) =>
+              column.table === node.table &&
+              column.name === node.name &&
+              (column.schema === undefined ||
+                node.schema === undefined ||
+                column.schema === node.schema),
+          ),
+      ),
+    )
     batches.push(context.length ? { ...input, context } : input)
   }
   for (const path of files) {

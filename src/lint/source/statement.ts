@@ -277,6 +277,7 @@ export function extractStatement(
         const disabling = keyword(tokens[row - 1], 'DISABLE')
         const force = keyword(tokens[row - 1], 'FORCE')
         const noForce = force && keyword(tokens[row - 2], 'NO')
+        Object.assign(node, { constraintOnly: true, checksKnown: false })
         make('rls', item, {
           table: item.name,
           action: noForce ? 'no-force' : force ? 'force' : disabling ? 'disable' : 'enable',

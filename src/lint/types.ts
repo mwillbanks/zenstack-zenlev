@@ -41,6 +41,8 @@ export interface LintNode {
     | 'force'
     | 'no-force'
   readonly logicalName?: string | undefined
+  /** Name before a rename, when the node records one. */
+  readonly previousName?: string | undefined
   readonly spelling?: string | undefined
   readonly quoted?: boolean | undefined
   readonly generated?: boolean | undefined
@@ -93,6 +95,7 @@ export interface LintReport {
 export interface LintRuleContext {
   readonly options: readonly unknown[]
   readonly nodes: readonly LintNode[]
+  readonly history?: readonly LintNode[]
   readonly capabilities: readonly string[]
   report(report: LintReport): void
   gap(message: string, node?: LintNode, anchor?: LintNode): void
