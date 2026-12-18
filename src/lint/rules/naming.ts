@@ -181,6 +181,48 @@ const foreignName = defineRule((context, config) => ({
   },
 }))
 
+function postgresPrimaryKeyName(node: LintNode): string | undefined {
+  if (node.kind !== 'primary-key' || node.dialect !== 'postgresql' || node.generated !== true)
+    return
+  // PostgreSQL truncates the table part once table + '_pkey' exceeds 63 bytes.
+  if (!node.table || new TextEncoder().encode(node.table).length > 58) return
+  return node.table + '_pkey'
+}
+
+const relationKinds = new Set([
+  'table',
+  'view',
+  'materialized-view',
+  'index',
+  'sequence',
+  'primary-key',
+  'unique',
+  'exclusion',
+])
+
+function effectiveSchema(node: LintNode): string {
+  return node.schema ?? 'public'
+}
+
+// PostgreSQL appends a number when the schema already holds a relation with the derived name at
+// creation time, so only evidence ordered before the key counts. Relations outside the linted
+// nodes and catalog stay unchecked.
+function primaryKeyNameTaken(history: readonly LintNode[], key: LintNode, derived: string) {
+  const position = history.indexOf(key)
+  let taken = false
+  for (const other of position < 0 ? history : history.slice(0, position)) {
+    if (
+      other === key ||
+      !relationKinds.has(other.kind) ||
+      other.name !== derived ||
+      effectiveSchema(other) !== effectiveSchema(key)
+    )
+      continue
+    taken = other.action !== 'drop'
+  }
+  return taken
+}
+
 const constraintName = defineRule((context, config) => ({
   '*': (node) => {
     if (
@@ -212,7 +254,11 @@ const constraintName = defineRule((context, config) => ({
     }
     const configured = record(config.templates)[node.kind] ?? config.template
     if (configured === undefined) return
-    if (!node.name || node.nameKnown === false)
+    const derived = node.name ? undefined : postgresPrimaryKeyName(node)
+    if (derived && primaryKeyNameTaken(context.history ?? context.nodes, node, derived))
+      return context.gap('The generated primary key name collides with another relation.', node)
+    const name = node.name || derived
+    if (!name || node.nameKnown === false)
       return context.gap('The final generated name is unavailable.', node)
     if (
       node.columnsKnown === false &&
@@ -223,9 +269,8 @@ const constraintName = defineRule((context, config) => ({
         'Index columns are incomplete, so the expected name cannot be established.',
         node,
       )
-    const expected = constraintTemplate(node, config)
-    if (node.name !== expected)
-      report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
+    const expected = constraintTemplate({ ...node, name }, config)
+    if (name !== expected) report(context, node, 'Name this ' + node.kind + ' ' + expected + '.')
   },
 }))
 

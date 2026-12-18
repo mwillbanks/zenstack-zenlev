@@ -134,6 +134,65 @@ test('constraint naming supports explicit and generated names with ordered colum
   expect(() => inspect('naming/constraint', [index], { explicit: 'yes' })).toThrow('boolean')
 })
 
+test('constraint naming derives the PostgreSQL default name of an unnamed primary key', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const matching = inspect('naming/constraint', [unnamed], { template: '{table}_pkey' })
+  expect(matching.gaps).toHaveLength(0)
+  expect(matching.reports).toHaveLength(0)
+  expect(inspect('naming/constraint', [unnamed], { template: 'pk_{table}' }).messages[0]).toContain(
+    'pk_orders',
+  )
+  const long = { ...unnamed, table: 'a'.repeat(59) }
+  expect(inspect('naming/constraint', [long], { template: '{table}_pkey' }).gaps).toHaveLength(1)
+  const mysql = { ...unnamed, dialect: 'mysql' }
+  expect(inspect('naming/constraint', [mysql], { template: '{table}_pkey' }).gaps).toHaveLength(1)
+})
+
+test('constraint naming expands {name} with the derived PostgreSQL primary key name', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const result = inspect('naming/constraint', [unnamed], { template: '{name}' })
+  expect(result.gaps).toHaveLength(0)
+  expect(result.reports).toHaveLength(0)
+})
+
+test('constraint naming reports a gap when the derived primary key name is already taken', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const taken = node('table', 'orders_pkey', { dialect: 'postgresql', schema: unnamed.schema })
+  const result = inspect('naming/constraint', [taken, unnamed], { template: '{table}_pkey' })
+  expect(result.gaps).toHaveLength(1)
+  expect(result.reports).toHaveLength(0)
+  const elsewhere = { ...taken, schema: 'other' }
+  expect(
+    inspect('naming/constraint', [elsewhere, unnamed], { template: '{table}_pkey' }).gaps,
+  ).toHaveLength(0)
+})
+
+test('constraint naming ignores columns that share the derived primary key name', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const column = node('column', 'orders_pkey', { table: 'orders' })
+  const result = inspect('naming/constraint', [column, unnamed], { template: '{table}_pkey' })
+  expect(result.gaps).toHaveLength(0)
+  expect(result.reports).toHaveLength(0)
+})
+
+test('constraint naming resolves an unset schema to public for primary key collisions', () => {
+  const unnamed = { ...primary, name: '', generated: true, schema: undefined }
+  const taken = node('table', 'orders_pkey', { schema: 'public' })
+  expect(
+    inspect('naming/constraint', [taken, unnamed], { template: '{table}_pkey' }).gaps,
+  ).toHaveLength(1)
+})
+
+test('constraint naming checks primary key collisions at creation time', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const taken = node('table', 'orders_pkey')
+  const dropped = node('table', 'orders_pkey', { action: 'drop' })
+  const options = { template: '{table}_pkey' }
+  expect(inspect('naming/constraint', [taken, unnamed, dropped], options).gaps).toHaveLength(1)
+  expect(inspect('naming/constraint', [taken, dropped, unnamed], options).gaps).toHaveLength(0)
+  expect(inspect('naming/constraint', [unnamed, taken], options).gaps).toHaveLength(0)
+})
+
 test('explicit join definitions support side ordering, templates, and key strategy', () => {
   const relation = node('table', 'role_user_relations')
   const key = node('primary-key', '', { table: relation.name, columns: ['id'] })
