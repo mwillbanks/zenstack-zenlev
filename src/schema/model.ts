@@ -33,6 +33,8 @@ export interface SchemaDiagnostic {
   readonly code: string
   readonly message: string
   readonly source: SchemaSource
+  /** Live constraint that ZModel cannot express; its modelled attributes are still compared. */
+  readonly constraint?: string
 }
 
 export type ColumnDefault =
@@ -521,7 +523,11 @@ function project(
           const name = defaultExpr.function.$refText
           if (name === 'autoincrement') autoIncrement = true
           else if (name === 'now') defaultValue = { kind: 'sql', sql: 'CURRENT_TIMESTAMP' }
-          else if (name === 'dbgenerated' && defaultExpr.args[0]?.value.$type === 'StringLiteral') {
+          else if (
+            name === 'dbgenerated' &&
+            defaultExpr.args[0]?.value.$type === 'StringLiteral' &&
+            defaultExpr.args[0].value.value.trim()
+          ) {
             defaultValue = { kind: 'sql', sql: defaultExpr.args[0].value.value }
           } else if (!['uuid', 'cuid', 'ulid', 'nanoid'].includes(name)) {
             report(

@@ -147,6 +147,8 @@ export interface ZenlevSettings {
   readonly schema?: string
   readonly store?: StoreConfig
   readonly namespaces?: Readonly<Record<string, { readonly description?: string }>>
+  /** Per-environment guards keyed by environment name. `db reset` requires `allowReset: true`. */
+  readonly environments?: Readonly<Record<string, { readonly allowReset?: boolean }>>
   readonly dynamicModels?: DynamicModelsConfig
   readonly diff?: { readonly excludeViews?: boolean }
   readonly hashing?: { readonly algorithm?: HashAlgorithm; readonly normalizeLineEndings?: boolean }

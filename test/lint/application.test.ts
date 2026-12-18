@@ -1004,3 +1004,49 @@ test('resolves a type alias that shares its name with a value', async () => {
     [prefix + 'no-direct-kysely', 3],
   ])
 })
+
+test('allows read-only system catalog access and still reports writes or mixed relations', async () => {
+  await write(
+    'app/catalog.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      "import { sql } from 'kysely'",
+      'const db = new ZenStackClient(schema, options)',
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_constraint').select('conname').where('contype', '=', kind).execute()",
+      "await db.$qbRaw.selectFrom('information_schema.columns as c').innerJoin('information_schema.tables as t', 't.table_name', 'c.table_name').selectAll().execute()",
+      'await sql`select conname from pg_catalog.pg_constraint c where c.contype = ${kind}`.execute(db.$qbRaw)',
+      'await db.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = ${name};`',
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').innerJoin('public.users', 'a', 'b').selectAll().execute()",
+      "await db.$qbRaw.selectFrom('pg_constraint').selectAll().execute()",
+      "await db.$qbRaw.deleteFrom('pg_catalog.pg_class').execute()",
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').where((eb) => eb.exists(eb.selectFrom('users'))).execute()",
+      'await sql`select * from pg_catalog.pg_class c, users u`.execute(db.$qbRaw)',
+      'await sql`select * from pg_catalog.pg_class where oid in (select id from users)`.execute(db)',
+      'await sql`select * from pg_catalog.pg_class for update`.execute(db)',
+      'await sql`select * from pg_catalog.pg_class where relname = ${sql.raw(name)}`.execute(db)',
+      'await db.$executeRaw`select * from pg_catalog.pg_class`',
+      'const raw = db.$qbRaw',
+      'await sql`select pg_terminate_backend(pid) from pg_catalog.pg_stat_activity`.execute(db)',
+      "await sql`select query_to_xml('delete from users', true, false, '') from pg_catalog.pg_class`.execute(db)",
+      'await sql`select "set_config"(${key}, ${value}, false) from pg_catalog.pg_class`.execute(db)',
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_stat_activity').select(sql`pg_terminate_backend(pid)`.as('x')).execute()",
+      'await sql`select pg_get_constraintdef(c.oid), count(*) from pg_catalog.pg_constraint c where c.conname in (${name})`.execute(db.$qbRaw)',
+      'await sql`select * from pg_catalog.pg_class for share`.execute(db)',
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').selectAll().forUpdate().execute()",
+      'const fragment = sql.raw(name)',
+      'await sql`select * from pg_catalog.pg_class where ${fragment}`.execute(db)',
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').select(fragment).execute()",
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').select(['relname', 'relkind']).execute()",
+      "await db.$qbRaw.selectFrom('pg_catalog.pg_class').select(['relname', fragment]).execute()",
+    ].join('\n'),
+  )
+  const result = await lint()
+  const lines = (rule: string) =>
+    result.diagnostics
+      .filter(({ ruleId }) => ruleId === prefix + rule)
+      .map(({ source }) => source?.line)
+  expect(lines('no-direct-kysely').filter((line) => line! < 8)).toEqual([])
+  expect(lines('no-raw').filter((line) => line! < 8)).toEqual([])
+  expect([...new Set(lines('no-direct-kysely'))]).toEqual([8, 9, 10, 11, 12, 17, 21, 24, 27, 29])
+  expect([...new Set(lines('no-raw'))]).toEqual([12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 25, 26])
+})

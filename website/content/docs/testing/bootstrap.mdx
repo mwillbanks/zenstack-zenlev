@@ -15,6 +15,17 @@ Use `bootstrap: { mode: 'migrations', config: { cwd, migrationsDir, env } }` to 
 
 Set `parityZmodel` to compare the model-owned physical schema after replay. Detected drift fails setup; the comparison is read-only. It does not claim parity for migration-owned objects or unsupported catalog features. Fix the source or migration history rather than changing the test database.
 
+PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints have no ZModel form. Parity does not fail on them: it reports each one as an `UNSUPPORTED_SCHEMA` warning that names the constraint, through `onWarning` plugin hooks. The modelled attributes of a deferrable foreign key or unique constraint are still compared, so a different target, action, or column list fails setup. List constraints your migrations own on purpose in `parityAcceptedConstraints` to drop their warnings:
+
+```ts
+bootstrap: {
+  mode: 'migrations',
+  config: { cwd },
+  parityZmodel: 'schema.zmodel',
+  parityAcceptedConstraints: ['accounts_balance_check', 'users_account_fk'],
+}
+```
+
 Use normal ORM creates in seed functions so newly required fields surface as test failures instead of stale fixture DDL.
 
 ## Build a migration-backed fixture

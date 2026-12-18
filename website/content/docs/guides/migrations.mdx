@@ -71,7 +71,7 @@ SHA-256 and CRLF-to-LF normalization are the defaults. SHA-512, SHA-1, and MD5 a
 
 Hashes cover migration entry-file bytes. Zenlev verifies the selected source again before execution. Imported helpers, fetched resources, local data files, and external side effects require their own review and integrity controls.
 
-A changed applied file creates a hash mismatch. Inspect why the file changed before accepting its observed hash with `resolve` or managing alternatives with `reshape`. Both preserve the originally executed hash for audit.
+A changed applied file creates a hash mismatch. Inspect why the file changed before accepting its observed hash with `resolve` or managing alternatives with `reshape`. Both preserve the originally executed hash for audit. When a reshaped baseline also changes its applied dependents, pass several IDs or a `--from`/`--to` range to `reshape` so every observed hash is accepted under one lock and transaction.
 
 Prefer a new migration for new behavior. Accepting another hash changes integrity approval and never executes the edited handler by itself.
 

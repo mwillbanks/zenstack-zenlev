@@ -88,12 +88,12 @@ export async function postgresTable(
     WHERE c.conrelid = ${table.key}::oid ORDER BY c.conname
   `,
   )
-  if (
-    constraints.some(
-      ({ kind, is_deferrable }) => !['p', 'u', 'f', 'n'].includes(kind) || is_deferrable,
-    )
-  ) {
-    unsupported.push(diagnostic(table, 'has custom or deferrable PostgreSQL constraints'))
+  for (const { name, kind, is_deferrable } of constraints) {
+    if (['p', 'u', 'f', 'n'].includes(kind) && !is_deferrable) continue
+    unsupported.push({
+      ...diagnostic(table, 'has custom or deferrable PostgreSQL constraint ' + name),
+      constraint: name,
+    })
   }
   const primary = constraints.find(({ kind }) => kind === 'p')
   const foreignKeys = constraints

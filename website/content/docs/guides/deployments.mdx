@@ -122,4 +122,22 @@ bun run zenlev --env staging migrate apply --namespace predeploy,deploy --plan-o
 
 This combines the selected groups in dependency order. It also includes every pending migration matching those groups and any other selection bounds. Inspect the result before using a combined apply.
 
+## Reset an ephemeral environment
+
+A preview environment, or a one-time cutover from a schema that predates Zenlev, can discard its application schemas and the migration store, then apply migrations as on a first deploy. Allow it per environment; every environment refuses by default.
+
+```ts
+export default defineConfig({
+  environments: { preview: { allowReset: true } },
+})
+```
+
+```sh
+bun run zenlev --env preview db reset --dry-run --json
+bun run zenlev --env preview db reset --force
+bun run zenlev --env preview migrate apply
+```
+
+The API form is `zenlev.db.reset({ confirm: true })`. On PostgreSQL, reset drops and recreates every schema the ZModel names with its previous owner and schema-level `USAGE` and `CREATE` grants, and drops the store schema unless the ZModel names it too. `CASCADE` also removes extension objects, object grants, and default privileges in those schemas, so migrations must recreate what they need. On SQLite and MySQL it drops the tables the ZModel declares and the store tables, or the store database when it is not the connection's own database. Other schemas and tables stay, except that PostgreSQL `CASCADE` also drops views, foreign keys, and other objects in unlisted schemas that depend on a dropped schema; the dry run does not list those. PostgreSQL and SQLite reset in one transaction; MySQL DDL commits implicitly and reports `REDUCED_TRANSACTION_SAFETY`. Reset refuses while another owner holds the migration lock. It runs through the command lifecycle as `db reset`, so a plugin `onBeforeCommand` hook can veto it. A dry run writes nothing and works in any environment.
+
 Read [Dependency graph](./guides/graph) for bounds and tie-breaking, and [Rollback and recovery](./guides/rollback-recovery) for failure handling.

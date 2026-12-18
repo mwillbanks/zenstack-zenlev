@@ -39,24 +39,42 @@ export function statement(query: CompiledQuery): SqlStatement {
   return { sql: query.sql, parameters: query.parameters }
 }
 
+/**
+ * Whether an expression stays one value when spliced after DEFAULT: a separator, comment, top-level
+ * comma, or unbalanced parenthesis outside a quoted literal would end the column definition early.
+ */
+function singleExpression(expression: string): boolean {
+  let depth = 0
+  let quote: string | undefined
+  for (let index = 0; index < expression.length; index++) {
+    const char = expression[index]!
+    if (quote) {
+      if (char !== quote) continue
+      if (expression[index + 1] === quote) index++
+      else quote = undefined
+      continue
+    }
+    const pair = expression.slice(index, index + 2)
+    if (char === ';' || pair === '--' || pair === '/*' || pair === '$$') return false
+    if (char === "'" || char === '"' || char === '`') quote = char
+    else if (char === '(') depth++
+    else if (char === ')' && --depth < 0) return false
+    else if (char === ',' && depth === 0) return false
+  }
+  return depth === 0 && quote === undefined
+}
+
 export function defaultValue(value: ColumnDefault, dialect: Dialect): RawBuilder<unknown> {
   if (value.kind === 'literal') return sql.lit(value.value)
   const expression = value.sql.trim()
-  const supported =
-    /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/i.test(expression) ||
-    (dialect === 'postgresql' &&
-      /^(CURRENT_TIMESTAMP\(\d+\)|now\(\)|gen_random_uuid\(\)|uuid_generate_v4\(\))$/i.test(
-        expression,
-      )) ||
-    (dialect === 'mysql' && /^(CURRENT_TIMESTAMP\(\d+\)|now\(\)|uuid\(\))$/i.test(expression))
-  if (!supported) {
-    throw new Error('Unsupported default expression requires a manual migration')
-  }
-  return sql.raw(
-    dialect === 'mysql' && /^(CURRENT_DATE|CURRENT_TIME|uuid\(\))$/i.test(expression)
-      ? '(' + expression + ')'
-      : expression,
-  )
+  if (!expression || !singleExpression(expression))
+    throw new Error('Unrepresentable default expression requires a manual migration')
+  // MySQL and SQLite only accept bare keyword defaults; any other expression must be parenthesized.
+  const bare =
+    dialect === 'postgresql' ||
+    (dialect === 'sqlite' && /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/i.test(expression)) ||
+    (dialect === 'mysql' && /^(CURRENT_TIMESTAMP(\(\d+\))?|now\(\))$/i.test(expression))
+  return sql.raw(bare ? expression : '(' + expression + ')')
 }
 
 export function renderType(

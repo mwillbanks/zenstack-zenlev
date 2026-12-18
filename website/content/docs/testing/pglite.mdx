@@ -38,6 +38,44 @@ Spread `...prerequisites` into the suite options instead of the original backend
 
 PGlite and in-memory SQLite each use one connection per database. Inside a transaction callback or `withRollback`, use only the supplied transaction client, including its scoped `$qb`. Do not await a query through the root client, root Kysely instance, or `$qbRaw`: it waits for the connection held by that transaction, so both wait forever. Pass the transaction client into application helpers. Use a separate database when a test needs an independent connection.
 
+## When a test needs two sessions
+
+A PGlite database is one session. A second Kysely instance or client opened on the same PGlite database shares that session; it does not add a connection. Session-scoped behavior therefore cannot be tested: an advisory lock held by another connection, a migration runner blocked by a concurrent runner, row-lock waits, `NOWAIT` and `SKIP LOCKED` contention, `LISTEN`/`NOTIFY`, and isolation anomalies between concurrent transactions. Re-acquiring an advisory lock from the same session succeeds, so a PGlite test of a lock conflict passes for the wrong reason.
+
+Run these tests in a separate native PostgreSQL cohort against a disposable container. Open two connections and assert the conflict from the second one. Testcontainers requires Docker; install `@testcontainers/postgresql` and `pg` as development dependencies.
+
+```ts
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql'
+import { Client } from 'pg'
+
+let container: StartedPostgreSqlContainer
+let first: Client
+let second: Client
+
+beforeAll(async () => {
+  container = await new PostgreSqlContainer('postgres:16-alpine').start()
+  first = new Client({ connectionString: container.getConnectionUri() })
+  second = new Client({ connectionString: container.getConnectionUri() })
+  await Promise.all([first.connect(), second.connect()])
+})
+
+afterAll(async () => {
+  await Promise.allSettled([first?.end(), second?.end()])
+  await container?.stop()
+})
+
+test('a second session cannot take a held advisory lock', async () => {
+  const lock = 'select pg_try_advisory_lock($1) as locked'
+  expect((await first.query(lock, [42])).rows[0].locked).toBe(true)
+  expect((await second.query(lock, [42])).rows[0].locked).toBe(false)
+  await first.query('select pg_advisory_unlock($1)', [42])
+  expect((await second.query(lock, [42])).rows[0].locked).toBe(true)
+})
+```
+
+Keep the PGlite suite for schema, query, and policy behavior, and tag or place the container tests so they run as their own cohort. See [Policies and PostgreSQL RLS](./testing/postgresql) for a native suite built on the same container.
+
 ## When array values change
 
 In PGlite, a JavaScript array bound to a parameter inferred as `text` loses PostgreSQL array-literal formatting (for example, `$1::text` receives `a,b`). Cast the parameter to an array type, such as `$1::text[]`, only when SQL-array semantics are required; untyped uses such as `ANY($1)` work as expected. A JavaScript array may instead represent a single JSON value — bind it with `::jsonb` and preserve the current pass-through.

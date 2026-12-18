@@ -9,7 +9,24 @@ import {
   type AuthorMigrationInput,
 } from './files'
 import { createStore } from './store'
-import type { MigrationIdentity, MigrationStatus } from '../types'
+import { createZenStackAdapter, type ZenStackClientLike } from '../database'
+import type { DatabaseAdapter, MigrationIdentity, MigrationStatus, StoreConfig } from '../types'
+
+export interface ReadLedgerOptions {
+  readonly namespace?: readonly string[]
+  readonly store?: StoreConfig
+}
+
+export interface LedgerEntry {
+  readonly id: string
+  readonly name: string
+  readonly namespace: string
+  readonly hash: string
+  readonly status: MigrationStatus
+  readonly acceptedHashes: readonly string[]
+  readonly appliedAt?: string
+  readonly rolledBackAt?: string
+}
 
 export type CreateOptions = Omit<
   AuthorMigrationInput,
@@ -73,6 +90,28 @@ async function snapshot(context: CommandContext) {
     })),
   )
   return { local, records, graph: buildGraph(local, records) }
+}
+
+export async function readLedger(
+  db: ZenStackClientLike | DatabaseAdapter<any, any, any>,
+  options: ReadLedgerOptions = {},
+): Promise<LedgerEntry[]> {
+  const adapter = '$qb' in db ? createZenStackAdapter(db) : db
+  const records = await createStore(adapter, options.store).read()
+  return records
+    .filter(
+      ({ meta }) => options.namespace === undefined || options.namespace.includes(meta.namespace),
+    )
+    .map(({ meta, hash, status, acceptedHashes, appliedAt, rolledBackAt }) => ({
+      id: meta.id,
+      name: meta.name,
+      namespace: meta.namespace,
+      hash,
+      status,
+      acceptedHashes: acceptedHashes ?? [],
+      ...(appliedAt === undefined ? {} : { appliedAt }),
+      ...(rolledBackAt === undefined ? {} : { rolledBackAt }),
+    }))
 }
 
 function selected(node: GraphNode, namespaces?: readonly string[]): boolean {

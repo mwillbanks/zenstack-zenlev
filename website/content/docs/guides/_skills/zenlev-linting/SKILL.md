@@ -46,7 +46,7 @@ Verify the effective `cwd` and expand `lint.source` globs from that directory. S
 
 The recommended rules permit `query-builder` and `query-api` styles through `zenlev/queries/allowed-types`. They reject low-level access with `zenlev/queries/no-direct-kysely` and raw SQL with `zenlev/queries/no-raw`. Enable `zenlev/queries/no-schema-changes` when application code must not use schema builders.
 
-Set the direct-Kysely rule's `mode` only when auto detection cannot establish the intended ZenStack or standalone convention. Standalone mode permits typed Kysely queries, but not `$qbRaw`. Type-only imports and dialect setup remain valid. Bound SQL parameters do not exempt raw queries.
+Set the direct-Kysely rule's `mode` only when auto detection cannot establish the intended ZenStack or standalone convention. Standalone mode permits typed Kysely queries, but not `$qbRaw`. Type-only imports and dialect setup remain valid. Bound SQL parameters do not exempt raw queries. Read-only access to schema-qualified `pg_catalog` or `information_schema` tables through an inline `$qbRaw.selectFrom` chain, a Kysely `sql` template, or `$queryRaw` is not reported, because `$qb` rewrites those tables to the default schema; writes or mixed relations stay reported.
 
 Discovered migrations remain exempt from application query rules, even when `lint.migrations: false`. Preserve existing migration checks. Use file overrides for reviewed application exceptions. Do not enable broad exceptions to hide unresolved wrappers.
 
