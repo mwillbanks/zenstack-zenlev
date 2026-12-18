@@ -1,0 +1,14 @@
+test/lint/application.test.ts
+  h_0d88d2d82561a7 1034-1038,1048-1049
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e5a769b027aeaf1784dc606da5f1a2c2c4006688",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
