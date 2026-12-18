@@ -283,9 +283,9 @@ export function createStore(
     }))
   }
 
-  async function lockInfo(): Promise<StoreLock | undefined> {
-    if (!(await exists(names.lock))) return undefined
-    const lock = await lockRow()
+  async function lockInfo(session: DatabaseSession = root): Promise<StoreLock | undefined> {
+    if (!(await exists(names.lock, session))) return undefined
+    const lock = await lockRow(session, session !== root)
     return { owner: lock.owner, acquiredAt: lock.acquired_at }
   }
 

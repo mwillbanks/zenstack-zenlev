@@ -10,6 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 - Test bootstrap parity (`parityZmodel`) passes PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints that ZModel cannot express and reports each one as an `UNSUPPORTED_SCHEMA` warning naming the constraint. List accepted names in `parityAcceptedConstraints` to silence them. Parity still fails when modelled attributes such as foreign key targets, actions, columns, or unique columns differ. `db push` still blocks these tables.
+- Reset an ephemeral database with `zenlev.db.reset()` or `zenlev db reset`: drops the schemas (PostgreSQL) or tables the ZModel declares plus the migration store, so `migrate apply` runs as on a first deploy. Recreated PostgreSQL schemas keep their owner and schema-level grants. It refuses unless the caller passes `confirm: true` or `--force` and the environment sets `environments.<env>.allowReset: true`, supports `dryRun`, and runs through the command lifecycle so plugins can veto it.
 - `readLedger(db, { namespace, store })` reads applied migration ids, hashes, statuses, and timestamps from an existing ZenStack client or Kysely adapter without project config. It returns an empty list before the ledger exists and never creates ledger tables.
 
 ### Changed

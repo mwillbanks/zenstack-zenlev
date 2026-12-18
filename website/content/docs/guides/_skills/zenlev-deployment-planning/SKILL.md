@@ -45,6 +45,8 @@ Supersedes rewrites future graph edges transitively and preserves recorded histo
 
 When applying changes, Zenlev takes the lock, rereads history, verifies hashes, and rebuilds the plan. Preview success is not a reservation. Never change IDs or remove dependencies merely to conceal a blocker.
 
+To rebuild an ephemeral destination from scratch, use `db reset` instead of dropping schemas or the store yourself. It needs `--force` (API `confirm: true`) and `environments.<env>.allowReset: true`; run `db reset --dry-run --json` first and show the targets. Never enable `allowReset` for a shared or production destination.
+
 Completion evidence: show selected IDs per stage, cross-stage prerequisite satisfaction, supersedes effects, and zero unresolved blockers.
 
 - [Deployment workflow](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/deployments)

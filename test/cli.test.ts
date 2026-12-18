@@ -25,7 +25,7 @@ function harness(result: unknown = { status: 'ok' }) {
   const client = {
     environment: { name: 'test', cwd: '/project' },
     close,
-    db: { push: call('push') },
+    db: { push: call('push'), reset: call('reset') },
     migrate: Object.fromEntries(
       [
         'create',
@@ -207,6 +207,11 @@ describe('CLI argument parsing', () => {
       to: 'b',
     })
     expect(() => parseCli(['migrate', 'reshape'])).toThrow('--from, or --to')
+    expect(parseCli(['db', 'reset', '--force', '--dry-run']).options).toEqual({
+      dryRun: true,
+      confirm: true,
+    })
+    expect(parseCli(['db', 'reset']).options).toEqual({ confirm: false })
     expect(parseCli(['migrate', 'rollback', '--id', 'aaa', '--cascade']).options.mode).toBe(
       'cascade',
     )
@@ -438,6 +443,7 @@ describe('CLI invocation and output', () => {
 
   test.each([
     { args: ['db', 'push'], method: 'push' },
+    { args: ['db', 'reset', '--force'], method: 'reset' },
     { args: ['migrate', 'create', '--name', 'example'], method: 'create' },
     { args: ['migrate', 'apply'], method: 'apply' },
     { args: ['migrate', 'rollback', '--id', 'aaa', '--cascade'], method: 'rollback' },

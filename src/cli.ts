@@ -47,6 +47,7 @@ const commandFlags = {
     'namespace',
     'drop-missing-tables',
   ],
+  'db reset': ['dry-run', 'force'],
   'migrate create': [
     'name',
     'namespace',
@@ -225,6 +226,10 @@ export function parseCli(args: readonly string[]): CliInvocation {
   choice(selected.dropMissingTables, ['apply', 'skip'], 'drop-missing-tables')
   if (command === 'migrate tree') choice(selected.format, ['text', 'mermaid'], 'format')
   if (!help && !version) {
+    if (command === 'db reset') {
+      selected.confirm = selected.force === true
+      delete selected.force
+    }
     if (['migrate create'].includes(command!)) required(selected, ['name'])
     if (['migrate rollback', 'migrate resolve'].includes(command!)) required(selected, ['id'])
     if (command === 'migrate reshape') {
@@ -267,7 +272,7 @@ Commands
   conventions generate [--manifest <path>] [--markdown <path>] [--lint <path>]
   conventions check [--manifest <path>] [--markdown <path>] [--lint <path>]
   conventions upgrade [--manifest <path>] [--write]
-  db push
+  db push | reset
   migrate create | apply | rollback | status | tree | remove | reshape | resolve | recover | squash
 
 Global options
@@ -284,6 +289,7 @@ Reshape takes --id <id> with --accept or --drop, or a batch of --id <a,b> and/or
 --from <id> (and descendants) and/or --to <id> (and ancestors) that accepts each
 changed observed hash under one lock and transaction.
 Recovery requires --action, --actor, --reason, and --evidence.
+Reset requires --force and environments.<env>.allowReset in config.
 Run zen db pull to introspect a database.
 `
 
@@ -436,6 +442,8 @@ async function invoke(
   switch (parsed.command) {
     case 'db push':
       return client.db.push(options)
+    case 'db reset':
+      return client.db.reset(options)
     case 'migrate create':
       return client.migrate.create(options as unknown as CreateOptions)
     case 'migrate apply':

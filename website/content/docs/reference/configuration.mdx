@@ -45,6 +45,7 @@ Zenlev passes environment selection to your code without changing process global
 | `migrationsDir`                   | `migrations`, relative to effective `cwd`             |
 | `schema`                          | Explicit ZModel path, relative to effective `cwd`     |
 | `namespaces`                      | Optional namespace descriptions                       |
+| `environments.<env>.allowReset`   | `false`; `true` permits `db reset` in that env        |
 | `hashing.algorithm`               | `sha256`                                              |
 | `hashing.normalizeLineEndings`    | `true`, normalizes CRLF to LF                         |
 | `diff.excludeViews`               | `true`                                                |

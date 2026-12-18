@@ -218,4 +218,8 @@ test('normalizes explicit settings without discovering project configuration', a
 test('validates explicitly supplied runtime overrides', async () => {
   const invalid = { cwd, schema: [] } as unknown as ZenlevConfig
   await expect(loadProjectConfig(invalid)).rejects.toThrow('schema must be a nonempty string')
+  const reset = { cwd, environments: { preview: { allowReset: 'yes' } } } as unknown as ZenlevConfig
+  await expect(loadProjectConfig(reset)).rejects.toThrow(
+    'environments.preview.allowReset must be a boolean',
+  )
 })

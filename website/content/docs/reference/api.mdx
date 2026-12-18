@@ -106,6 +106,7 @@ Native PostgreSQL and MySQL backends require an explicit disposable target and n
 | Method               | Main input                                               | Result                                           |
 | -------------------- | -------------------------------------------------------- | ------------------------------------------------ |
 | `db.push()`          | Inspection, generation, and drop options                 | Change set, status, and optional migration       |
+| `db.reset()`         | `confirm: true` or `dryRun: true`                        | `planned` or `reset` status and dropped targets  |
 | `migrate.create()`   | Name, namespace, dependencies, and source comparison     | Migration identity                               |
 | `migrate.apply()`    | Selection and transaction options                        | Plan and per-migration outcomes                  |
 | `migrate.status()`   | Namespace and integrity filters                          | Status entries                                   |
