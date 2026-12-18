@@ -188,6 +188,25 @@ describe('CLI argument parsing', () => {
       id: ['aaa', 'bbb'],
       all: true,
     })
+    expect(parseCli(['migrate', 'reshape', '--id', 'aaa', '--drop', 'abc']).options).toEqual({
+      id: 'aaa',
+      drop: 'abc',
+    })
+    expect(parseCli(['migrate', 'reshape', '--id', 'aaa,bbb']).options).toEqual({
+      ids: ['aaa', 'bbb'],
+    })
+    expect(parseCli(['migrate', 'reshape', '--from', 'aaa', '--to', 'ccc']).options).toEqual({
+      from: 'aaa',
+      to: 'ccc',
+    })
+    expect(
+      parseCli(['migrate', 'reshape', '--id', 'ddd', '--from', 'aaa', '--to', 'b']).options,
+    ).toEqual({
+      ids: ['ddd'],
+      from: 'aaa',
+      to: 'b',
+    })
+    expect(() => parseCli(['migrate', 'reshape'])).toThrow('--from, or --to')
     expect(parseCli(['migrate', 'rollback', '--id', 'aaa', '--cascade']).options.mode).toBe(
       'cascade',
     )

@@ -81,6 +81,13 @@ function visitIds(
   return found
 }
 
+/** IDs inside an inclusive `from` descendant bound and `to` ancestor bound, in graph order. */
+export function rangeIds(graph: MigrationGraph, from?: string, to?: string): string[] {
+  const lower = from === undefined ? undefined : visitIds(graph.nodes, [from], 'dependents')
+  const upper = to === undefined ? undefined : visitIds(graph.nodes, [to], 'dependencies')
+  return graph.order.filter((id) => (!lower || lower.has(id)) && (!upper || upper.has(id)))
+}
+
 /** Return effective transitive dependents, ordered for reverse execution. */
 export function dependentMigrationIds(graph: MigrationGraph, id: string): readonly string[] {
   const target = resolveMigrationId(graph, id)
@@ -275,20 +282,20 @@ export function planMigrations(
   if (transactional && options.continueOnFailure && !options.noTransaction) {
     throw new Error('--continue-on-failure requires --no-transaction on transactional dialects')
   }
-  const from = options.from
-    ? visitIds(graph.nodes, [resolveMigrationId(graph, options.from)], 'dependents')
-    : undefined
-  const to = options.to
-    ? visitIds(graph.nodes, [resolveMigrationId(graph, options.to)], 'dependencies')
-    : undefined
+  const range = new Set(
+    rangeIds(
+      graph,
+      options.from ? resolveMigrationId(graph, options.from) : undefined,
+      options.to ? resolveMigrationId(graph, options.to) : undefined,
+    ),
+  )
   const only = options.only
     ? new Set(options.only.map((id) => resolveMigrationId(graph, id)))
     : undefined
   const selected = graph.order.filter((id) => {
     const node = graph.nodes.get(id)!
     return (
-      (!from || from.has(id)) &&
-      (!to || to.has(id)) &&
+      range.has(id) &&
       (!only || only.has(id)) &&
       (!options.namespace || options.namespace.includes(node.meta.namespace)) &&
       (!options.tags || options.tags.some((tag) => node.meta.tags?.includes(tag)))

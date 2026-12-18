@@ -15,6 +15,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 ### Changed
 
 - Document that PGlite is a single session and cannot test two-session behavior such as advisory locks, with a native PostgreSQL container example that asserts a lock conflict from a second connection.
+- `migrate reshape` accepts several IDs (`--id a,b`) or a dependency range (`--from` and its descendants, `--to` and its ancestors, like `migrate apply`) and accepts each changed observed local hash under one lock and one transaction, so replacing a baseline and its applied dependents no longer passes through states that fail integrity checks. Any failure accepts nothing. Single-ID reshape is unchanged.
 
 ### Fixed
 

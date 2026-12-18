@@ -103,6 +103,10 @@ MySQL DDL can commit implicitly. Review [Rollback and recovery](./guides/rollbac
 | `migrate resolve --id <id> --hash <hash>`   | Accept the currently observed local hash                 |
 | `migrate reshape --id <id> --accept <hash>` | Add an accepted alternative hash                         |
 | `migrate reshape --id <id> --drop <hash>`   | Remove an accepted alternative hash                      |
+| `migrate reshape --id <a,b>`                | Accept each observed local hash in one batch             |
+| `migrate reshape --from <id> --to <id>`     | Accept hashes for recorded IDs within the graph bounds   |
+
+A batch reshape takes the migration lock once and records every accepted hash in one transaction. If any migration is unrecorded, registry-owned, or missing locally, nothing is accepted. Executed hashes and audit records stay as single reshape keeps them.
 
 Real removal requires a configured database so Zenlev can protect recorded migrations. It also validates the effective graph. An offline preview can check the local graph.
 

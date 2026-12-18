@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { CommandContext } from '../engine'
 import { isDynamicNamespace } from '../dynamic/definition'
 import type { PlannedMigrationHandler, WriteDiagnostic, WritePlan } from '../plugins'
-import { baselineMode, buildGraph, planMigrations, type MigrationGraph } from './graph'
+import { baselineMode, buildGraph, planMigrations, rangeIds, type MigrationGraph } from './graph'
 import { discoverMigrations, verifyMigrationFile, type LoadedMigration } from './files'
 import { createStore, type MigrationStore, type RecoveryOptions } from './store'
 import { activeDependentIds, assertRollbackSources, verifyReversals } from './rollback'
@@ -418,12 +418,16 @@ export interface ResolveOptions {
   readonly actor?: string
 }
 
-export interface ReshapeOptions extends ResolveOptions {
+export interface ReshapeOptions extends Omit<ResolveOptions, 'id'> {
+  readonly id?: string
+  readonly ids?: readonly string[]
+  readonly from?: string
+  readonly to?: string
   readonly accept?: string
   readonly drop?: string
 }
 
-function audit(options: ResolveOptions) {
+function audit(options: Pick<ResolveOptions, 'reason' | 'actor'>) {
   return {
     actor: options.actor ?? process.env.USER ?? process.env.USERNAME ?? 'local-operator',
     ...(options.reason === undefined ? {} : { reason: options.reason }),
@@ -461,22 +465,77 @@ async function saveResolution(
 }
 
 export async function reshapeHash(context: CommandContext, options: ReshapeOptions) {
+  if (options.ids !== undefined || options.from !== undefined || options.to !== undefined) {
+    return reshapeBatch(context, options)
+  }
+  if (!options.id) throw new Error('Choose a migration ID, IDs, or a --from/--to range to reshape')
+  const id = options.id
   if (Boolean(options.accept) === Boolean(options.drop)) {
     throw new Error('Choose exactly one accepted hash to add or drop')
   }
   const adapter = database(context)
   const store = createStore(adapter, context.config.store)
   return store.withLock(async (owner) => {
-    const record = (await store.read()).find((item) => item.meta.id === options.id)
+    const record = (await store.read()).find((item) => item.meta.id === id)
     if (record && registryOwned(record.meta)) {
       throw new Error('Registry-owned hashes must be managed through dynamicModels')
     }
     if (options.accept) {
-      await store.acceptHash(adapter.root, owner, options.id, options.accept, audit(options))
-      return { id: options.id, added: options.accept }
+      await store.acceptHash(adapter.root, owner, id, options.accept, audit(options))
+      return { id, added: options.accept }
     }
-    await store.dropHash(adapter.root, owner, options.id, options.drop!, audit(options))
-    return { id: options.id, removed: options.drop! }
+    await store.dropHash(adapter.root, owner, id, options.drop!, audit(options))
+    return { id, removed: options.drop! }
+  })
+}
+
+async function reshapeBatch(context: CommandContext, options: ReshapeOptions) {
+  if (options.id !== undefined) throw new Error('Choose either a migration ID or a batch')
+  if (options.accept || options.drop) {
+    throw new Error('Batch reshape accepts each observed local hash; omit accept and drop')
+  }
+  const adapter = database(context)
+  const store = createStore(adapter, context.config.store)
+  const local = new Map(
+    (await discoverMigrations(context.config.migrationsDir, context.config.hashing)).map(
+      (migration) => [migration.id, migration],
+    ),
+  )
+  return store.withLock(async (owner) => {
+    const records = await store.read()
+    const recorded = new Map(records.map((record) => [record.meta.id, record]))
+    const ids = new Set(options.ids ?? [])
+    if (options.from !== undefined || options.to !== undefined) {
+      const graph = buildGraph([...local.values()], records)
+      for (const bound of [options.from, options.to]) {
+        if (bound !== undefined && !recorded.has(bound))
+          throw new Error('Reshape range bound is not a recorded migration: ' + bound)
+      }
+      const range = rangeIds(graph, options.from, options.to).filter((id) => recorded.has(id))
+      if (range.length === 0) throw new Error('Reshape range selects no recorded migrations')
+      for (const id of range) ids.add(id)
+    }
+    if (ids.size === 0) throw new Error('Batch reshape requires at least one migration ID')
+    const selected = [...ids].sort()
+    for (const id of selected) {
+      const record = recorded.get(id)
+      if (record && registryOwned(record.meta)) {
+        throw new Error('Registry-owned hashes must be managed through dynamicModels')
+      }
+      if (!local.has(id)) throw new Error('Cannot reshape without a local migration: ' + id)
+    }
+    const info = audit(options)
+    return adapter.transaction(async (session) => {
+      const added: { id: string; added: string }[] = []
+      for (const id of selected) {
+        const hash = local.get(id)!.hash
+        const record = recorded.get(id)
+        if (record && (record.hash === hash || record.acceptedHashes?.includes(hash))) continue
+        await store.acceptHash(session, owner, id, hash, info)
+        added.push({ id, added: hash })
+      }
+      return added
+    })
   })
 }
 
