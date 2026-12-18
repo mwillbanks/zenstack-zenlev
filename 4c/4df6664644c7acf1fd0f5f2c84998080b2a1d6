@@ -1,0 +1,29 @@
+src/lint/rules/keys.ts
+  s_3113ca9684543a::t_7d9234fe9d6010 10-11,64,69-70
+src/lint/rules/shared.ts
+  s_3113ca9684543a::t_04cf7dceaf868d 2,41-80
+src/lint/source/kysely.ts
+  s_3113ca9684543a::t_de3b243390f384 181-190,245,248-252
+test/lint/rules/columns.test.ts
+  s_3113ca9684543a::t_dbc4f0dbb81a3c 76-109
+test/lint/rules/keys.test.ts
+  s_3113ca9684543a::t_309105ca49548f 224-240
+test/lint/source/migration.test.ts
+  s_3113ca9684543a::t_9d73e464a0a823 1002-1031
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4c4df6664644c7acf1fd0f5f2c84998080b2a1d6",
+  "prompts": {},
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
