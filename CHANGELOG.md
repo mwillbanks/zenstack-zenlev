@@ -10,6 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
 - Test bootstrap parity (`parityZmodel`) passes PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints that ZModel cannot express and reports each one as an `UNSUPPORTED_SCHEMA` warning naming the constraint. List accepted names in `parityAcceptedConstraints` to silence them. Parity still fails when modelled attributes such as foreign key targets, actions, columns, or unique columns differ. `db push` still blocks these tables.
+- `readLedger(db, { namespace, store })` reads applied migration ids, hashes, statuses, and timestamps from an existing ZenStack client or Kysely adapter without project config. It returns an empty list before the ledger exists and never creates ledger tables.
 
 ### Fixed
 

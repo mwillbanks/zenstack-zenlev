@@ -123,6 +123,17 @@ Rollback uses `mode: 'cascade' | 'compensate'`. See [Rollback and recovery](./gu
 
 Apply returns `status: 'planned' | 'ok' | 'failed' | 'partial'`. Inspect `plan.blockers`, `plan.warnings`, and `migrations` before advancing the deployment.
 
+## Read the ledger
+
+```ts
+import { createKyselyAdapter, readLedger } from '@mwillbanks/zenstack-zenlev'
+
+const entries = await readLedger(client, { namespace: ['deploy'] })
+const fromKysely = await readLedger(createKyselyAdapter(kysely, 'postgresql'))
+```
+
+`readLedger(db, options?)` reads recorded migrations from an existing ZenStack client or database adapter without project config or the command service. It borrows the connection and never closes it. Each entry has `id`, `name`, `namespace`, `hash`, `status`, `acceptedHashes`, and optional `appliedAt` and `rolledBackAt`. Pass `store` when the ledger uses a custom location. Before the ledger exists it returns an empty list and creates no tables.
+
 ## Database linting
 
 ```ts

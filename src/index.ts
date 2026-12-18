@@ -79,8 +79,11 @@ export type {
   WriteProject,
 } from './plugins'
 export type { ResolveOptions, ReshapeOptions } from './migrate/execution'
+export { readLedger } from './migrate/inspection'
 export type {
   CreateOptions,
+  LedgerEntry,
+  ReadLedgerOptions,
   RemoveOptions,
   StatusEntry,
   StatusOptions,
