@@ -24,7 +24,7 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "seroval": "^1.9.2",
+    "seroval": "^1.9.4",
     "shiki": "^4.6.1",
     "zbsearch": "^4.0.4"
   },
