@@ -14,7 +14,7 @@ import {
   compare,
   same,
   physicalType,
-  comparableDefault,
+  sameDefault,
   enumKey,
   foreignSignature as foreignIdentity,
   indexSignature as indexIdentity,
@@ -560,10 +560,7 @@ export function buildChangeSet(
             physicalType(previous.type, dialect) !== physicalType(column.type, dialect)) ||
           (dialect !== 'sqlite' && enumKey(previous) !== enumKey(column)) ||
           previous.array !== column.array
-        const changedDefault = !same(
-          comparableDefault(previous, dialect),
-          comparableDefault(column, dialect),
-        )
+        const changedDefault = !sameDefault(previous, column, dialect)
         const changedNull = previous.nullable !== column.nullable
         if (
           !changedType &&

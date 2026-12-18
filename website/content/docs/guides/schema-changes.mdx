@@ -47,7 +47,7 @@ bun run zenlev migrate create --name expand_customer --from-schema ./previous.zm
 
 A comparison can describe a structural change while a migration handler adds the data transformation needed to make that structure useful. Review both before deployment.
 
-Inverse steps are generated only when their semantics are known. Unsupported rewrites require a manually authored migration. Renames require an explicit reviewed migration because the comparison cannot infer intent from changed names.
+Inverse steps are generated only when their semantics are known. Unsupported rewrites require a manually authored migration. `@default(dbgenerated("..."))` is emitted verbatim; an empty expression, or one with a `;`, a comment, a top-level comma, or unbalanced parentheses or quotes outside a string literal, needs a manual migration. PostgreSQL stores defaults in its own spelling, so comparisons ignore case, spacing, redundant parentheses, and `::type` casts; write other rewritten forms, such as `'1 day'::interval`, as PostgreSQL reports them or every diff repeats the default. Renames require an explicit reviewed migration because the comparison cannot infer intent from changed names.
 
 ## Deployment and dialect limits
 

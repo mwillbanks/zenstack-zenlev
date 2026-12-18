@@ -47,6 +47,7 @@ const commandFlags = {
     'namespace',
     'drop-missing-tables',
   ],
+  'db reset': ['dry-run', 'force'],
   'migrate create': [
     'name',
     'namespace',
@@ -74,7 +75,7 @@ const commandFlags = {
   'migrate status': ['namespace', 'mismatched-only', 'show-resolved'],
   'migrate tree': ['namespace', 'format', 'show-supersedes'],
   'migrate remove': ['id', 'namespace', 'all', 'dry-run', 'force'],
-  'migrate reshape': ['id', 'accept', 'drop', 'reason', 'actor'],
+  'migrate reshape': ['id', 'from', 'to', 'accept', 'drop', 'reason', 'actor'],
   'migrate resolve': ['id', 'hash', 'reason', 'actor'],
   'migrate recover': ['action', 'owner', 'id', 'attempt-id', 'actor', 'reason', 'evidence'],
 } as const
@@ -212,7 +213,7 @@ export function parseCli(args: readonly string[]): CliInvocation {
       ['depends-on', 'supersedes', 'only', 'tags'].includes(flag) ||
       (flag === 'namespace' &&
         ['migrate apply', 'migrate status', 'migrate tree'].includes(hint)) ||
-      (flag === 'id' && hint === 'migrate remove')
+      (flag === 'id' && ['migrate remove', 'migrate reshape'].includes(hint))
     if (list) {
       const items = String(value)
         .split(',')
@@ -225,9 +226,21 @@ export function parseCli(args: readonly string[]): CliInvocation {
   choice(selected.dropMissingTables, ['apply', 'skip'], 'drop-missing-tables')
   if (command === 'migrate tree') choice(selected.format, ['text', 'mermaid'], 'format')
   if (!help && !version) {
+    if (command === 'db reset') {
+      selected.confirm = selected.force === true
+      delete selected.force
+    }
     if (['migrate create'].includes(command!)) required(selected, ['name'])
-    if (['migrate rollback', 'migrate reshape', 'migrate resolve'].includes(command!))
-      required(selected, ['id'])
+    if (['migrate rollback', 'migrate resolve'].includes(command!)) required(selected, ['id'])
+    if (command === 'migrate reshape') {
+      const ids = (selected.id ?? []) as string[]
+      if (ids.length === 0 && selected.from === undefined && selected.to === undefined)
+        throw new TypeError('Reshape requires --id, --from, or --to')
+      delete selected.id
+      if (ids.length === 1 && selected.from === undefined && selected.to === undefined)
+        selected.id = ids[0]!
+      else if (ids.length > 0) selected.ids = ids
+    }
     if (command === 'migrate rollback') {
       if (Boolean(selected.cascade) === Boolean(selected.compensate))
         throw new TypeError('Choose exactly one of --cascade or --compensate')
@@ -259,7 +272,7 @@ Commands
   conventions generate [--manifest <path>] [--markdown <path>] [--lint <path>]
   conventions check [--manifest <path>] [--markdown <path>] [--lint <path>]
   conventions upgrade [--manifest <path>] [--write]
-  db push
+  db push | reset
   migrate create | apply | rollback | status | tree | remove | reshape | resolve | recover | squash
 
 Global options
@@ -272,7 +285,11 @@ Global options
   --otel-otlp-endpoint <url>  --json  --help  --version
 
 Rollback requires --id and either --cascade or --compensate.
+Reshape takes --id <id> with --accept or --drop, or a batch of --id <a,b> and/or
+--from <id> (and descendants) and/or --to <id> (and ancestors) that accepts each
+changed observed hash under one lock and transaction.
 Recovery requires --action, --actor, --reason, and --evidence.
+Reset requires --force and environments.<env>.allowReset in config.
 Run zen db pull to introspect a database.
 `
 
@@ -299,6 +316,9 @@ function lintSummary(result: LintResult): string {
       (entry) =>
         'Stale exception · ' + entry.ruleId + ' · ' + (entry.identity ?? entry.fingerprint),
     ),
+    ...result.staleTrustedSinks.map(
+      (entry) => 'Stale trusted sink · ' + entry.module + ' · ' + entry.export,
+    ),
     'Database lint · ' +
       result.status +
       ' · ' +
@@ -307,7 +327,10 @@ function lintSummary(result: LintResult): string {
       result.coverage.gaps.length +
       ' coverage gaps · ' +
       result.suppressed +
-      ' suppressed',
+      ' suppressed' +
+      (result.trustedSinkUses.length
+        ? ' · ' + result.trustedSinkUses.length + ' trusted sink uses'
+        : ''),
   ].join('\n')
 }
 
@@ -419,6 +442,8 @@ async function invoke(
   switch (parsed.command) {
     case 'db push':
       return client.db.push(options)
+    case 'db reset':
+      return client.db.reset(options)
     case 'migrate create':
       return client.migrate.create(options as unknown as CreateOptions)
     case 'migrate apply':

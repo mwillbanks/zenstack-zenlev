@@ -208,14 +208,17 @@ export async function inspectModelParity(context: CommandContext, schema: string
   )
   const ownsEnum = (item: { readonly name: string; readonly namespace?: string }) =>
     target.enums.some((candidate) => key(candidate) === key(item))
-  const changes = buildChangeSet({ ...live, enums: live.enums.filter(ownsEnum) }, target, {
+  const unmodelled = live.unsupported.filter(({ constraint }) => constraint !== undefined)
+  const liveUnsupported = live.unsupported.filter(({ constraint }) => constraint === undefined)
+  const modelled = { ...live, enums: live.enums.filter(ownsEnum), unsupported: liveUnsupported }
+  const changes = buildChangeSet(modelled, target, {
     db: database(context).root.physical,
     excludeViews: true,
     dropMissingTables: 'skip',
     preservedTables,
     ownedTables,
   })
-  return { changes, unsupported: [...target.unsupported, ...live.unsupported] }
+  return { changes, unsupported: [...target.unsupported, ...liveUnsupported], unmodelled }
 }
 
 export async function push(context: CommandContext, options: PushOptions): Promise<PushResult> {

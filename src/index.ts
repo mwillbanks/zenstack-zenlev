@@ -25,6 +25,8 @@ export type {
   LintSelector,
   LintSeverity,
   LintSource,
+  LintTrustedSink,
+  LintTrustedSinkUse,
   LintVisitors,
 } from './lint/types'
 export { createKyselyAdapter, createZenStackAdapter } from './database'
@@ -77,8 +79,11 @@ export type {
   WriteProject,
 } from './plugins'
 export type { ResolveOptions, ReshapeOptions } from './migrate/execution'
+export { readLedger } from './migrate/inspection'
 export type {
   CreateOptions,
+  LedgerEntry,
+  ReadLedgerOptions,
   RemoveOptions,
   StatusEntry,
   StatusOptions,
@@ -88,4 +93,5 @@ export type { RollbackOptions, RollbackResult } from './migrate/rollback'
 export type { SquashOptions, SquashResult } from './migrate/baseline'
 export type { RecoveryOptions } from './migrate/store'
 export type { PushOptions, PushResult } from './schema/commands'
+export type { ResetOptions, ResetResult, ResetTarget } from './schema/reset'
 export type * from './types'

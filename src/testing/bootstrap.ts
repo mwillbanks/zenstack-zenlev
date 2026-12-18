@@ -80,6 +80,9 @@ export async function bootstrapTestDatabase(
   // must not re-read (potentially mutated) bootstrap fields.
   const mode = bootstrap.mode
   const parityZmodel = bootstrap.mode === 'migrations' ? bootstrap.parityZmodel : undefined
+  const accepted = new Set(
+    bootstrap.mode === 'migrations' ? (bootstrap.parityAcceptedConstraints ?? []) : [],
+  )
   const config = explicitConfig(client, bootstrap)
   const service = await createResolvedCommandService(config)
   try {
@@ -152,6 +155,16 @@ export async function bootstrapTestDatabase(
                   ...messages(inspection.changes.blockers),
                 ].join('; '),
             )
+          }
+          for (const { message, constraint } of inspection.unmodelled) {
+            if (accepted.has(constraint!)) continue
+            const warning = {
+              code: 'UNSUPPORTED_SCHEMA' as const,
+              message: 'Test schema parity does not cover ' + message,
+              details: { constraint: constraint! },
+            }
+            context.notifyWarning(warning)
+            await context.plugins.warning(warning)
           }
         }
         return ledgerSchema

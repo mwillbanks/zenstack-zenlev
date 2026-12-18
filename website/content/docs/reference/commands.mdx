@@ -53,10 +53,14 @@ The manifest defaults to `zenlev.conventions.json` in the command's working dire
 | `db push --dry-run --sql`                                   | Inspect schema changes and SQL                    |
 | `db push --create-migration --name <name>`                  | Generate a migration from the schema comparison   |
 | `db push`                                                   | Execute the current change set                    |
+| `db reset --dry-run`                                        | List the schemas or tables a reset would drop     |
+| `db reset --force`                                          | Drop managed schemas and the migration store      |
 | `migrate create --name <name> --from-schema <path>`         | Generate from a previous ZModel to current ZModel |
 | `migrate create --name <name> --from-schema <path> --to-db` | Compare that source with the live database        |
 
 Use `--drop-missing-tables=apply|skip` when automated schema work encounters absent-model tables. Use `--namespace <name>` to label a generated migration and `--format` to format it with Bun.
+
+`db reset` refuses unless you pass `--force` and the selected environment sets `environments.<env>.allowReset: true`. See [Deployments](./guides/deployments#reset-an-ephemeral-environment).
 
 Use `zen db pull` to introspect the database into ZModel. See [Schema changes](./guides/schema-changes) for the review workflow and supported comparisons.
 
@@ -103,6 +107,10 @@ MySQL DDL can commit implicitly. Review [Rollback and recovery](./guides/rollbac
 | `migrate resolve --id <id> --hash <hash>`   | Accept the currently observed local hash                 |
 | `migrate reshape --id <id> --accept <hash>` | Add an accepted alternative hash                         |
 | `migrate reshape --id <id> --drop <hash>`   | Remove an accepted alternative hash                      |
+| `migrate reshape --id <a,b>`                | Accept each observed local hash in one batch             |
+| `migrate reshape --from <id> --to <id>`     | Accept hashes for recorded IDs within the graph bounds   |
+
+A batch reshape takes the migration lock once and records every accepted hash in one transaction. If any migration is unrecorded, registry-owned, or missing locally, nothing is accepted. Executed hashes and audit records stay as single reshape keeps them.
 
 Real removal requires a configured database so Zenlev can protect recorded migrations. It also validates the effective graph. An offline preview can check the local graph.
 

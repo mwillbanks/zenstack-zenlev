@@ -377,7 +377,14 @@ test('requires explicit conversion for MySQL enum value changes', () => {
 test.each([
   column('bad', { type: 'text; DROP TABLE users' }),
   column('bad', { type: 'text primary key' }),
-  column('bad', { default: { kind: 'sql', sql: 'malicious()' } }),
+  column('bad', { default: { kind: 'sql', sql: 'now(); DROP TABLE users' } }),
+  column('bad', { default: { kind: 'sql', sql: '  ' } }),
+  column('bad', { default: { kind: 'sql', sql: '0, injected integer' } }),
+  column('bad', { default: { kind: 'sql', sql: '0) , injected integer, x (0' } }),
+  column('bad', { default: { kind: 'sql', sql: '0 -- swallows NOT NULL' } }),
+  column('bad', { default: { kind: 'sql', sql: '0 /* comment */' } }),
+  column('bad', { default: { kind: 'sql', sql: "'unterminated" } }),
+  column('bad', { default: { kind: 'sql', sql: '$$body$$' } }),
   column('bad', { enumName: 'Unknown' }),
 ])('blocks unsafe or unsupported DDL fragments', (bad) => {
   expect(
@@ -439,26 +446,17 @@ test('keeps qualified enum identities distinct when identifiers contain dots or 
 })
 
 test.each([
-  ['sqlite', 'now()', false],
-  ['sqlite', 'uuid()', false],
-  ['sqlite', 'gen_random_uuid()', false],
-  ['sqlite', 'CURRENT_TIMESTAMP(3)', false],
-  ['sqlite', 'CURRENT_TIMESTAMP', true],
-  ['sqlite', 'CURRENT_DATE', true],
-  ['sqlite', 'CURRENT_TIME', true],
-  ['postgresql', 'now()', true],
-  ['postgresql', 'gen_random_uuid()', true],
-  ['postgresql', 'uuid_generate_v4()', true],
-  ['postgresql', 'CURRENT_TIMESTAMP(3)', true],
-  ['postgresql', 'uuid()', false],
-  ['mysql', 'uuid()', true],
-  ['mysql', 'now()', true],
-  ['mysql', 'CURRENT_TIMESTAMP(3)', true],
-  ['mysql', 'CURRENT_DATE', true],
-  ['mysql', 'CURRENT_TIME', true],
-  ['mysql', 'gen_random_uuid()', false],
-  ['mysql', 'uuid_generate_v4()', false],
-] as const)('checks %s default expression %s before execution', (dialect, expression, accepted) => {
+  ['sqlite', 'CURRENT_TIMESTAMP', 'default CURRENT_TIMESTAMP'],
+  ['sqlite', 'lower(hex(randomblob(16)))', 'default (lower(hex(randomblob(16))))'],
+  ['postgresql', 'gen_random_uuid()', 'default gen_random_uuid()'],
+  ['postgresql', "nextval('ids')", "default nextval('ids')"],
+  ['postgresql', "concat('a;b', '--', 'it''s')", "default concat('a;b', '--', 'it''s')"],
+  ['postgresql', 'coalesce(1, 2)', 'default coalesce(1, 2)'],
+  ['mysql', 'CURRENT_TIMESTAMP(3)', 'default CURRENT_TIMESTAMP(3)'],
+  ['mysql', 'now()', 'default now()'],
+  ['mysql', 'CURRENT_DATE', 'default (CURRENT_DATE)'],
+  ['mysql', 'uuid()', 'default (uuid())'],
+] as const)('emits %s database default %s verbatim', (dialect, expression, rendered) => {
   const changes = diff(
     model(dialect),
     model(dialect, [
@@ -467,10 +465,27 @@ test.each([
       }),
     ]),
   )
-  expect(changes.blockers.map(({ code }) => code)).toEqual(accepted ? [] : ['UNSUPPORTED_DDL'])
-  if (accepted && dialect === 'mysql' && /^(uuid\(\)|CURRENT_DATE|CURRENT_TIME)$/.test(expression))
-    expect(sqlOf(changes)).toContain('default (' + expression + ')')
+  expect(changes.blockers).toEqual([])
+  expect(sqlOf(changes)).toContain(rendered)
 })
+
+test.each([
+  ['NOW()', 'now()', true],
+  ["'a' || 'b'", "('a'::text || 'b'::text)", true],
+  ['gen_random_uuid()', 'gen_random_uuid()', true],
+  ['now()', 'clock_timestamp()', false],
+] as const)(
+  'compares PostgreSQL database default %s with stored %s',
+  (declared, stored, unchanged) => {
+    const withDefault = (sql: string) =>
+      model('postgresql', [
+        table('items', { columns: [column('id', { default: { kind: 'sql', sql } })] }),
+      ])
+    expect(diff(withDefault(stored), withDefault(declared)).operations).toHaveLength(
+      unchanged ? 0 : 1,
+    )
+  },
+)
 
 test('adds nullable and literal-default SQLite columns with reversible SQL', () => {
   const old = table()

@@ -559,6 +559,66 @@ test('retains the executed hash while resolving or reshaping an observed edit', 
   expect(await zenlev.migrate.status({ mismatchedOnly: true })).toHaveLength(0)
 })
 
+async function editApplied(
+  ids: readonly string[],
+  dependsOn: Readonly<Record<string, string[]>> = {},
+) {
+  const paths: string[] = []
+  for (const [index, id] of ids.entries()) {
+    const extra = dependsOn[id] ? { dependsOn: dependsOn[id] } : {}
+    paths.push(await migration(id, index === 0 ? createAccounts : addAccount, undefined, extra))
+  }
+  await zenlev.migrate.apply()
+  for (const path of paths) {
+    await Bun.write(path, (await Bun.file(path).text()) + '\n// reshaped baseline')
+  }
+  expect(await zenlev.migrate.status({ mismatchedOnly: true })).toHaveLength(ids.length)
+}
+
+test('batch reshape accepts observed hashes for listed IDs under one lock', async () => {
+  await editApplied(['aaa', 'bbb', 'ccc'])
+  const result = await zenlev.migrate.reshape({ ids: ['ccc', 'aaa'], actor: 'test' })
+  expect(result).toEqual([
+    expect.objectContaining({ id: 'aaa', added: expect.any(String) }),
+    expect.objectContaining({ id: 'ccc', added: expect.any(String) }),
+  ])
+  const mismatched = await zenlev.migrate.status({ mismatchedOnly: true })
+  expect(mismatched.map((entry) => entry.id)).toEqual(['bbb'])
+  await expect(zenlev.migrate.reshape({ ids: ['aaa'], accept: 'abc' })).rejects.toThrow(
+    'omit accept and drop',
+  )
+  await expect(zenlev.migrate.reshape({ id: 'aaa', ids: ['bbb'] })).rejects.toThrow('either')
+  await expect(zenlev.migrate.reshape({})).rejects.toThrow('Choose a migration')
+})
+
+test('batch reshape ranges follow dependency bounds and skip unchanged hashes', async () => {
+  await editApplied(['mmm', 'aaa', 'zzz', 'ppp'], { aaa: ['mmm'], ppp: ['aaa'] })
+  await expect(zenlev.migrate.reshape({ from: 'ppp', to: 'mmm' })).rejects.toThrow(
+    'selects no recorded migrations',
+  )
+  await expect(zenlev.migrate.reshape({ from: 'nope' })).rejects.toThrow('not a recorded')
+  const result = await zenlev.migrate.reshape({ from: 'mmm', to: 'aaa', reason: 'rebaseline' })
+  expect((result as { id: string }[]).map((entry) => entry.id)).toEqual(['aaa', 'mmm'])
+  const rest = await zenlev.migrate.reshape({ from: 'mmm', reason: 'rebaseline' })
+  expect((rest as { id: string }[]).map((entry) => entry.id)).toEqual(['ppp'])
+  const mismatched = await zenlev.migrate.status({ mismatchedOnly: true })
+  expect(mismatched.map((entry) => entry.id)).toEqual(['zzz'])
+  expect(await zenlev.migrate.status({ showResolved: true })).toContainEqual(
+    expect.objectContaining({ id: 'aaa', status: 'resolved' }),
+  )
+})
+
+test('batch reshape rolls back every acceptance when one migration fails', async () => {
+  await editApplied(['aaa', 'bbb'])
+  await migration('ccc', addAccount)
+  await expect(zenlev.migrate.reshape({ ids: ['aaa', 'bbb', 'ccc'] })).rejects.toThrow()
+  expect(await zenlev.migrate.status({ mismatchedOnly: true })).toHaveLength(2)
+  await expect(zenlev.migrate.reshape({ ids: ['aaa', 'zzz'] })).rejects.toThrow(
+    'without a local migration',
+  )
+  expect(await zenlev.migrate.status({ mismatchedOnly: true })).toHaveLength(2)
+})
+
 test('validates authoring and removal commands and confirms actual file deletion', async () => {
   await expect(zenlev.migrate.create({ name: 'child', dependsOn: ['missing'] })).rejects.toThrow(
     'Unknown migration',

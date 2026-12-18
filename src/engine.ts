@@ -17,6 +17,7 @@ import * as inspection from './migrate/inspection'
 import { rollback, type RollbackOptions, type RollbackResult } from './migrate/rollback'
 import { squash, type SquashOptions, type SquashResult } from './migrate/baseline'
 import { createDiffMigration, push, type PushOptions, type PushResult } from './schema/commands'
+import { reset, type ResetOptions, type ResetResult } from './schema/reset'
 import type { RecoveryOptions } from './migrate/store'
 import { loadProjectConfig, type ResolvedProjectConfig } from './config'
 import { createDynamicModels } from './dynamic/service'
@@ -70,6 +71,7 @@ export interface Zenlev<Context extends object = any> {
   defineMigration(definition: MigrationDefinition<Context>): MigrationDefinition<Context>
   readonly db: {
     push(options?: PushOptions): Promise<PushResult>
+    reset(options?: ResetOptions): Promise<ResetResult>
   }
   readonly migrate: {
     apply(options?: ApplyOptions): Promise<ApplyResult>
@@ -209,6 +211,7 @@ export async function createZenlev<const Config extends ZenlevConfig = {}>(
     close: () => (closed ??= service.close().finally(dynamic.close)),
     db: {
       push: (options = {}) => dispatch('db push', options, (context) => push(context, options)),
+      reset: (options = {}) => dispatch('db reset', options, (context) => reset(context, options)),
     },
     migrate: {
       apply: (options = {}) =>

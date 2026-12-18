@@ -181,6 +181,25 @@ test('blocks schema-to-schema drops when a preserved SQLite table has an unresol
   }
 })
 
+test('creates schema-diff migrations with dbgenerated defaults for the declared provider', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    sqlite +
+      'model Token {\n  id Int @id\n  value String @default(dbgenerated("lower(hex(randomblob(4)))"))\n  @@map("token")\n}',
+  )
+  await Bun.write(resolve(cwd, 'baseline.zmodel'), baseline)
+  await zenlev.migrate.create({
+    name: 'tokens',
+    fromSchema: 'baseline.zmodel',
+    dropMissingTables: 'skip',
+  })
+  expect((await zenlev.migrate.apply()).status).toBe('ok')
+  raw.exec('INSERT INTO token(id) VALUES(1)')
+  expect(raw.query('SELECT value FROM token').get()).toEqual({
+    value: expect.stringMatching(/^[0-9a-f]{8}$/),
+  })
+})
+
 test('rejects stale live-schema changes during diff migration confirmation', async () => {
   await Bun.write(resolve(cwd, 'baseline.zmodel'), baseline)
   await expect(

@@ -49,6 +49,8 @@ Preview `bun run zenlev migrate squash --env staging --dry-run` only after all m
 
 Test bootstrap on an empty disposable database and adoption against a matching existing ledger. Matching history adopts without replay; partial or different history blocks adoption. Baselines are schema snapshots, not application-data backups. Review essential seed data separately. Adopt across existing destinations before archiving covered source files.
 
+When reviewed edits reshape an applied baseline and its applied dependents, accept their observed hashes together with `migrate reshape --from <baseline-id>` (descendants; `--to` bounds ancestors, as in apply) or `--id <a,b>` and a `--reason`. The batch runs under one lock and transaction, so it never leaves a partial set accepted.
+
 Completion evidence: record the selected recovery mode, observed identity, database reconciliation evidence, generated migration review, and resulting ledger status.
 
 - [Rollback and operator recovery](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/rollback-recovery)

@@ -43,13 +43,13 @@ Start with the smallest test that can fail for the right reason. A mock can catc
 
 ## Choose the test surface
 
-| Test surface         | Proves                                                                                       | Does not prove                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Typed operation mock | Application decisions that call a ZenStack model operation                                   | SQL, migrations, constraints, relations, or access policies     |
-| In-memory SQLite     | Real ORM behavior for a SQLite application, including its supported constraints and policies | PostgreSQL or MySQL behavior                                    |
-| PGlite               | PostgreSQL-compatible schema, query, transaction, and policy behavior without a server       | Native PostgreSQL server features or production-driver behavior |
-| Native PostgreSQL    | PostgreSQL server, driver, role, and row-level-security behavior                             | MySQL-specific behavior                                         |
-| Native MySQL         | MySQL server, driver, DDL, and transaction behavior                                          | PostgreSQL-specific behavior                                    |
+| Test surface         | Proves                                                                                       | Does not prove                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Typed operation mock | Application decisions that call a ZenStack model operation                                   | SQL, migrations, constraints, relations, or access policies                                        |
+| In-memory SQLite     | Real ORM behavior for a SQLite application, including its supported constraints and policies | PostgreSQL or MySQL behavior                                                                       |
+| PGlite               | PostgreSQL-compatible schema, query, transaction, and policy behavior without a server       | Native server features, production-driver behavior, or two-session behavior such as advisory locks |
+| Native PostgreSQL    | PostgreSQL server, driver, role, and row-level-security behavior                             | MySQL-specific behavior                                                                            |
+| Native MySQL         | MySQL server, driver, DDL, and transaction behavior                                          | PostgreSQL-specific behavior                                                                       |
 
 ## Troubleshoot by symptom
 
@@ -82,6 +82,8 @@ Start with the smallest test that can fail for the right reason. A mock can catc
 <span id="pglite" className="scroll-mt-24" />
 
 [A PGlite query hangs or an extension is missing →](./testing/pglite)
+
+[A lock or concurrency test passes on PGlite →](./testing/pglite#when-a-test-needs-two-sessions)
 
 ## Test a staged release
 

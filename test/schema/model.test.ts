@@ -450,12 +450,16 @@ model Item {
 model Item {
   id Int @id
   generated Int @default(dbgenerated())
+  blank Int @default(dbgenerated("  "))
 }
 `,
       ),
     )
     const result = await loadSchemaModel({ cwd })
-    expect(result.unsupported.map((item) => item.code)).toEqual(['DEFAULT_EXPRESSION'])
+    expect(result.unsupported.map((item) => item.code)).toEqual([
+      'DEFAULT_EXPRESSION',
+      'DEFAULT_EXPRESSION',
+    ])
     expect(
       result.tables[0]?.columns.find((column) => column.name === 'generated')?.default,
     ).toBeUndefined()

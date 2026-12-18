@@ -7,6 +7,8 @@ import {
   selected,
   sameTable,
   sameColumn,
+  sameType,
+  sqlExpression,
   defineRule,
   defineTableRule,
   report,
@@ -56,15 +58,25 @@ const primaryType = defineRule((context, config) => ({
       )
     )
       return
-    const allowed = strings(config.types)
-    if (allowed.length && node.type === undefined)
+    const state =
+      (node.action === 'alter' &&
+        context.nodes.find(
+          (candidate) =>
+            candidate.kind === 'column' &&
+            sameTable(candidate, node) &&
+            sameColumn(candidate, candidate.name, node.name),
+        )) ||
+      node
+    const allowed = node.action === 'alter' && node.type === undefined ? [] : strings(config.types)
+    if (allowed.length && state.type === undefined)
       context.gap('Primary key type is unavailable.', node)
-    else if (allowed.length && !allowed.includes(node.type!))
+    else if (allowed.length && !allowed.some((type) => sameType(node, state.type!, type)))
       report(context, node, 'Use a permitted primary key type: ' + allowed.join(', ') + '.')
     const defaults = strings(config.defaults)
     if (
       defaults.length &&
-      (node.default === undefined || !defaults.some((pattern) => matches(node.default!, pattern)))
+      (state.default === undefined ||
+        !defaults.some((pattern) => matches(sqlExpression(state.default!), sqlExpression(pattern))))
     )
       report(context, node, 'Use a permitted primary key default generator.')
   },

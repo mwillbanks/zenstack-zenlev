@@ -9,6 +9,23 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 ### Added
 
 - Build database conventions and staged migration plans in the browser. Generate and check the conventions handbook and lint policy from the same versioned manifest in CI.
+- Test bootstrap parity (`parityZmodel`) passes PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints that ZModel cannot express and reports each one as an `UNSUPPORTED_SCHEMA` warning naming the constraint. List accepted names in `parityAcceptedConstraints` to silence them. Parity still fails when modelled attributes such as foreign key targets, actions, columns, or unique columns differ. `db push` still blocks these tables.
+- Reset an ephemeral database with `zenlev.db.reset()` or `zenlev db reset`: drops the schemas (PostgreSQL) or tables the ZModel declares plus the migration store, so `migrate apply` runs as on a first deploy. Recreated PostgreSQL schemas keep their owner and schema-level grants. It refuses unless the caller passes `confirm: true` or `--force` and the environment sets `environments.<env>.allowReset: true`, supports `dryRun`, and runs through the command lifecycle so plugins can veto it.
+- `readLedger(db, { namespace, store })` reads applied migration ids, hashes, statuses, and timestamps from an existing ZenStack client or Kysely adapter without project config. It returns an empty list before the ledger exists and never creates ledger tables.
+
+### Changed
+
+- Document that PGlite is a single session and cannot test two-session behavior such as advisory locks, with a native PostgreSQL container example that asserts a lock conflict from a second connection.
+- `migrate reshape` accepts several IDs (`--id a,b`) or a dependency range (`--from` and its descendants, `--to` and its ancestors, like `migrate apply`) and accepts each changed observed local hash under one lock and one transaction, so replacing a baseline and its applied dependents no longer passes through states that fail integrity checks. Any failure accepts nothing. Single-ID reshape is unchanged.
+
+### Fixed
+
+- `migrate create --from-schema` and `db push` emit `@default(dbgenerated("..."))` expressions verbatim as the column default for the schema's provider, such as `DEFAULT gen_random_uuid()` on PostgreSQL. MySQL and SQLite expressions are parenthesized as those databases require. Empty expressions, and expressions with a `;`, a comment, a top-level comma, or unbalanced parentheses or quotes outside a string literal, still require a manual migration because they would change the column definition.
+- Schema-mode test bootstrap creates tables with `dbgenerated("...")` column defaults, so models using database defaults such as `gen_random_uuid()` can bootstrap test databases from the ZModel.
+- Resolve application database values through typed helper parameters, function types, utility, union, and intersection types, type aliases and interfaces in any scope, inherited interface members, generic constraints, workspace package re-exports, `Reflect.get`, and typed map lookups. Database values passed to helpers in linted files, or to exports declared in the new `lint.trustedSinks` option with a reason, are covered; unused trusted sinks count as warnings. Executed query rows, Kysely node factories, and keyed collections no longer produce false coverage gaps, tagged SQL template execution reports `no-raw`, and raw client access on an unresolvable type is reported as a coverage gap instead of passing silently.
+- Application query rules no longer report read-only access to schema-qualified `pg_catalog` and `information_schema` tables through an inline `$qbRaw.selectFrom` chain, a Kysely `sql` template, or `$queryRaw`. `$qb` rewrites unmodelled catalog tables to the default schema, so these reads need the low-level path; writes, locks, fragments, and mixed application tables are still reported.
+- `naming/constraint` derives the PostgreSQL default `<table>_pkey` name for an unnamed primary key, uses it for `{name}` templates, and reports a coverage gap when a relation in the same schema (unqualified names resolve to `public`) already held that name when the key was created.
+- Lint Kysely and SQL migrations as table deltas: `alterTable` renames, constraint drops, column type, nullability and default changes, and PostgreSQL row-level security alterations no longer read as new tables; type aliases and SQL default expressions compare as one value; column and key rules resolve partial alterations from the latest known column state; and builder identifiers count as quoted only when their spelling requires it.
 
 ## [0.5.1] - 2026-12-11
 

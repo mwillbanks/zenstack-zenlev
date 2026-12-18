@@ -8,6 +8,7 @@ const configNames = ['zenlev.config.ts', 'zenlev.config.js', 'zenlev.config.json
 const nested = [
   'store',
   'namespaces',
+  'environments',
   'diff',
   'hashing',
   'telemetry',
@@ -170,6 +171,13 @@ function validate(settings: Layer): void {
     const namespace = object(value, 'namespaces.' + name)
     if (namespace.description !== undefined && typeof namespace.description !== 'string') {
       throw new TypeError('namespaces.' + name + '.description must be a string')
+    }
+  }
+  const environments = object(settings.environments ?? {}, 'environments')
+  for (const [name, value] of Object.entries(environments)) {
+    const environment = object(value, 'environments.' + name)
+    if (environment.allowReset !== undefined && typeof environment.allowReset !== 'boolean') {
+      throw new TypeError('environments.' + name + '.allowReset must be a boolean')
     }
   }
   if (

@@ -354,6 +354,39 @@ for (const dialect of ['postgresql', 'mysql'] as const) {
       }
     })
 
+    test('creates dbgenerated defaults verbatim and then produces no diff', async () => {
+      const f = fixture!
+      const defaults =
+        dialect === 'postgresql'
+          ? ' token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid\n' +
+            ' code String @default(dbgenerated("md5(random()::text)"))\n'
+          : ' token String @default(dbgenerated("uuid()")) @db.VarChar(36)\n' +
+            ' code String @default(dbgenerated("lower(hex(random_bytes(4)))")) @db.VarChar(8)\n'
+      await Bun.write(
+        resolve(f.cwd, 'schema.zmodel'),
+        zmodel(dialect) +
+          '\nmodel Scalars {\n id Int @id\n' +
+          defaults +
+          ' @@map("' +
+          scalarTable +
+          '")\n}\n',
+      )
+      const first = await f.zenlev.db.push({ dropMissingTables: 'skip' })
+      expect(first.error).toBeUndefined()
+      expect(first.status).toBe('applied')
+      await sql.raw('INSERT INTO ' + scalarTable + ' (id) VALUES (1)').execute(f.client.$qbRaw)
+      const row = (
+        await sql
+          .raw<{ token: string; code: string }>('SELECT token, code FROM ' + scalarTable)
+          .execute(f.client.$qbRaw)
+      ).rows[0]!
+      expect(String(row.token)).toMatch(/^[0-9a-f-]{36}$/)
+      expect(row.code).toMatch(/^[0-9a-f]+$/)
+      const second = await f.zenlev.db.push({ dryRun: true })
+      expect(second.changes.blockers).toEqual([])
+      expect(second.changes.operations).toEqual([])
+    })
+
     test('reports unsupported generated columns, indexes and views while preserving catalog constraints', async () => {
       const f = fixture!
       await f.zenlev.db.push({ dropMissingTables: 'skip' })

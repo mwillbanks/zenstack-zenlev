@@ -1,3 +1,4 @@
+import type { LintNode } from '../types'
 import { ruleDefinitions } from './definitions'
 import {
   configuredRule,
@@ -5,6 +6,9 @@ import {
   text,
   selected,
   sameTable,
+  sameColumn,
+  sameType,
+  sqlExpression,
   defineRule,
   defineTableRule,
   report,
@@ -30,7 +34,7 @@ const requiredColumns = defineTableRule((context, config) => ({
       }
       if (required.type !== undefined) {
         if (column.type === undefined) context.gap('Column type is unavailable.', column)
-        else if (column.type !== required.type)
+        else if (!sameType(column, column.type, text(required.type)))
           report(context, column, 'Use type ' + text(required.type) + ' for ' + name + '.')
       }
       if (required.nullable !== undefined) {
@@ -42,7 +46,11 @@ const requiredColumns = defineTableRule((context, config) => ({
             'Set ' + name + ' nullability to ' + String(required.nullable) + '.',
           )
       }
-      if (required.default !== undefined && column.default !== required.default) {
+      if (
+        required.default !== undefined &&
+        (column.default === undefined ||
+          sqlExpression(column.default) !== sqlExpression(text(required.default)))
+      ) {
         if (column.partial && !Object.hasOwn(column, 'default'))
           context.gap('Column default is unavailable.', column)
         else report(context, column, 'Use the configured default for ' + name + '.')
@@ -51,13 +59,26 @@ const requiredColumns = defineTableRule((context, config) => ({
   },
 }))
 
+function resolvedType(nodes: readonly LintNode[], node: LintNode): string | undefined {
+  if (node.type !== undefined || (node.action !== 'alter' && node.action !== 'rename'))
+    return node.type
+  return nodes.findLast(
+    (candidate) =>
+      candidate.kind === 'column' &&
+      candidate.action !== 'drop' &&
+      candidate.type !== undefined &&
+      sameTable(candidate, node) &&
+      sameColumn(candidate, candidate.name, node.name),
+  )?.type
+}
+
 const columnConventions = defineRule((context, config) => ({
   column(node) {
     if (!selected(node, config) || node.action === 'drop') return
+    const type = resolvedType(context.nodes, node)
     const types = strings(config.types)
-    if (types.length && node.type === undefined)
-      return context.gap('Column type is unavailable.', node)
-    if (types.length && !types.includes(node.type!)) return
+    if (types.length && type === undefined) return context.gap('Column type is unavailable.', node)
+    if (types.length && !types.some((candidate) => sameType(node, type!, candidate))) return
     const prefixes = strings(config.prefixes)
     if (prefixes.length && !prefixes.some((prefix) => node.name.startsWith(prefix)))
       report(context, node, 'Use a column prefix from ' + prefixes.join(', ') + '.')
@@ -67,8 +88,8 @@ const columnConventions = defineRule((context, config) => ({
       report(context, node, 'Remove the prohibited column suffix.')
     const allowed = strings(config.allowedTypes)
     if (allowed.length) {
-      if (node.type === undefined) context.gap('Column type is unavailable.', node)
-      else if (!allowed.includes(node.type))
+      if (type === undefined) context.gap('Column type is unavailable.', node)
+      else if (!allowed.some((candidate) => sameType(node, type, candidate)))
         report(context, node, 'Use a permitted column type: ' + allowed.join(', ') + '.')
     }
   },
