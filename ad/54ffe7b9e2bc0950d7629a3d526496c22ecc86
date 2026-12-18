@@ -1,0 +1,31 @@
+test/integration/dialects.test.ts
+  s_e348bc868c254e::t_bbc33c8d59c2ef 357-389
+src/schema/diff/sql.ts
+  s_e348bc868c254e::t_78ed5cb290c91f 42-66,70
+test/schema/diff.test.ts
+  s_51ea228743e425::t_ed6af59365836c 382-387,453-454
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ad54ffe7b9e2bc0950d7629a3d526496c22ecc86",
+  "prompts": {},
+  "sessions": {
+    "s_51ea228743e425": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28a43-29c6-7c91-ae8b-4530bbaa3ee8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
