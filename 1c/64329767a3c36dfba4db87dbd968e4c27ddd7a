@@ -1,0 +1,29 @@
+src/schema/diff.ts
+  s_e348bc868c254e::t_39ba543a7a6780 17,563
+src/schema/diff/comparison.ts
+  s_ae7ed9e0a66791::t_b2c883e72273c2 60-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1c64329767a3c36dfba4db87dbd968e4c27ddd7a",
+  "prompts": {},
+  "sessions": {
+    "s_ae7ed9e0a66791": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28a2b-2626-7843-8a12-744b538093ec",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
