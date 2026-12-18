@@ -677,3 +677,26 @@ test('resolves helpers reached through Reflect.get, optional function types, and
     [prefix + 'allowed-types', 13],
   ])
 })
+
+test('checks schema builders reached through Kysely transaction and connection callbacks', async () => {
+  await write(
+    'app/callbacks.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      'const db = new ZenStackClient(schema, options)',
+      "await db.$qb.transaction().execute((trx) => trx.schema.dropSchema('a').execute())",
+      "await db.$qb.transaction().setIsolationLevel('serializable').execute(async (trx) => {",
+      "  await trx.schema.dropTable('b').execute()",
+      "  await trx.selectFrom('items').where((eb) => eb('id', '=', 1)).execute()",
+      '})',
+      "await db.$qb.connection().execute((conn) => conn.schema.dropTable('c').execute())",
+    ].join('\n'),
+  )
+  const result = await lint({ rules: { [prefix + 'no-schema-changes']: 'error' } })
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-schema-changes', 3],
+    [prefix + 'no-schema-changes', 5],
+    [prefix + 'no-schema-changes', 8],
+  ])
+  expect(result.coverage.gaps).toEqual([])
+})
