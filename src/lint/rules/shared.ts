@@ -151,6 +151,7 @@ export function defineRule(
         {
           ...context,
           nodes: activeNodes(context),
+          history: context.history ?? context.nodes,
           report: (finding) => context.report({ ...finding, anchor: finding.anchor ?? anchor }),
           gap: (message, node) => context.gap(message, node, anchor),
         },

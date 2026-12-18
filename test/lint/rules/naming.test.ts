@@ -167,6 +167,32 @@ test('constraint naming reports a gap when the derived primary key name is alrea
   ).toHaveLength(0)
 })
 
+test('constraint naming ignores columns that share the derived primary key name', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const column = node('column', 'orders_pkey', { table: 'orders' })
+  const result = inspect('naming/constraint', [column, unnamed], { template: '{table}_pkey' })
+  expect(result.gaps).toHaveLength(0)
+  expect(result.reports).toHaveLength(0)
+})
+
+test('constraint naming resolves an unset schema to public for primary key collisions', () => {
+  const unnamed = { ...primary, name: '', generated: true, schema: undefined }
+  const taken = node('table', 'orders_pkey', { schema: 'public' })
+  expect(
+    inspect('naming/constraint', [taken, unnamed], { template: '{table}_pkey' }).gaps,
+  ).toHaveLength(1)
+})
+
+test('constraint naming checks primary key collisions at creation time', () => {
+  const unnamed = { ...primary, name: '', generated: true }
+  const taken = node('table', 'orders_pkey')
+  const dropped = node('table', 'orders_pkey', { action: 'drop' })
+  const options = { template: '{table}_pkey' }
+  expect(inspect('naming/constraint', [taken, unnamed, dropped], options).gaps).toHaveLength(1)
+  expect(inspect('naming/constraint', [taken, dropped, unnamed], options).gaps).toHaveLength(0)
+  expect(inspect('naming/constraint', [unnamed, taken], options).gaps).toHaveLength(0)
+})
+
 test('explicit join definitions support side ordering, templates, and key strategy', () => {
   const relation = node('table', 'role_user_relations')
   const key = node('primary-key', '', { table: relation.name, columns: ['id'] })

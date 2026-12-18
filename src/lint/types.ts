@@ -92,6 +92,7 @@ export interface LintReport {
 export interface LintRuleContext {
   readonly options: readonly unknown[]
   readonly nodes: readonly LintNode[]
+  readonly history?: readonly LintNode[]
   readonly capabilities: readonly string[]
   report(report: LintReport): void
   gap(message: string, node?: LintNode, anchor?: LintNode): void
