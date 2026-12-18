@@ -101,3 +101,37 @@ test('retains a failed template result and never opens a partial clone', async (
   expect(attempts).toBe(1)
   await suite.close()
 })
+
+test('schema bootstrap creates PostgreSQL dbgenerated defaults', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    'datasource db { provider = "postgresql" }\nmodel User { id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid\n code String @default(dbgenerated("md5(random()::text)")) }',
+  )
+  const { schema } = await compileDynamicSchema({
+    cwd,
+    config: {},
+    definitions: [],
+    dialect: 'postgresql',
+  })
+  const suite = await createZenStackTestSuite({
+    schema,
+    backend: 'pglite',
+    bootstrap: { mode: 'schema', cwd, zmodel: 'schema.zmodel' },
+    createClient({ schema, dialect }) {
+      const client = new ZenStackClient(schema, { dialect })
+      return { client, dispose: () => client.$disconnect() }
+    },
+  })
+  try {
+    const opened = await suite.open()
+    const { rows } = await sql<{
+      id: string
+      code: string
+    }>`INSERT INTO "User" DEFAULT VALUES RETURNING id, code`.execute(opened.client.$qbRaw)
+    expect(rows[0]?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/)
+    expect(rows[0]?.code).toMatch(/^[0-9a-f]{32}$/)
+    await opened.close()
+  } finally {
+    await suite.close()
+  }
+})

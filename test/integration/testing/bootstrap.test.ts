@@ -86,6 +86,21 @@ test('new fresh databases receive model changes without fixture DDL edits', asyn
   )
 })
 
+test('schema bootstrap creates SQLite dbgenerated defaults', async () => {
+  await Bun.write(
+    resolve(cwd, 'schema.zmodel'),
+    model.replace(
+      'email String',
+      'email String @default(dbgenerated("lower(hex(randomblob(4)))"))',
+    ),
+  )
+  await bootstrapTestDatabase(client, { mode: 'schema', cwd, zmodel: 'schema.zmodel' })
+  raw.exec('INSERT INTO account(id) VALUES(1)')
+  expect(raw.query('SELECT email FROM account').get()).toEqual({
+    email: expect.stringMatching(/^[0-9a-f]{8}$/),
+  })
+})
+
 test('replays migrations in order and ignores migration-owned tables during read-only parity', async () => {
   await migration(
     'aa',
