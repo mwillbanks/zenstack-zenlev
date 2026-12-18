@@ -25,6 +25,8 @@ export type {
   LintSelector,
   LintSeverity,
   LintSource,
+  LintTrustedSink,
+  LintTrustedSinkUse,
   LintVisitors,
 } from './lint/types'
 export { createKyselyAdapter, createZenStackAdapter } from './database'

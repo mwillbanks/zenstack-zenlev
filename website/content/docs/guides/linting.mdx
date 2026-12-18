@@ -89,6 +89,14 @@ Discovered migrations are exempt from application query rules, even when `lint.m
 
 The Oxc analysis follows statically traceable aliases, destructuring, bracket access, and transaction clients. Unrelated methods with matching names do not establish a database operation. Dynamic wrappers can leave coverage gaps. Review those gaps before claiming compliance.
 
+When application code passes a client, builder, or SQL value to a function, lint decides whether the call needs review:
+
+- The function is declared in a file matched by `lint.source`. The call is covered. Lint checks that function's body directly, so a raw query inside it is still reported at its own location. This applies to function declarations and to `const` arrow and function expressions, in the same file or imported from another linted file. Linted helper modules do not count toward the per-file limit on followed imports.
+- The function is declared in workspace source outside `lint.source`. The call is covered only when the matching parameter declares a client, builder, or SQL type, including through `Pick`, `Omit`, unions, and intersections.
+- The function comes from an installed package, an unresolved import, or a dynamic expression such as `handlers[name](db)`. The call is a coverage gap.
+
+Parameter and variable types resolve through type aliases and interfaces declared at module or function scope, in any order, including inherited interface members and generic constraints. A type whose own members include `$qb`, `$qbRaw`, or a raw client method resolves as a client, and one with `unsafe` resolves as a driver. Raw client access on a value whose type cannot be resolved, such as an external type or an unconstrained generic, is a coverage gap. Rows returned by executed queries, including `unsafe()` and awaited SQL templates, are data rather than database values. Prepared statements from `prepare()`, and from `query()` on `bun:sqlite`, stay database values.
+
 Use existing `lint.overrides` to scope exceptions by file. For example, a reviewed maintenance command can disable one rule without disabling application checks elsewhere.
 
 ```ts
@@ -255,6 +263,24 @@ For ZModel and application source, a finding fingerprint identifies the inspecte
 Older whole-file fingerprints still match the exact source revision and location that produced them. To migrate, run lint on that unchanged revision with the exact exceptions temporarily omitted. Match the reported rule, identity, message, and location to each reviewed entry. Replace the old key with the new top-level fingerprint and keep its reason. Review any unmatched or ambiguous entries before restoring the exception list.
 
 Scanner gaps use `zenlev/coverage`. A suppressed gap does not consume `--max-warnings`. An exception that matches nothing stays stale and still counts. Reports include suppressed counts and stale exceptions.
+
+### Trusted client sinks
+
+Some third-party code receives a client by design, such as an authentication library's ORM adapter. Lint cannot inspect installed packages, so passing a client to them is a coverage gap. Declare the export as a trusted sink instead of suppressing each call:
+
+```ts
+lint: {
+  trustedSinks: [
+    {
+      module: 'auth-library/adapters',
+      export: 'ormAdapter',
+      reason: 'The adapter issues its own queries through the policy-enforced client.',
+    },
+  ],
+}
+```
+
+`module` is the exact import specifier and `export` is the imported name, or `default`. A reason is required. Calls through named and default imports of that export are covered. JSON output lists every covered call in `trustedSinkUses` with its source location and reason, so reviewers can audit them. A trusted sink that no scanned application file uses is listed in `staleTrustedSinks` and counts as a warning, like a stale exception.
 
 For supported PostgreSQL constraint-only `ALTER TABLE` statements, lint checks the changed constraints and retains known table facts. Source migration lint can use a matching ZModel index with known columns as declaration evidence, whether or not its physical name is explicit. If no index evidence is available, review the coverage gap against the existing catalog. Pre-write lint uses physical catalog evidence to check actual indexes and native RLS.
 

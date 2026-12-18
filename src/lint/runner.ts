@@ -27,6 +27,8 @@ import type {
   LintRulePlugin,
   LintSelector,
   LintSource,
+  LintTrustedSink,
+  LintTrustedSinkUse,
 } from './types'
 
 interface RuleGroup {
@@ -201,6 +203,22 @@ function validateConfig(config: LintConfig): void {
     throw new TypeError('lint overrides must be an array')
   if (config.exceptions !== undefined && !Array.isArray(config.exceptions))
     throw new TypeError('lint exceptions must be an array')
+  if (config.trustedSinks !== undefined && !Array.isArray(config.trustedSinks))
+    throw new TypeError('lint trustedSinks must be an array')
+  const sinkKeys = new Set<string>()
+  for (const sink of config.trustedSinks ?? []) {
+    record(sink, 'lint trusted sink')
+    if (
+      [sink.module, sink.export, sink.reason].some(
+        (value) => typeof value !== 'string' || !value.trim(),
+      )
+    )
+      throw new TypeError('Invalid lint trusted sink: ' + String(sink.module))
+    const key = JSON.stringify([sink.module, sink.export])
+    if (sinkKeys.has(key))
+      throw new TypeError('Duplicate lint trusted sink: ' + sink.module + '#' + sink.export)
+    sinkKeys.add(key)
+  }
 }
 
 export async function createLintRunner(config: LintConfig, cwd: string, base = cwd) {
@@ -257,7 +275,8 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
     batches: readonly LintBatch[],
     options: LintOptions = {},
     files = 0,
-  ): Promise<LintResult> => evaluate(groups, batches, cwd, exceptions, options, files)
+  ): Promise<LintResult> =>
+    evaluate(groups, batches, cwd, exceptions, config.trustedSinks ?? [], options, files)
   return Object.assign(run, {
     requiredOptionsFor(id: string, node: LintNode): unknown {
       const group = groups.find((group) => group.id === id)
@@ -277,9 +296,11 @@ async function evaluate(
   batches: readonly LintBatch[],
   cwd: string,
   exceptions: readonly LintException[],
+  trustedSinks: readonly LintTrustedSink[],
   options: LintOptions,
   files: number,
 ): Promise<LintResult> {
+  const trustedSinkUses: LintTrustedSinkUse[] = []
   lintOptions(options)
   const diagnostics: LintDiagnostic[] = []
   const gaps: Omit<LintCoverageGap, 'fingerprint'>[] = []
@@ -311,6 +332,8 @@ async function evaluate(
     const relevant = [...catalog, ...nodes]
     const available = batch.capabilities ?? []
     for (const capability of available) capabilities.add(capability)
+    for (const use of batch.trustedSinkUses ?? [])
+      trustedSinkUses.push({ ...use, source: relativeSource(cwd, use.source) })
     for (const gap of batch.gaps)
       remember(
         gap.source ? { ...gap, source: relativeSource(cwd, gap.source) } : gap,
@@ -456,9 +479,16 @@ async function evaluate(
     coverage.push({ ...gap, fingerprint: key })
   }
   const staleExceptions = exceptions.filter((item) => !appliedExceptions.has(item))
+  const staleTrustedSinks = capabilities.has('application-source')
+    ? trustedSinks.filter(
+        (sink) =>
+          !trustedSinkUses.some((use) => use.module === sink.module && use.export === sink.export),
+      )
+    : []
   const warnings =
     coverage.length +
     staleExceptions.length +
+    staleTrustedSinks.length +
     findings.filter((item) => item.severity === 'warn').length
   return {
     status:
@@ -470,6 +500,16 @@ async function evaluate(
     coverage: { capabilities: [...capabilities].sort(byText), gaps: coverage },
     suppressed,
     staleExceptions,
+    trustedSinkUses: unique(trustedSinkUses, (use) =>
+      [
+        use.source.path,
+        use.source.line.toString().padStart(12, '0'),
+        use.source.column.toString().padStart(12, '0'),
+        use.module,
+        use.export,
+      ].join('\u0000'),
+    ),
+    staleTrustedSinks,
     files,
   }
 }

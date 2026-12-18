@@ -12,6 +12,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ### Fixed
 
+- Resolve application database values through typed helper parameters, function types, utility, union, and intersection types, type aliases and interfaces in any scope, inherited interface members, generic constraints, workspace package re-exports, `Reflect.get`, and typed map lookups. Database values passed to helpers in linted files, or to exports declared in the new `lint.trustedSinks` option with a reason, are covered; unused trusted sinks count as warnings. Executed query rows, Kysely node factories, and keyed collections no longer produce false coverage gaps, tagged SQL template execution reports `no-raw`, and raw client access on an unresolvable type is reported as a coverage gap instead of passing silently.
 - `naming/constraint` derives the PostgreSQL default `<table>_pkey` name for an unnamed primary key, uses it for `{name}` templates, and reports a coverage gap when a relation in the same schema (unqualified names resolve to `public`) already held that name when the key was created.
 - Lint Kysely and SQL migrations as table deltas: `alterTable` renames, constraint drops, column type, nullability and default changes, and PostgreSQL row-level security alterations no longer read as new tables; type aliases and SQL default expressions compare as one value; column and key rules resolve partial alterations from the latest known column state; and builder identifiers count as quoted only when their spelling requires it.
 

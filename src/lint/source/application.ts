@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
-import type { LintGap, LintInput, LintNode, LintSource } from '../types'
+import type {
+  LintGap,
+  LintInput,
+  LintNode,
+  LintSource,
+  LintTrustedSink,
+  LintTrustedSinkUse,
+} from '../types'
 import { sourceAt } from './tokens'
 import {
   applicationDatabaseValue,
@@ -10,9 +18,14 @@ import {
   applicationName,
   applicationParameter,
   applicationProperty,
+  applicationGenericScope,
+  applicationTypeKey,
+  declareApplicationTypes,
   applicationValue,
   bindApplicationValue,
+  clientOnlyMember,
   knownApplicationModule,
+  reflectedProperty,
   unknownValue,
   uncertainApplicationValue,
   unresolvedQueryMember,
@@ -46,18 +59,27 @@ function workspaceSource(target: string): boolean {
   return /\.[cm]?tsx?$/.test(target) && !target.split(sep).includes('node_modules')
 }
 
-function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = false): void {
+function predeclare(
+  body: readonly Node[],
+  scope: ApplicationScope,
+  hoisted = false,
+  defined?: string,
+): void {
+  declareApplicationTypes(body, scope)
   for (const statement of body) {
     const declaration =
       statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
     if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'var' && !hoisted)
       continue
     for (const id of declarations(statement)) bindApplicationValue(id, undefined, scope)
-    if (declaration?.type === 'FunctionDeclaration' && declaration.id)
+    if (declaration?.type === 'FunctionDeclaration' && declaration.id) {
+      const generic = applicationGenericScope(declaration, scope)
       scope.set(declaration.id.name, {
         kind: 'other',
-        parameters: declaration.params.map((parameter) => applicationParameter(parameter, scope)),
+        parameters: declaration.params.map((parameter) => applicationParameter(parameter, generic)),
+        defined,
       })
+    }
   }
   for (const statement of body) {
     const declaration =
@@ -145,7 +167,12 @@ async function readParsedModule(
         sourceType: 'module',
         preserveParens: false,
       })
-      return { text, program, errors, fingerprint: createHash('sha256').update(text).digest('hex') }
+      return {
+        text,
+        program,
+        errors,
+        fingerprint: createHash('sha256').update(text).digest('hex'),
+      }
     })()
     if (cache.size >= 64) cache.delete(cache.keys().next().value!)
     cache.set(path, pending)
@@ -153,10 +180,26 @@ async function readParsedModule(
   return pending
 }
 
-/** Share bounded parsed source snapshots within one lint invocation. */
-export function createApplicationLintReader(): ApplicationLintReader {
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/**
+ * Share bounded parsed source snapshots within one lint invocation. Functions defined in `linted`
+ * files are linted directly, so database values passed to them need no parameter types.
+ */
+export function createApplicationLintReader(
+  linted: Iterable<string> = [],
+  trustedSinks: readonly LintTrustedSink[] = [],
+): ApplicationLintReader {
   const parsed: ParsedModules = new Map()
-  return (path, dialect, mode) => readApplication(path, dialect, mode, parsed)
+  const analysed = new Set([...linted].map(realPath))
+  return (path, dialect, mode) =>
+    readApplication(path, dialect, mode, parsed, analysed, trustedSinks)
 }
 
 async function readApplication(
@@ -164,9 +207,15 @@ async function readApplication(
   dialect: string | undefined,
   mode: 'zenstack' | 'standalone',
   parsed: ParsedModules,
+  linted: ReadonlySet<string>,
+  trustedSinks: readonly LintTrustedSink[],
 ): Promise<LintInput> {
   const modules = new Map<string, ApplicationValue>()
-  const input: { nodes: LintNode[]; gaps: LintGap[] } = { nodes: [], gaps: [] }
+  const input: { nodes: LintNode[]; gaps: LintGap[]; trustedSinkUses: LintTrustedSinkUse[] } = {
+    nodes: [],
+    gaps: [],
+    trustedSinkUses: [],
+  }
 
   async function readModule(
     filePath: string,
@@ -206,7 +255,12 @@ async function readApplication(
           /* Unresolved provenance is reported at query use. */
         }
         if (target && !specifier.startsWith('.') && !workspaceSource(target)) target = undefined
-        if (target && !parents.has(target) && parents.size < 12 && modules.size < 64) {
+        if (
+          target &&
+          !parents.has(target) &&
+          parents.size < 12 &&
+          (modules.size < 64 || linted.has(realPath(target)))
+        ) {
           module = modules.get(target)
           if (!module) {
             modules.set(target, unknownValue)
@@ -225,6 +279,7 @@ async function readApplication(
     const scope: ApplicationScope = new Map()
     const exports = new Map<string, ApplicationValue>()
     const fingerprint = module.fingerprint
+    const defined = realPath(module.path)
     const base: LintSource = { path: module.path, line: 1, column: 1, fingerprint }
     const invocations = new WeakMap<Node, Node>()
     const locations = new WeakMap<Node, LintSource>()
@@ -284,6 +339,11 @@ async function readApplication(
     ): void {
       if (name !== undefined) {
         effects(node, applicationProperty(object, name), name)
+        if (object?.typed && clientOnlyMember(name))
+          gap(
+            node,
+            'Query client type cannot be resolved statically; review this application query.',
+          )
         if (object?.kind === 'unknown' && unresolvedQueryMember(name))
           gap(
             node,
@@ -331,7 +391,7 @@ async function readApplication(
         node.type !== 'FunctionDeclaration'
       )
         return
-      const local = new Map(parent)
+      const local = new Map(applicationGenericScope(node, parent))
       if ('id' in node && node.id) local.set(node.id.name, undefined)
       const parameters: ApplicationScope = new Map()
       for (const parameter of node.params) {
@@ -342,7 +402,7 @@ async function readApplication(
         bind(parameter, index === 0 ? transaction : undefined, local)
       if (node.body) {
         const body = new Map(local)
-        predeclare(hoistedDeclarations(node.body), body, true)
+        predeclare(hoistedDeclarations(node.body), body, true, defined)
         for (const name of parameters.keys()) body.set(name, local.get(name))
         visit(node.body, body)
       }
@@ -370,7 +430,7 @@ async function readApplication(
       if (node.type === 'BlockStatement') {
         const block = new Map(local)
         const shadowed: ApplicationScope = new Map()
-        predeclare(node.body, block)
+        predeclare(node.body, block, false, defined)
         predeclare(node.body, shadowed)
         for (const statement of node.body) visit(statement, block)
         mergeAssignments(local, block, false, shadowed)
@@ -468,7 +528,15 @@ async function readApplication(
       }
       if (node.type === 'VariableDeclarator') {
         if (node.init) visit(node.init, local)
-        const value = applicationValue(node.init, local)
+        const init = node.init && unwrapApplicationExpression(node.init)
+        const value =
+          init?.type === 'ArrowFunctionExpression' || init?.type === 'FunctionExpression'
+            ? {
+                kind: 'other' as const,
+                parameters: init.params.map((parameter) => applicationParameter(parameter, local)),
+                defined,
+              }
+            : applicationValue(node.init, local)
         if (node.init?.type === 'Identifier' && value?.direct === 'low-level')
           effects(node.init, value, node.init.name)
         bind(node.id, value, local)
@@ -518,16 +586,21 @@ async function readApplication(
             visitFunction(argument, local, callee.result)
           else {
             const argumentValue = applicationValue(argument, local)
-            const resolved = callee?.parameters
-              ? applicationDatabaseValue(callee.parameters[index])
-              : callee !== undefined && callee.kind !== 'unknown'
-            if (
-              !resolved &&
-              argumentValue &&
+            const resolved =
+              reflectedProperty(node, local) !== undefined ||
+              (callee?.defined !== undefined && linted.has(callee.defined)) ||
+              (callee?.parameters
+                ? applicationDatabaseValue(callee.parameters[index])
+                : callee !== undefined && callee.kind !== 'unknown' && !callee.typed)
+            const database =
+              argumentValue !== undefined &&
               ['client', 'builder', 'delegate', 'driver', 'sql', 'schema'].includes(
                 argumentValue.kind,
               )
-            )
+            if (database && callee?.sink) {
+              if (primary)
+                input.trustedSinkUses.push({ ...callee.sink, source: location(argument) })
+            } else if (database && !resolved)
               gap(argument, 'Database value passed to an unresolved helper requires manual review.')
             visit(argument, local)
           }
@@ -556,25 +629,20 @@ async function readApplication(
             : binding.type === 'ImportDefaultSpecifier'
               ? 'default'
               : applicationName(binding.imported)
-        const value = name === undefined ? imported : applicationProperty(imported, name)
+        const sink = trustedSinks.find(
+          (entry) => entry.module === statement.source.value && entry.export === name,
+        )
+        const value = sink
+          ? { kind: 'other' as const, sink }
+          : name === undefined
+            ? imported
+            : applicationProperty(imported, name)
         scope.set(binding.local.name, value)
       }
     }
-    for (const statement of module.program.body) {
-      const declaration =
-        statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
-      if (
-        declaration?.type === 'TSTypeAliasDeclaration' &&
-        declaration.typeAnnotation.type === 'TSFunctionType' &&
-        !scope.has(declaration.id.name)
-      )
-        scope.set(declaration.id.name, {
-          kind: 'other',
-          result: applicationValue(declaration.typeAnnotation, scope),
-        })
-    }
-    predeclare(hoistedDeclarations(module.program), scope, true)
-    predeclare(module.program.body, scope)
+    declareApplicationTypes(module.program.body, scope)
+    predeclare(hoistedDeclarations(module.program), scope, true, defined)
+    predeclare(module.program.body, scope, false, defined)
     for (const statement of module.program.body) visit(statement, scope)
     for (const statement of module.program.body) {
       if (statement.type === 'ExportDefaultDeclaration') {
@@ -587,6 +655,11 @@ async function readApplication(
         for (const declaration of declarations(statement))
           if (declaration.type === 'Identifier')
             exports.set(declaration.name, scope.get(declaration.name) ?? unknownValue)
+        const type = statement.declaration
+        const declared =
+          (type?.type === 'TSTypeAliasDeclaration' || type?.type === 'TSInterfaceDeclaration') &&
+          scope.get(applicationTypeKey(type.id.name))
+        if (declared) exports.set(type.id.name, declared)
         const imported = statement.source && module.imports.get(statement.source.value)
         for (const binding of statement.specifiers) {
           const name = applicationName(binding.exported)
@@ -594,7 +667,9 @@ async function readApplication(
           if (name && localName)
             exports.set(
               name,
-              (imported ? applicationProperty(imported, localName) : scope.get(localName)) ??
+              (imported
+                ? applicationProperty(imported, localName)
+                : (scope.get(localName) ?? scope.get(applicationTypeKey(localName)))) ??
                 unknownValue,
             )
         }
