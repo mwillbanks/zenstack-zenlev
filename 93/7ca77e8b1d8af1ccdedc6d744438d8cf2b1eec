@@ -1,0 +1,29 @@
+src/cli.ts
+  s_e348bc868c254e::t_72a16acc15d843 77,215,229-232,234-238,283
+src/migrate/execution.ts
+  s_e348bc868c254e::t_e7159e5533e4fa 421-425,430,468-472,479,484-496,497-505,507,513,518-520,522-531,534-538
+test/cli.test.ts
+  s_e348bc868c254e::t_a79d1e57383b0e 191-208
+website/content/docs/guides/migrations.mdx
+  s_e348bc868c254e::t_af7d334508211b 74
+website/content/docs/reference/api.mdx
+  s_e348bc868c254e::t_48318fc03f79a1 117
+website/content/docs/reference/commands.mdx
+  s_e348bc868c254e::t_1e5d26423038cf 106,108-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "937ca77e8b1d8af1ccdedc6d744438d8cf2b1eec",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
