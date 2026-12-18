@@ -10,6 +10,8 @@ import type {
   LintTrustedSink,
   LintTrustedSinkUse,
 } from '../types'
+import { catalogBuilderChain, catalogSqlTemplate } from './catalog-reads'
+import { memberName } from './kysely/ast'
 import { sourceAt } from './tokens'
 import {
   applicationDatabaseValue,
@@ -301,8 +303,10 @@ async function readApplication(
       return source
     }
     const seen = new Set<string>()
+    const catalogReads = new Set<Node>()
+    const chained = new Set<Node>()
     function emit(node: Node, type: string, name: string, command?: string): void {
-      if (!primary) return
+      if (!primary || catalogReads.has(node)) return
       const end = type === 'direct-kysely' && command === 'low-level' ? '' : node.end
       const key = node.start + ':' + end + ':' + type
       if (seen.has(key)) return
@@ -405,6 +409,47 @@ async function readApplication(
         predeclare(hoistedDeclarations(node.body), body, true, defined)
         for (const name of parameters.keys()) body.set(name, local.get(name))
         visit(node.body, body)
+      }
+    }
+    function catalogTemplate(node: Node, local: ApplicationScope): boolean {
+      if (node.type !== 'TaggedTemplateExpression') return false
+      const tag = unwrapApplicationExpression(node.tag)
+      const reader =
+        applicationValue(tag, local)?.kind === 'sql' ||
+        (memberName(tag) === '$queryRaw' &&
+          tag.type === 'MemberExpression' &&
+          applicationValue(tag.object, local)?.kind === 'client')
+      return (
+        reader &&
+        catalogSqlTemplate(
+          node.quasi,
+          (expression) =>
+            !['Identifier', 'Literal', 'MemberExpression'].includes(expression.type) ||
+            applicationValue(expression, local)?.kind === 'sql',
+        )
+      )
+    }
+    function markCatalogReads(node: Node, local: ApplicationScope): void {
+      if (chained.has(node)) return
+      for (
+        let call: Node = node;
+        call.type === 'CallExpression' && call.callee.type === 'MemberExpression';
+        call = call.callee.object
+      )
+        chained.add(call)
+      const isClient = (value: Node) => applicationValue(value, local)?.kind === 'client'
+      const isFragment = (value: Node) => applicationValue(value, local)?.kind === 'sql'
+      for (const member of catalogBuilderChain(node, isClient, isFragment) ?? [])
+        catalogReads.add(member)
+      if (
+        node.type === 'CallExpression' &&
+        node.callee.type === 'MemberExpression' &&
+        memberName(node.callee) === 'execute' &&
+        catalogTemplate(node.callee.object, local)
+      ) {
+        catalogReads.add(node.callee)
+        const target = node.arguments[0]
+        if (target?.type === 'MemberExpression' && isClient(target.object)) catalogReads.add(target)
       }
     }
     function visit(node: Node, local: ApplicationScope): void {
@@ -559,6 +604,7 @@ async function readApplication(
         return
       }
       if (node.type === 'CallExpression' || node.type === 'NewExpression') {
+        markCatalogReads(node, local)
         invocations.set(unwrapApplicationExpression(node.callee), node)
         visit(node.callee, local)
         const callee = applicationValue(node.callee, local)
@@ -608,6 +654,8 @@ async function readApplication(
         return
       }
       if (node.type === 'TaggedTemplateExpression') {
+        if (catalogTemplate(node, local))
+          catalogReads.add(node).add(unwrapApplicationExpression(node.tag))
         invocations.set(unwrapApplicationExpression(node.tag), node)
         visit(node.tag, local)
         const tag = applicationValue(node.tag, local)

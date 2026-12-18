@@ -111,6 +111,24 @@ lint: {
 }
 ```
 
+### Read system catalogs
+
+ZenStack's `$qb` rewrites unmodelled tables to the default schema, so `db.$qb.selectFrom('pg_catalog.pg_constraint')` queries `public.pg_constraint`. Read system catalogs through `$qbRaw` or a SQL template instead. The query rules accept an inline read whose only relations are schema-qualified `pg_catalog` or `information_schema` tables:
+
+```ts
+await db.$qbRaw
+  .selectFrom('pg_catalog.pg_constraint')
+  .select('conname')
+  .where('contype', '=', kind)
+  .execute()
+await sql`select table_name from information_schema.tables where table_schema = ${schema}`.execute(
+  db.$qbRaw,
+)
+await db.$queryRaw`select conname from pg_catalog.pg_constraint where contype = ${kind}`
+```
+
+The builder chain must start at `$qbRaw.selectFrom`, use only select, filter, join, order, and limit methods with literal, variable, or array arguments (no callbacks or `sql` fragments), and name a catalog table in every `selectFrom` and join. A SQL template must be a single `SELECT` whose every `FROM` and `JOIN` names a qualified catalog table. Interpolated values stay bound parameters; `sql.raw`, `sql.ref`, and other fragments are not accepted. Writes, `$executeRaw`, row locks, any function outside a read-only allow-list (catalog helpers such as `pg_get_constraintdef`, `format_type`, `has_table_privilege`, and common aggregate, string, and JSON functions), so `set_config`, `query_to_xml`, and user functions stay reported, subqueries in callbacks, unqualified names, comma joins, and any application table keep the existing reports, as does storing `$qbRaw` in a variable.
+
 ## Configure a standalone Kysely project
 
 Disable ZModel discovery and declare the SQL dialect for a SQL-only project.

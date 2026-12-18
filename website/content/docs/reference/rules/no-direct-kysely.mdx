@@ -35,6 +35,6 @@ All built-in rules accept the [shared selectors](./reference/lint-rules#shared-s
 
 ## Example
 
-`const lowLevel = db.$qbRaw` violates the rule on a recognized ZenStack client. Use `db.$qb` or a permitted model delegate instead. This rule does not prohibit Zenlev's own migration connection adapters.
+`const lowLevel = db.$qbRaw` violates the rule on a recognized ZenStack client. Use `db.$qb` or a permitted model delegate instead. This rule does not prohibit Zenlev's own migration connection adapters. An inline `$qbRaw` read of schema-qualified `pg_catalog` or `information_schema` tables is allowed; see [Read system catalogs](./guides/linting#read-system-catalogs).
 
 Discovered migrations remain exempt, even when `lint.migrations: false`. Review unresolved dynamic source coverage gaps before claiming compliance.
