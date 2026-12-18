@@ -57,6 +57,19 @@ export function comparableDefault(
   return value
 }
 
+/** Whether two column defaults are equal once the database's stored spelling is normalized. */
+export function sameDefault(a: SchemaColumn, b: SchemaColumn, dialect: Dialect): boolean {
+  const left = comparableDefault(a, dialect)
+  const right = comparableDefault(b, dialect)
+  if (left?.kind !== 'sql' || right?.kind !== 'sql') return same(left, right)
+  // PostgreSQL stores defaults with explicit casts, lowercased calls, and extra parentheses.
+  const spelling = (value: string) =>
+    dialect === 'postgresql'
+      ? normalizePredicate(value).replace(/ :: (?:"[^"]*"|[\w.]+)(?: \[ \])?/g, '')
+      : normalizePredicate(value)
+  return spelling(left.sql) === spelling(right.sql)
+}
+
 export function enumKey(column: SchemaColumn): string | undefined {
   return column.enumName
     ? key({

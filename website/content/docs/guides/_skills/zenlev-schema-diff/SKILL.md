@@ -27,7 +27,7 @@ Replace `staging` with the verified destination. Use `skip` to retain all tables
 
 `--sql` and `--dry-run` inspect without execution. `--create-migration` writes a file and takes a live ledger lock. It can initialize the ledger without applying application schema changes. Stop at preview when you have read-only access or authorization. Generated inverses exist only where semantics are known. Inspect generated handlers before application, especially destructive or data-dependent changes.
 
-Do not infer renames from similar names or invent unsupported rewrites. Zenlev excludes its ledger and Prisma bookkeeping; views are excluded by default. Continue to use `zen db pull` for introspection.
+`dbgenerated("...")` defaults are emitted verbatim. If a PostgreSQL default reappears in every diff, rewrite the expression in the form PostgreSQL reports. Do not infer renames from similar names or invent unsupported rewrites. Zenlev excludes its ledger and Prisma bookkeeping; views are excluded by default. Continue to use `zen db pull` for introspection.
 
 Completion evidence: report comparison direction, SQL operations, unsupported objects, explicit table-drop decisions, and resulting file or database changes.
 
