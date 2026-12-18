@@ -22,6 +22,8 @@ export interface ApplicationValue {
   readonly query?: 'query-builder' | 'query-api' | 'raw' | 'schema-change' | undefined
   readonly direct?: 'kysely' | 'low-level' | undefined
   readonly transaction?: boolean | undefined
+  /** Declared parameter types of a function analyzed in the same module. */
+  readonly parameters?: readonly (ApplicationValue | undefined)[] | undefined
 }
 
 export type ApplicationScope = Map<string, ApplicationValue | undefined>
@@ -66,6 +68,16 @@ const builderMethods = new Set([
   'replaceInto',
   'with',
   'withRecursive',
+])
+/** Utility types whose first argument keeps the client's provenance. */
+const derivedTypes = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly', 'NonNullable'])
+/** Builder methods that run the query and resolve to rows, not to another builder. */
+const executionMethods = new Set([
+  'execute',
+  'executeTakeFirst',
+  'executeTakeFirstOrThrow',
+  'executeQuery',
+  'stream',
 ])
 const rawMethods = new Set(['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe'])
 const driverMethods = new Set([
@@ -113,7 +125,10 @@ export function knownApplicationModule(name: string): ApplicationValue | undefin
   if (name === '@zenstackhq/orm')
     return {
       kind: 'module',
-      members: new Map([['ZenStackClient', { kind: 'constructor', result: client }]]),
+      members: new Map<string, ApplicationValue>([
+        ['ZenStackClient', { kind: 'constructor', result: client }],
+        ['ClientContract', { kind: 'other', result: client }],
+      ]),
     }
   if (
     [
@@ -211,8 +226,17 @@ export function applicationProperty(
     return { kind: 'method', query: 'query-api' }
   if (value.kind === 'builder') {
     if (name === 'schema') return { kind: 'schema', query: 'schema-change', direct: value.direct }
-    if (name === 'transaction')
+    if (name === 'transaction' || name === 'connection')
       return { kind: 'method', result: { ...value, transaction: true }, direct: value.direct }
+    if (value.transaction && name === 'execute')
+      return {
+        kind: 'method',
+        transaction: true,
+        result: { ...value, transaction: undefined, query: undefined },
+        direct: value.direct,
+      }
+    if (executionMethods.has(name))
+      return { kind: 'method', query: undefined, direct: value.direct }
     return {
       kind: 'method',
       result: { ...value, query: undefined },
@@ -224,7 +248,8 @@ export function applicationProperty(
   if (value.kind === 'schema') return { kind: 'method', result: value, direct: value.direct }
   if (value.kind === 'sql') return { kind: 'method', query: 'raw', result: { kind: 'sql' } }
   if (value.kind === 'driver') {
-    if (driverMethods.has(name)) return { kind: 'method', query: 'raw', result: driver }
+    if (driverMethods.has(name))
+      return { kind: 'method', query: 'raw', result: name === 'prepare' ? driver : undefined }
     if (['connect', 'promise', 'getConnection'].includes(name))
       return { kind: 'method', result: driver }
   }
@@ -310,9 +335,41 @@ export function applicationValue(
   const expression = unwrapApplicationExpression(node)
   if (expression !== node) return applicationValue(expression, scope)
   if (node.type === 'TSTypeAnnotation') return applicationValue(node.typeAnnotation, scope)
-  if (node.type === 'TSTypeReference') return applicationValue(node.typeName, scope)?.result
+  if (node.type === 'TSTypeReference') {
+    const wrapped = node.typeArguments?.params[0]
+    if (
+      wrapped &&
+      node.typeName.type === 'Identifier' &&
+      derivedTypes.has(node.typeName.name) &&
+      !scope.has(node.typeName.name)
+    ) {
+      const value = applicationValue(wrapped, scope)
+      if (applicationDatabaseValue(value)) return value
+    }
+    return applicationValue(node.typeName, scope)?.result
+  }
+  if (node.type === 'TSUnionType' || node.type === 'TSIntersectionType')
+    return node.types
+      .map((type) => applicationValue(type, scope))
+      .find((value) => applicationDatabaseValue(value))
+  if (node.type === 'TSFunctionType')
+    return {
+      kind: 'other',
+      parameters: node.params.map((parameter) => applicationParameter(parameter, scope)),
+    }
   if (node.type === 'TSQualifiedName')
     return applicationProperty(applicationValue(node.left, scope), node.right.name)
+}
+
+/** The declared type of a parameter, including one with a default value. */
+export function applicationParameter(
+  parameter: Node,
+  scope: ApplicationScope,
+): ApplicationValue | undefined {
+  const target = parameter.type === 'AssignmentPattern' ? parameter.left : parameter
+  return target.type === 'Identifier' && target.typeAnnotation
+    ? applicationValue(target.typeAnnotation, scope)
+    : undefined
 }
 
 export function unwrapApplicationExpression(node: Node): Node {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { lintProject, type LintConfig } from '../../src'
 
@@ -493,4 +493,137 @@ test('validates source input and query options before scanning', async () => {
   await expect(
     lint({ rules: { [prefix + 'no-direct-kysely']: ['error', { mode: 'unknown' }] } }),
   ).rejects.toThrow('Invalid lint options')
+})
+
+test('resolves database values passed to local helpers whose parameter declares the client type', async () => {
+  await write(
+    'app/helpers.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      'typed(db, 1)',
+      'untyped(db)',
+      'typed(1, db)',
+      'function typed(client: Kysely<Schema>, count: number) {',
+      "  return client.selectFrom('items').selectAll()",
+      '}',
+      'function untyped(client) {',
+      '  return client',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([
+    [4, 9],
+    [5, 10],
+  ])
+})
+
+test('treats executed query results as data rather than database values', async () => {
+  await write(
+    'app/results.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      "const rows = await db.selectFrom('items').select('id').execute()",
+      "const first = await db.selectFrom('items').select('id').executeTakeFirst()",
+      'format(rows.map((row) => row.id), first)',
+      'format(db)',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 8]])
+})
+
+test('resolves database values passed to parameters declared with a function type', async () => {
+  await write(
+    'app/callbacks.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'type Query = (client: Kysely<Schema>, id: string) => Promise<unknown>',
+      'const db = new Kysely(options)',
+      'export async function run(query: Query, inline: (client: Kysely<Schema>) => void, loose) {',
+      "  await query(db, 'a')",
+      '  inline(db)',
+      '  loose(db)',
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[7, 9]])
+})
+
+test('follows workspace package re-exports to typed helpers', async () => {
+  await write(
+    'packages/data/package.json',
+    JSON.stringify({ name: '@acme/data', type: 'module', exports: { '.': './src/index.ts' } }),
+  )
+  await write('packages/data/src/index.ts', "export { scoped } from './clients.ts'")
+  await write(
+    'packages/data/src/clients.ts',
+    [
+      "import type { ClientContract } from '@zenstackhq/orm'",
+      'export function scoped(name: string, client: ClientContract<Schema> = fallback()) {',
+      '  return client',
+      '}',
+    ].join('\n'),
+  )
+  await mkdir(join(cwd, 'node_modules/@acme'), { recursive: true })
+  await symlink(join(cwd, 'packages/data'), join(cwd, 'node_modules/@acme/data'))
+  await write(
+    'app/workspace.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      "import { scoped } from '@acme/data'",
+      "import { other } from 'unresolvable-package'",
+      'const db = new Kysely(options)',
+      "scoped('trusted', db)",
+      'other(db)',
+    ].join('\n'),
+  )
+  const result = await lint({ source: ['app/*.ts'] })
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
+})
+
+test('resolves helper parameters typed through utility, union, and intersection types', async () => {
+  await write(
+    'app/derived.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      'picked(db)',
+      'combined(db)',
+      'either(db)',
+      'plain(db)',
+      "function picked(client: Readonly<Partial<Pick<Kysely<Schema>, 'selectFrom'>>>) {}",
+      'function combined(client: Extra & Omit<Kysely<Schema>, "schema">) {}',
+      'function either(client: Kysely<Schema> | Other) {}',
+      'function plain(client: Pick<Other, "id">) {}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => [source?.line, source?.column])).toEqual([[6, 7]])
+})
+
+test('checks schema builders reached through Kysely transaction and connection callbacks', async () => {
+  await write(
+    'app/callbacks.ts',
+    [
+      "import { ZenStackClient } from '@zenstackhq/orm'",
+      'const db = new ZenStackClient(schema, options)',
+      "await db.$qb.transaction().execute((trx) => trx.schema.dropSchema('a').execute())",
+      "await db.$qb.transaction().setIsolationLevel('serializable').execute(async (trx) => {",
+      "  await trx.schema.dropTable('b').execute()",
+      "  await trx.selectFrom('items').where((eb) => eb('id', '=', 1)).execute()",
+      '})',
+      "await db.$qb.connection().execute((conn) => conn.schema.dropTable('c').execute())",
+    ].join('\n'),
+  )
+  const result = await lint({ rules: { [prefix + 'no-schema-changes']: 'error' } })
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-schema-changes', 3],
+    [prefix + 'no-schema-changes', 5],
+    [prefix + 'no-schema-changes', 8],
+  ])
+  expect(result.coverage.gaps).toEqual([])
 })

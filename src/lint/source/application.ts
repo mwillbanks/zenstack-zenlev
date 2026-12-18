@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
 import type { LintGap, LintInput, LintNode, LintSource } from '../types'
 import { sourceAt } from './tokens'
@@ -8,6 +8,7 @@ import {
   applicationIterationValue,
   applicationMember,
   applicationName,
+  applicationParameter,
   applicationProperty,
   applicationValue,
   bindApplicationValue,
@@ -40,6 +41,11 @@ function declarations(statement: Node): readonly Node[] {
   return []
 }
 
+/** A bare specifier is followed only into workspace TypeScript source, never into installed packages. */
+function workspaceSource(target: string): boolean {
+  return /\.[cm]?tsx?$/.test(target) && !target.split(sep).includes('node_modules')
+}
+
 function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = false): void {
   for (const statement of body) {
     const declaration =
@@ -47,6 +53,11 @@ function predeclare(body: readonly Node[], scope: ApplicationScope, hoisted = fa
     if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'var' && !hoisted)
       continue
     for (const id of declarations(statement)) bindApplicationValue(id, undefined, scope)
+    if (declaration?.type === 'FunctionDeclaration' && declaration.id)
+      scope.set(declaration.id.name, {
+        kind: 'other',
+        parameters: declaration.params.map((parameter) => applicationParameter(parameter, scope)),
+      })
   }
   for (const statement of body) {
     const declaration =
@@ -187,13 +198,14 @@ async function readApplication(
       if (!statement.source) continue
       const specifier = statement.source.value
       let module = knownApplicationModule(specifier)
-      if (!module && specifier.startsWith('.')) {
+      if (!module) {
         let target: string | undefined
         try {
           target = Bun.resolveSync(specifier, dirname(filePath))
         } catch {
           /* Unresolved provenance is reported at query use. */
         }
+        if (target && !specifier.startsWith('.') && !workspaceSource(target)) target = undefined
         if (target && !parents.has(target) && parents.size < 12 && modules.size < 64) {
           module = modules.get(target)
           if (!module) {
@@ -498,7 +510,7 @@ async function readApplication(
           effects(node, callee?.result, applicationName(node.callee) ?? 'constructor')
         if (node.callee.type !== 'MemberExpression' && callee?.query)
           effects(node, callee, applicationName(node.callee) ?? 'query')
-        for (const argument of node.arguments) {
+        for (const [index, argument] of node.arguments.entries()) {
           if (
             callee?.transaction &&
             (argument.type === 'ArrowFunctionExpression' || argument.type === 'FunctionExpression')
@@ -506,8 +518,11 @@ async function readApplication(
             visitFunction(argument, local, callee.result)
           else {
             const argumentValue = applicationValue(argument, local)
+            const resolved = callee?.parameters
+              ? applicationDatabaseValue(callee.parameters[index])
+              : callee !== undefined && callee.kind !== 'unknown'
             if (
-              (!callee || callee.kind === 'unknown') &&
+              !resolved &&
               argumentValue &&
               ['client', 'builder', 'delegate', 'driver', 'sql', 'schema'].includes(
                 argumentValue.kind,
@@ -544,6 +559,19 @@ async function readApplication(
         const value = name === undefined ? imported : applicationProperty(imported, name)
         scope.set(binding.local.name, value)
       }
+    }
+    for (const statement of module.program.body) {
+      const declaration =
+        statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+      if (
+        declaration?.type === 'TSTypeAliasDeclaration' &&
+        declaration.typeAnnotation.type === 'TSFunctionType' &&
+        !scope.has(declaration.id.name)
+      )
+        scope.set(declaration.id.name, {
+          kind: 'other',
+          result: applicationValue(declaration.typeAnnotation, scope),
+        })
     }
     predeclare(hoistedDeclarations(module.program), scope, true)
     predeclare(module.program.body, scope)
