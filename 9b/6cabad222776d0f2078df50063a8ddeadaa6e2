@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_e348bc868c254e::t_7a923a215e3744 15
+src/lint/rules/naming.ts
+  s_e348bc868c254e::t_d8024b32b8fe7b 192-225,258
+src/lint/rules/shared.ts
+  s_e348bc868c254e::t_b4cfaa1cc4ca4e 154
+src/lint/types.ts
+  s_e348bc868c254e::t_cc467ceb9c35b3 95
+test/lint/rules/naming.test.ts
+  s_e348bc868c254e::t_77966799c5305e 170-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9b6cabad222776d0f2078df50063a8ddeadaa6e2",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
