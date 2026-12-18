@@ -12,6 +12,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 - Test bootstrap parity (`parityZmodel`) passes PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints that ZModel cannot express and reports each one as an `UNSUPPORTED_SCHEMA` warning naming the constraint. List accepted names in `parityAcceptedConstraints` to silence them. Parity still fails when modelled attributes such as foreign key targets, actions, columns, or unique columns differ. `db push` still blocks these tables.
 - `readLedger(db, { namespace, store })` reads applied migration ids, hashes, statuses, and timestamps from an existing ZenStack client or Kysely adapter without project config. It returns an empty list before the ledger exists and never creates ledger tables.
 
+### Changed
+
+- Document that PGlite is a single session and cannot test two-session behavior such as advisory locks, with a native PostgreSQL container example that asserts a lock conflict from a second connection.
+
 ### Fixed
 
 - `migrate create --from-schema` and `db push` emit `@default(dbgenerated("..."))` expressions verbatim as the column default for the schema's provider, such as `DEFAULT gen_random_uuid()` on PostgreSQL. MySQL and SQLite expressions are parenthesized as those databases require. Empty expressions, and expressions with a `;`, a comment, a top-level comma, or unbalanced parentheses or quotes outside a string literal, still require a manual migration because they would change the column definition.
