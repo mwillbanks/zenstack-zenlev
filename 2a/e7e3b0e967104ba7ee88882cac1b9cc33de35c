@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_e348bc868c254e::t_93770854c2d896 12
+test/integration/testing/pglite-parity.test.ts
+  s_e348bc868c254e::t_935a12089779ab 1-102
+website/content/docs/guides/_skills/zenlev-testing/SKILL.md
+  s_e348bc868c254e::t_dbaf7e9beb7293 38
+website/content/docs/testing/bootstrap.mdx
+  s_e348bc868c254e::t_e6c5fa64d61ff5 18-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2ae7e3b0e967104ba7ee88882cac1b9cc33de35c",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
