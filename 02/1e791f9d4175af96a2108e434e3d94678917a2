@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_ae7ed9e0a66791::t_6a50f22ed8ee78 12
+src/cli.ts
+  s_ae7ed9e0a66791::t_0ee8d550c2fad5 50,229-232,267,281,434-435
+src/config.ts
+  s_ae7ed9e0a66791::t_03cf0a568e91cb 11,176-182
+src/engine.ts
+  s_e348bc868c254e::t_b20085e8f948df 20,74,214
+src/index.ts
+  s_ae7ed9e0a66791::t_f73d52c22b74cd 93
+src/migrate/store.ts
+  s_ae7ed9e0a66791::t_d00b0d367efbac 286-288
+src/schema/reset.ts
+  s_e348bc868c254e::t_ebb77bcd9203ee 1-125
+src/types.ts
+  s_ae7ed9e0a66791::t_67c8a057b0c0c9 150-151
+test/cli.test.ts
+  s_e348bc868c254e::t_10df653d68d9cb 28,191-195,427
+test/integration/reset.test.ts
+  s_ae7ed9e0a66791::t_45e88020a56804 1-173
+website/content/docs/guides/_skills/zenlev-deployment-planning/SKILL.md
+  s_ae7ed9e0a66791::t_b8ff4a67ab6ca2 48-49
+website/content/docs/guides/deployments.mdx
+  s_ae7ed9e0a66791::t_096fb147eaea33 125-142
+website/content/docs/reference/api.mdx
+  s_ae7ed9e0a66791::t_fa5ec1be338807 109
+website/content/docs/reference/commands.mdx
+  s_ae7ed9e0a66791::t_d5a921c921e0e4 56-57,63-64
+website/content/docs/reference/configuration.mdx
+  s_ae7ed9e0a66791::t_e3d934d3fda4b3 48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "021e791f9d4175af96a2108e434e3d94678917a2",
+  "prompts": {},
+  "sessions": {
+    "s_ae7ed9e0a66791": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28a2b-2626-7843-8a12-744b538093ec",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
