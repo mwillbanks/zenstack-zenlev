@@ -12,4 +12,6 @@ export type TestBootstrap =
       readonly mode: 'migrations'
       readonly config: TestMigrationConfig
       readonly parityZmodel?: string
+      /** Constraint names ZModel cannot express that parity accepts without a warning. */
+      readonly parityAcceptedConstraints?: readonly string[]
     }

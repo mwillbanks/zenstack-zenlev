@@ -95,7 +95,7 @@ try {
 
 `createZenStackMock` records typed operation calls and returns or scripts explicit responses. It does not interpret filters, policies, constraints, or SQL. Use it to test application control flow, not query behavior.
 
-`createZenStackTestSuite` derives a database from the generated schema using schema push or the real migration engine. Its `createClient` factory must return an owned client and `dispose()`; the helper keeps bootstrap and test clients on the same physical database. Each `open()` returns an isolated test client. Close every handle and the suite.
+`createZenStackTestSuite` derives a database from the generated schema using schema push or the real migration engine. Its `createClient` factory must return an owned client and `dispose()`; the helper keeps bootstrap and test clients on the same physical database. In `migrations` mode, `parityZmodel` fails setup on model drift; PostgreSQL `CHECK`, `EXCLUDE`, and deferrable constraints become `UNSUPPORTED_SCHEMA` warnings unless their names are listed in `parityAcceptedConstraints`. Each `open()` returns an isolated test client. Close every handle and the suite.
 
 SQLite and PGlite run in-process. Every database handle exposes `withRollback(callback)` and `reset({ tables: [{ schema, name }] })`; `reset()` rejects unless the provider is PostgreSQL, including PGlite. For PGlite, register extensions with the suite's `extensions?: Readonly<Record<string, object | URL>>` option. See the [testing guide](./guides/testing) for scoped-client rules, reset semantics, and RLS setup.
 

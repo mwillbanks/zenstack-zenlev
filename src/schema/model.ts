@@ -33,6 +33,8 @@ export interface SchemaDiagnostic {
   readonly code: string
   readonly message: string
   readonly source: SchemaSource
+  /** Live constraint that ZModel cannot express; its modelled attributes are still compared. */
+  readonly constraint?: string
 }
 
 export type ColumnDefault =
