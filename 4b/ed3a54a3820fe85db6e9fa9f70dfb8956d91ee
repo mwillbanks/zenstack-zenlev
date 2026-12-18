@@ -1,0 +1,19 @@
+website/content/docs/guides/deployments.mdx
+  s_e348bc868c254e::t_5b010b696f345c 141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4bed3a54a3820fe85db6e9fa9f70dfb8956d91ee",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
