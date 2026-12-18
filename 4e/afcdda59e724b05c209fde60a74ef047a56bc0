@@ -1,0 +1,51 @@
+CHANGELOG.md
+  s_e348bc868c254e::t_263c291cb7dbdf 16-17
+src/lint/project.ts
+  s_e348bc868c254e::t_7e904fb94fc2d5 108-127
+src/lint/rules/columns.ts
+  s_e348bc868c254e::t_e026207525ff47 1,9-11,37,49-53,62-74,78,80-81,91-92
+src/lint/rules/keys.ts
+  s_e348bc868c254e::t_2da49f996e7768 10-11,61-71,73,78-79
+src/lint/rules/naming.ts
+  s_e348bc868c254e::t_d5535155130647 184-225,257-261,272-273
+src/lint/rules/shared.ts
+  s_e348bc868c254e::t_c2cb1e5d4950e1 2,41-80,158-185,192,223
+src/lint/source/kysely.ts
+  s_e348bc868c254e::t_ff5b3a9835f284 181-190,245,248-254
+src/lint/source/kysely/context.ts
+  s_e348bc868c254e::t_b0adccae2c7e94 36
+src/lint/source/kysely/table.ts
+  s_e348bc868c254e::t_ca72e2cdc30f4f 2,46-57,65,69-106,180-196
+src/lint/source/statement.ts
+  s_e348bc868c254e::t_afa22a87944f55 280
+src/lint/types.ts
+  s_e348bc868c254e::t_886d2b35dc6218 44-45,98
+test/lint/project.test.ts
+  s_e348bc868c254e::t_45dc9ab79f095b 943-968
+test/lint/rules/columns.test.ts
+  s_e348bc868c254e::t_7320fe3482fe10 76-151
+test/lint/rules/keys.test.ts
+  s_e348bc868c254e::t_c3edb6e5fe5668 224-256
+test/lint/rules/naming.test.ts
+  s_e348bc868c254e::t_bdd0c973e31caa 137-195
+test/lint/source/migration.test.ts
+  s_e348bc868c254e::t_769a7cd909325d 28-38,1013-1114
+test/lint/source/sql.test.ts
+  s_e348bc868c254e::t_05d78739b19d81 324-335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4eafcdda59e724b05c209fde60a74ef047a56bc0",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
