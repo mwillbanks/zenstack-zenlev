@@ -1,0 +1,110 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 19
+  s_ae7ed9e0a66791::t_9ee55cd49d994f 13
+src/cli.ts
+  s_ae7ed9e0a66791::t_0ee8d550c2fad5 50,229-232,275,292,445-446
+  h_0d88d2d82561a7 238,289-290
+src/config.ts
+  s_ae7ed9e0a66791::t_03cf0a568e91cb 11,176-182
+src/engine.ts
+  s_e348bc868c254e::t_b20085e8f948df 20,74,214
+src/index.ts
+  s_ae7ed9e0a66791::t_f73d52c22b74cd 96
+src/migrate/store.ts
+  s_ae7ed9e0a66791::t_d00b0d367efbac 286-288
+src/schema/reset.ts
+  s_e348bc868c254e::t_ebb77bcd9203ee 1-4,6-40,86-94,106,114-123,125-131,140-169,170,173-175,177-190
+  s_e348bc868c254e::t_97ecf584a49f07 41-80,85,101-105,107,124,132-139,171,176
+src/types.ts
+  s_ae7ed9e0a66791::t_67c8a057b0c0c9 150-151
+test/cli.test.ts
+  s_e348bc868c254e::t_10df653d68d9cb 28,210-214,446
+  h_0d88d2d82561a7 209
+test/integration/reset.test.ts
+  s_ae7ed9e0a66791::t_45e88020a56804 1-4,8-126,249-297
+  s_e348bc868c254e::t_bb19522bdb44a0 5,7,173-248
+website/content/docs/guides/_skills/zenlev-deployment-planning/SKILL.md
+  s_ae7ed9e0a66791::t_b8ff4a67ab6ca2 48-49
+website/content/docs/guides/deployments.mdx
+  s_ae7ed9e0a66791::t_096fb147eaea33 125-140,142
+  s_ae7ed9e0a66791::t_a2959e2e3c7919 141
+website/content/docs/reference/api.mdx
+  s_ae7ed9e0a66791::t_fa5ec1be338807 109
+  h_0d88d2d82561a7 98
+website/content/docs/reference/commands.mdx
+  s_ae7ed9e0a66791::t_d5a921c921e0e4 56-57,63-64
+  h_0d88d2d82561a7 111
+website/content/docs/reference/configuration.mdx
+  s_ae7ed9e0a66791::t_e3d934d3fda4b3 48
+src/schema/diff.ts
+  s_e348bc868c254e::t_39ba543a7a6780 17,563
+src/schema/diff/comparison.ts
+  s_ae7ed9e0a66791::t_b2c883e72273c2 60-72
+website/content/docs/guides/linting.mdx
+  s_3113ca9684543a::t_1703dcdf30fd21 130
+src/migrate/execution.ts
+  h_0d88d2d82561a7 5,506,508-512,514-516,521,532-533
+src/migrate/graph.ts
+  h_0d88d2d82561a7 84-90,285-291,298
+test/integration/engine.test.ts
+  h_0d88d2d82561a7 562-565,568-569,594-603,605
+website/content/docs/guides/_skills/zenlev-recovery/SKILL.md
+  h_0d88d2d82561a7 52
+website/content/docs/guides/baseline.mdx
+  h_0d88d2d82561a7 51
+test/integration/dialects.test.ts
+  s_e348bc868c254e::t_bbc33c8d59c2ef 357-389
+src/schema/diff/sql.ts
+  s_e348bc868c254e::t_78ed5cb290c91f 42-66,70
+test/schema/diff.test.ts
+  s_51ea228743e425::t_ed6af59365836c 382-387,453-454
+test/integration/testing/pglite-parity.test.ts
+  s_e348bc868c254e::t_18f5e1400976ae 103-111
+test/lint/application.test.ts
+  h_0d88d2d82561a7 1034-1038,1048-1049
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d5588a740a88264d08952e94a3535ccea9b0071b",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_3113ca9684543a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dfadd6a6-529a-4826-b2ac-79150af4dc18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_51ea228743e425": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28a43-29c6-7c91-ae8b-4530bbaa3ee8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_ae7ed9e0a66791": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28a2b-2626-7843-8a12-744b538093ec",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}

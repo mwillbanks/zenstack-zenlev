@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_e348bc868c254e::t_28f5c5132678ab 16
+test/schema/diff.test.ts
+  s_e348bc868c254e::t_63414e8704c966 380-381,449-452,455-459,468-469
+test/schema/model.test.ts
+  s_e348bc868c254e::t_acd950bdb623be 453,459-462
+test/integration/testing/bootstrap.test.ts
+  s_e348bc868c254e::t_997b5edb61edd4 89-103
+test/integration/testing/pglite.test.ts
+  s_e348bc868c254e::t_64171dc72c2be5 104-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0ada0c555935d6a6f93fe3808555c19b6b1f13ed",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
