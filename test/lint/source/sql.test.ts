@@ -321,6 +321,18 @@ describe('SQL parser adapters', () => {
     expect(altered.using).toBeUndefined()
     expect(altered.check).toBeUndefined()
   })
+  test('treats PostgreSQL RLS table alterations as table deltas', async () => {
+    const input = await parseSqlLintInput(
+      'ALTER TABLE app.users ENABLE ROW LEVEL SECURITY; ALTER TABLE app.users FORCE ROW LEVEL SECURITY;',
+      'postgresql',
+      source,
+    )
+    const tables = input.nodes.filter((item) => item.kind === 'table')
+    expect(tables).toHaveLength(2)
+    expect(tables.every((item) => item.constraintOnly === true && item.action === 'alter')).toBe(
+      true,
+    )
+  })
   test('reads ALL policies, invoker views and added columns', async () => {
     const input = await parseSqlLintInput(
       'CREATE POLICY scoped ON users USING (true); CREATE VIEW filtered WITH (security_invoker=true) AS SELECT * FROM users; ALTER TABLE users ADD COLUMN extra text; ALTER TABLE users ADD CONSTRAINT users_check CHECK (extra IS NOT NULL);',

@@ -25,6 +25,17 @@ async function migration(
 }
 
 describe('migration source inspection', () => {
+  test('marks builder identifiers quoted only when unquoted spelling would change them', async () => {
+    const input = await migration(
+      "export async function up(ctx) { await ctx.db.schema.createTable('audit_log').addColumn('event_id','text').addColumn('EventKind','text').addColumn('select me','text').execute(); }",
+      'postgresql',
+    )
+    expect(node(input, 'table', 'audit_log')).toMatchObject({ quoted: false })
+    expect(node(input, 'column', 'event_id')).toMatchObject({ quoted: false })
+    expect(node(input, 'column', 'EventKind')).toMatchObject({ quoted: true })
+    expect(node(input, 'column', 'select me')).toMatchObject({ quoted: true })
+  })
+
   test.each(['postgresql', 'mysql'])(
     'projects %s SERIAL unique evidence consistently with SQL',
     async (dialect) => {
@@ -998,4 +1009,106 @@ describe('migration source inspection', () => {
       'Dynamic Kysely object identity cannot be analyzed.',
     ])
   })
+})
+
+test('Kysely alterTable columns keep SQL defaults as column evidence', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').addColumn('id', 'uuid', (col) => col.notNull().defaultTo(sql`gen_random_uuid()`)).addPrimaryKeyConstraint('seeds_pkey', ['id']).execute(); }",
+    'postgresql',
+  )
+  expect(input.gaps.filter(({ message }) => message.includes('SQL parser'))).toEqual([])
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({
+    name: 'id',
+    table: 'seeds',
+    type: 'uuid',
+    nullable: false,
+    action: 'alter',
+    default: 'gen_random_uuid ( )',
+  })
+  expect(input.nodes.find(({ kind }) => kind === 'primary-key')).toMatchObject({
+    columns: ['id'],
+    action: 'alter',
+  })
+  expect(input.nodes.find(({ kind }) => kind === 'table')).toMatchObject({
+    action: 'alter',
+    constraintOnly: true,
+  })
+})
+
+test('Kysely alterTable operations outside static analysis remain gaps', async () => {
+  const input = await migration(
+    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').dropColumn('old').execute(); }",
+    'postgresql',
+  )
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Kysely schema modifier is outside static analysis: dropColumn',
+  ])
+})
+
+test('Kysely alterColumn records statically known type, nullability and default changes', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.alterTable('seeds').alterColumn('owner', (col) => col.setDataType(sql`uuid using owner::uuid`)).alterColumn('label', (col) => col.setNotNull()).alterColumn('note', (col) => col.dropNotNull()).alterColumn('other', (col) => col.setDataType('text')).alterColumn('dynamic', (col) => col.setDataType(sql`${ctx.type}`)).alterColumn('defaulted', (col) => col.setDefault(sql`gen_random_uuid()`)).alterColumn('cleared', (col) => col.dropDefault()).alterColumn('computed', (col) => col.setDefault(ctx.value)).alterColumn('renamed', (col) => col.setDataType('text').setNotNull().dropIdentity()).alterColumn(ctx.name, (col) => col.setNotNull()).execute(); }",
+    'postgresql',
+  )
+  const columns = input.nodes.filter(({ kind }) => kind === 'column')
+  expect(
+    columns.map(({ name, type, nullable, action }) => ({ name, type, nullable, action })),
+  ).toEqual([
+    { name: 'owner', type: 'uuid', nullable: undefined, action: 'alter' },
+    { name: 'label', type: undefined, nullable: false, action: 'alter' },
+    { name: 'note', type: undefined, nullable: true, action: 'alter' },
+    { name: 'other', type: 'text', nullable: undefined, action: 'alter' },
+    { name: 'defaulted', type: undefined, nullable: undefined, action: 'alter' },
+    { name: 'cleared', type: undefined, nullable: undefined, action: 'alter' },
+    { name: 'renamed', type: 'text', nullable: false, action: 'alter' },
+  ])
+  expect(columns.find(({ name }) => name === 'defaulted')?.default).toBe('gen_random_uuid ( )')
+  const cleared = columns.find(({ name }) => name === 'cleared')!
+  expect(Object.hasOwn(cleared, 'default') && cleared.default === undefined).toBe(true)
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Dynamic Kysely column type cannot be analyzed.',
+    'Dynamic Kysely default cannot be analyzed.',
+    'Kysely column modifier is outside static analysis: dropIdentity',
+    'Dynamic Kysely column alteration cannot be analyzed.',
+    'Unqualified function call cannot be resolved without catalog search-path information.',
+  ])
+})
+
+test('Kysely alterTable keeps function calls in column defaults as calls', async () => {
+  const input = await migration(
+    "import { sql } from 'kysely'; export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').addColumn('id', 'uuid', (col) => col.notNull().defaultTo(sql`pg_catalog.gen_random_uuid()`)).alterColumn('token', (col) => col.setDefault(sql`pg_catalog.gen_random_uuid()`)).execute(); }",
+    'postgresql',
+  )
+  const calls = input.nodes.filter(({ kind }) => kind === 'function')
+  expect(calls).toHaveLength(2)
+  expect(calls.every(({ action }) => action === 'call')).toBe(true)
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({ action: 'alter' })
+})
+
+test('Kysely alterTable renames and constraint drops become table evidence', async () => {
+  const input = await migration(
+    "export async function up(ctx) { await ctx.db.schema.withSchema('app').alterTable('seeds').renameColumn('active', 'is_active').execute(); await ctx.db.schema.withSchema('app').alterTable('seeds').renameConstraint('seeds_active_check', 'seeds_is_active_check').execute(); await ctx.db.schema.withSchema('app').alterTable('seeds').dropConstraint('fk_seeds_owner_id').ifExists().execute(); await ctx.db.schema.alterTable('seeds').renameColumn(ctx.from, 'to').execute(); await ctx.db.schema.alterTable('seeds').dropConstraint('fk_cascade').cascade().execute(); }",
+    'postgresql',
+  )
+  expect(input.nodes.find(({ kind }) => kind === 'column')).toMatchObject({
+    name: 'is_active',
+    previousName: 'active',
+    table: 'seeds',
+    schema: 'app',
+    action: 'rename',
+    partial: true,
+  })
+  expect(
+    input.nodes
+      .filter(({ kind }) => kind === 'constraint')
+      .map(({ name, previousName, action }) => ({ name, previousName, action })),
+  ).toEqual([
+    { name: 'seeds_is_active_check', previousName: 'seeds_active_check', action: 'rename' },
+    { name: 'fk_seeds_owner_id', previousName: undefined, action: 'drop' },
+    { name: 'fk_cascade', previousName: undefined, action: 'drop' },
+  ])
+  expect(input.gaps.map(({ message }) => message)).toEqual([
+    'Dynamic Kysely rename cannot be analyzed.',
+    'Kysely schema modifier is outside static analysis: cascade',
+  ])
 })

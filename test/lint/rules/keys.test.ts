@@ -221,3 +221,36 @@ test('foreign key names and composite names use resolved physical targets', () =
       .gaps,
   ).toHaveLength(1)
 })
+
+test('primary key defaults match the documented glob against tokenised SQL expressions', () => {
+  const tokenised = { ...id, default: 'gen_random_uuid ( )' }
+  expect(
+    inspect('keys/primary-type', [primary, tokenised], { defaults: ['*gen_random_uuid()*'] })
+      .reports,
+  ).toHaveLength(0)
+  expect(
+    inspect('keys/primary-type', [primary, { ...id, default: 'uuid_generate_v4 ( )' }], {
+      defaults: ['*gen_random_uuid()*'],
+    }).reports,
+  ).toHaveLength(1)
+  expect(
+    inspect('keys/primary-type', [primary, { ...id, type: 'int4' }], { types: ['integer'] })
+      .reports,
+  ).toHaveLength(0)
+})
+
+test('primary key alterations are checked against the resolved column state', () => {
+  const created = { ...id, default: 'gen_random_uuid ( )' }
+  const { default: _, ...base } = created
+  const retyped = { ...base, action: 'alter' as const, type: 'uuid' }
+  const config = { types: ['uuid'], defaults: ['*gen_random_uuid()*'] }
+  expect(inspect('keys/primary-type', [primary, created, retyped], config).reports).toEqual([])
+  const cleared = { ...id, action: 'alter' as const, default: undefined }
+  expect(
+    inspect('keys/primary-type', [primary, created, cleared], config, [cleared]).reports,
+  ).toHaveLength(1)
+  const nullability = { ...base, type: undefined, action: 'alter' as const, nullable: false }
+  const untyped = inspect('keys/primary-type', [primary, nullability], { types: ['uuid'] })
+  expect(untyped.gaps).toEqual([])
+  expect(untyped.reports).toEqual([])
+})

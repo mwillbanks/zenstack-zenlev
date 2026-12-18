@@ -41,6 +41,8 @@ export interface LintNode {
     | 'force'
     | 'no-force'
   readonly logicalName?: string | undefined
+  /** Name before a rename, when the node records one. */
+  readonly previousName?: string | undefined
   readonly spelling?: string | undefined
   readonly quoted?: boolean | undefined
   readonly generated?: boolean | undefined
