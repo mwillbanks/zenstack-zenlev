@@ -1,0 +1,30 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 18
+src/cli.ts
+  h_0d88d2d82561a7 238,289-290
+src/migrate/execution.ts
+  h_0d88d2d82561a7 5,506,508-512,514-516,521,532-533
+src/migrate/graph.ts
+  h_0d88d2d82561a7 84-90,285-291,298
+test/cli.test.ts
+  h_0d88d2d82561a7 209
+test/integration/engine.test.ts
+  h_0d88d2d82561a7 562-565,568-569,594-603,605
+website/content/docs/guides/_skills/zenlev-recovery/SKILL.md
+  h_0d88d2d82561a7 52
+website/content/docs/guides/baseline.mdx
+  h_0d88d2d82561a7 51
+website/content/docs/reference/commands.mdx
+  h_0d88d2d82561a7 111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6c4463d3a8ed1463d5f891a094ed1a5b5d5db957",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
