@@ -18,7 +18,9 @@ import {
   applicationName,
   applicationParameter,
   applicationProperty,
-  applicationTypeDeclaration,
+  applicationGenericScope,
+  applicationTypeKey,
+  declareApplicationTypes,
   applicationValue,
   bindApplicationValue,
   clientOnlyMember,
@@ -63,18 +65,21 @@ function predeclare(
   hoisted = false,
   defined?: string,
 ): void {
+  declareApplicationTypes(body, scope)
   for (const statement of body) {
     const declaration =
       statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
     if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'var' && !hoisted)
       continue
     for (const id of declarations(statement)) bindApplicationValue(id, undefined, scope)
-    if (declaration?.type === 'FunctionDeclaration' && declaration.id)
+    if (declaration?.type === 'FunctionDeclaration' && declaration.id) {
+      const generic = applicationGenericScope(declaration, scope)
       scope.set(declaration.id.name, {
         kind: 'other',
-        parameters: declaration.params.map((parameter) => applicationParameter(parameter, scope)),
+        parameters: declaration.params.map((parameter) => applicationParameter(parameter, generic)),
         defined,
       })
+    }
   }
   for (const statement of body) {
     const declaration =
@@ -162,7 +167,12 @@ async function readParsedModule(
         sourceType: 'module',
         preserveParens: false,
       })
-      return { text, program, errors, fingerprint: createHash('sha256').update(text).digest('hex') }
+      return {
+        text,
+        program,
+        errors,
+        fingerprint: createHash('sha256').update(text).digest('hex'),
+      }
     })()
     if (cache.size >= 64) cache.delete(cache.keys().next().value!)
     cache.set(path, pending)
@@ -381,7 +391,7 @@ async function readApplication(
         node.type !== 'FunctionDeclaration'
       )
         return
-      const local = new Map(parent)
+      const local = new Map(applicationGenericScope(node, parent))
       if ('id' in node && node.id) local.set(node.id.name, undefined)
       const parameters: ApplicationScope = new Map()
       for (const parameter of node.params) {
@@ -581,7 +591,7 @@ async function readApplication(
               (callee?.defined !== undefined && linted.has(callee.defined)) ||
               (callee?.parameters
                 ? applicationDatabaseValue(callee.parameters[index])
-                : callee !== undefined && callee.kind !== 'unknown')
+                : callee !== undefined && callee.kind !== 'unknown' && !callee.typed)
             const database =
               argumentValue !== undefined &&
               ['client', 'builder', 'delegate', 'driver', 'sql', 'schema'].includes(
@@ -630,19 +640,7 @@ async function readApplication(
         scope.set(binding.local.name, value)
       }
     }
-    const typeDeclarations = module.program.body.map((statement) =>
-      statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement,
-    )
-    for (let pass = 0; pass < 2; pass++)
-      for (const declaration of typeDeclarations) {
-        if (
-          declaration?.type !== 'TSTypeAliasDeclaration' &&
-          declaration?.type !== 'TSInterfaceDeclaration'
-        )
-          continue
-        const value = applicationTypeDeclaration(declaration, scope)
-        if (value && !scope.has(declaration.id.name)) scope.set(declaration.id.name, value)
-      }
+    declareApplicationTypes(module.program.body, scope)
     predeclare(hoistedDeclarations(module.program), scope, true, defined)
     predeclare(module.program.body, scope, false, defined)
     for (const statement of module.program.body) visit(statement, scope)
@@ -658,11 +656,10 @@ async function readApplication(
           if (declaration.type === 'Identifier')
             exports.set(declaration.name, scope.get(declaration.name) ?? unknownValue)
         const type = statement.declaration
-        if (
+        const declared =
           (type?.type === 'TSTypeAliasDeclaration' || type?.type === 'TSInterfaceDeclaration') &&
-          scope.get(type.id.name)
-        )
-          exports.set(type.id.name, scope.get(type.id.name)!)
+          scope.get(applicationTypeKey(type.id.name))
+        if (declared) exports.set(type.id.name, declared)
         const imported = statement.source && module.imports.get(statement.source.value)
         for (const binding of statement.specifiers) {
           const name = applicationName(binding.exported)
@@ -670,7 +667,9 @@ async function readApplication(
           if (name && localName)
             exports.set(
               name,
-              (imported ? applicationProperty(imported, localName) : scope.get(localName)) ??
+              (imported
+                ? applicationProperty(imported, localName)
+                : (scope.get(localName) ?? scope.get(applicationTypeKey(localName)))) ??
                 unknownValue,
             )
         }

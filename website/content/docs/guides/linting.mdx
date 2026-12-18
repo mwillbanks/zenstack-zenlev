@@ -95,6 +95,8 @@ When application code passes a client, builder, or SQL value to a function, lint
 - The function is declared in workspace source outside `lint.source`. The call is covered only when the matching parameter declares a client, builder, or SQL type, including through `Pick`, `Omit`, unions, and intersections.
 - The function comes from an installed package, an unresolved import, or a dynamic expression such as `handlers[name](db)`. The call is a coverage gap.
 
+Parameter and variable types resolve through type aliases and interfaces declared at module or function scope, in any order, including inherited interface members and generic constraints. A type whose own members include `$qb`, `$qbRaw`, or a raw client method resolves as a client, and one with `unsafe` resolves as a driver. Raw client access on a value whose type cannot be resolved, such as an external type or an unconstrained generic, is a coverage gap. Rows returned by executed queries, including `unsafe()` and awaited SQL templates, are data rather than database values. Prepared statements from `prepare()`, and from `query()` on `bun:sqlite`, stay database values.
+
 Use existing `lint.overrides` to scope exceptions by file. For example, a reviewed maintenance command can disable one rule without disabling application checks elsewhere.
 
 ```ts

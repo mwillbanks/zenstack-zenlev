@@ -874,7 +874,6 @@ test('rejects trusted sinks without a module, export, or reason', async () => {
   )
 })
 
-
 test('resolves execution of tagged SQL templates against a database value', async () => {
   await write(
     'app/setup.ts',
@@ -890,5 +889,118 @@ test('resolves execution of tagged SQL templates against a database value', asyn
   expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
     [prefix + 'no-raw', 3],
     [prefix + 'no-raw', 3],
+  ])
+})
+
+test('treats rows from raw SQL handles as data while keeping handles and statements reviewable', async () => {
+  await write(
+    'app/handles.ts',
+    [
+      "import postgres from 'postgres'",
+      "import { SQL } from 'bun'",
+      "import { Database } from 'bun:sqlite'",
+      "import { Client } from 'pg'",
+      'const sql = postgres(url)',
+      'const bunSql = new SQL(url)',
+      "const sqlite = new Database(':memory:')",
+      'const client = new Client()',
+      "const rows = await sql.unsafe('select 1')",
+      'const tagged = await sql`select 1`',
+      "const more = await bunSql.unsafe('select 1')",
+      "const result = await client.query('select 1')",
+      "const statement = sqlite.query('select 1')",
+      "const prepared = sqlite.prepare('select 1')",
+      'format(rows, tagged, more, result, prepared.all())',
+      'useStatement(statement)',
+      'usePrepared(prepared)',
+      'useHandle(sql)',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([16, 17, 18])
+})
+
+test('resolves type aliases declared in any order and in function scope', async () => {
+  await write(
+    'app/aliases.ts',
+    [
+      "import { Kysely } from 'kysely'",
+      'const db = new Kysely(options)',
+      'type A = B',
+      'type B = C',
+      'type C = { unsafe(query: string): unknown }',
+      "export function chained(sql: A) { sql.unsafe('select 1') }",
+      'export function scoped() {',
+      '  type Sql = { unsafe(query: string): unknown }',
+      '  interface Raw { $qbRaw: unknown }',
+      '  type Query = (client: Kysely<Schema>) => void',
+      '  function invoke(query: Query) { query(db) }',
+      "  return (sql: Sql, client: Raw) => [sql.unsafe('select 1'), client.$qbRaw, invoke]",
+      '}',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps).toEqual([])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-direct-kysely', 2],
+    [prefix + 'no-raw', 6],
+    [prefix + 'no-raw', 12],
+    [prefix + 'no-direct-kysely', 12],
+  ])
+})
+
+test('classifies interfaces by their own and inherited members only', async () => {
+  await write(
+    'app/members.ts',
+    [
+      'interface Base { unsafe(query: string): unknown }',
+      'interface Derived extends Base {}',
+      'interface Context { db: { unsafe(query: string): unknown }; query(text: string): unknown }',
+      "interface Mode { mode: 'unsafe'; query(text: string): unknown }",
+      "export function inherited(sql: Derived) { sql.unsafe('select 1') }",
+      "export function nested(ctx: Context, mode: Mode) { ctx.query('hello'); mode.query('x') }",
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps).toEqual([])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-raw', 5],
+  ])
+})
+
+test('reports raw client access through aliases and generics of unresolved types', async () => {
+  await write(
+    'app/generic.ts',
+    [
+      'type Db = ExternalDb',
+      'export function viaAlias(db: Db) { return db.$qbRaw }',
+      'export function viaConstraint<T extends ExternalDb>(db: T) { return db.$qbRaw }',
+      'export function bare<T>(db: T) { return db.$qbRaw }',
+      'export function known<T extends { unsafe(query: string): unknown }>(sql: T) {',
+      "  sql.unsafe('select 1')",
+      '}',
+      'export function run(query: ExternalCallback) { query(viaAlias) }',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps.map(({ source }) => source?.line)).toEqual([2, 3, 4])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-raw', 6],
+  ])
+})
+
+test('resolves a type alias that shares its name with a value', async () => {
+  await write(
+    'app/namespaces.ts',
+    [
+      'type Db = { $qbRaw: unknown }',
+      'const Db = 1',
+      'export function raw(db: Db) { return db.$qbRaw }',
+    ].join('\n'),
+  )
+  const result = await lint()
+  expect(result.coverage.gaps).toEqual([])
+  expect(result.diagnostics.map(({ ruleId, source }) => [ruleId, source?.line])).toEqual([
+    [prefix + 'no-direct-kysely', 3],
   ])
 })

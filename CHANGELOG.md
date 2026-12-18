@@ -12,7 +12,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ### Fixed
 
-- Check application queries on type-annotated clients and drivers, including `Pick<>` client types, local and imported type aliases, and interfaces with `unsafe`. Report `$qbRaw` and raw client methods on clients whose type cannot be resolved as coverage gaps instead of passing silently.
+- Resolve application database values through typed helper parameters, function types, utility, union, and intersection types, type aliases and interfaces in any scope, inherited interface members, generic constraints, workspace package re-exports, `Reflect.get`, and typed map lookups. Database values passed to helpers in linted files, or to exports declared in the new `lint.trustedSinks` option with a reason, are covered; unused trusted sinks count as warnings. Executed query rows, Kysely node factories, and keyed collections no longer produce false coverage gaps, tagged SQL template execution reports `no-raw`, and raw client access on an unresolvable type is reported as a coverage gap instead of passing silently.
 
 ## [0.5.1] - 2026-12-11
 
