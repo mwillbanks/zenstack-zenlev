@@ -1,0 +1,21 @@
+website/bun.lock
+  s_e348bc868c254e::t_984014ffe6da3a 20,790
+website/package.json
+  s_e348bc868c254e::t_d20d3ef9445758 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d712219881d43a57fb6862c029c9249c8a53d54",
+  "prompts": {},
+  "sessions": {
+    "s_e348bc868c254e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "76a8939b-9ba2-4426-ad11-62455f4b7dc0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
