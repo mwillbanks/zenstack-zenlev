@@ -1,0 +1,35 @@
+CHANGELOG.md
+  s_e8b2baf8af6885::t_a78c9c57779b83 11
+CONTRIBUTING.md
+  s_e8b2baf8af6885::t_ecd6b6fc351259 27
+website/content/docs/guides/linting.mdx
+  s_e8b2baf8af6885::t_f485ee38b311ea 218-219
+website/content/docs/guides/quick-start.mdx
+  s_6ddcc69c375755::t_fa319fd55eb8ab 25-26,30
+website/content/docs/testing/mysql.mdx
+  s_e8b2baf8af6885::t_a25d8e52832b6a 84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "724aae247108d48f23d6f069850f2948d19b6471",
+  "prompts": {},
+  "sessions": {
+    "s_6ddcc69c375755": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "02078308-37ec-40d5-afc2-a1cb8c6a8307",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_e8b2baf8af6885": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29a18-5cc5-7511-8cb1-db946f946322",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
