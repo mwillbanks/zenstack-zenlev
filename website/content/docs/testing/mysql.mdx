@@ -81,7 +81,7 @@ The assertion assumes migrations create the user table without inserting rows. C
 
 For an existing test server, create a unique database with a test-only administrator, then use a separate pool that selects that database. Use the pending-disposal pattern above for the database this provisioner creates. Never set its credentials to production.
 
-`mysql2` 3.27 and later refuses password authentication over a connection without TLS. Add `allowPublicKeyRetrieval: true` to the credentials of a disposable local server, or configure `ssl`.
+Without TLS, `mysql2` 3.27 and later does not request the server's public key for `caching_sha2_password` unless you allow it. Add `allowPublicKeyRetrieval: true` to the credentials of a disposable local server, or configure `ssl`.
 
 A native MySQL provisioner returns a fresh selected database, its `databaseName`, the Kysely dialect, a connection release function, and a target disposer. The harness verifies that the connection selects that database and checks its visible catalog before bootstrap. Its migration ledger stays inside the target database. Never point it at an application database. MySQL DDL may commit implicitly, so a failed setup discards the owned target rather than assuming rollback removed schema changes.
 

@@ -22,11 +22,12 @@ Applying migrations needs only Zenlev and Kysely. Install a package below when y
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Lint migrations or application source, `lintPlugin()` | `oxc-parser`                                                                                                                |
 | Lint SQL text                                         | [The parser for your dialect](./guides/linting)                                                                             |
-| ZModel lint, schema diff, `db push`, dynamic models   | `@zenstackhq/language`                                                                                                      |
+| ZModel lint, schema diff, `db push`                   | `@zenstackhq/language`                                                                                                      |
+| Dynamic models                                        | `@zenstackhq/language`, `@zenstackhq/orm`, `@zenstackhq/schema`, and `@zenstackhq/sdk`                                      |
 | Telemetry                                             | `@opentelemetry/api`, `@opentelemetry/resources`, `@opentelemetry/sdk-trace`, and `@opentelemetry/exporter-trace-otlp-http` |
 | Styled terminal output                                | `@mwillbanks/tuil`, `@mwillbanks/tuil-cell`, and `react`                                                                    |
 
-A feature whose package is missing stops with an error that names it. Terminal output falls back to plain text.
+A feature whose package is missing stops with an error that names it, with two exceptions. Terminal output falls back to plain text. A missing SQL parser is a coverage warning, so run lint with `--max-warnings 0` in CI to fail on SQL that was not checked.
 
 ## Choose your first task
 

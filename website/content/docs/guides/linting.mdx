@@ -215,6 +215,8 @@ export default defineConfig({ client: db })
 
 Apply then checks migration hashes and the plan but not lint policy. If you bundle from an install that includes development dependencies, exclude the parsers with `bun build --external oxc-parser --external libpg-query`. Apply fails before it writes when the plugin is registered and `oxc-parser` is missing.
 
+Run a bundle that has no `node_modules` directory with `bun --no-install`. Otherwise Bun downloads a missing package at runtime instead of reporting it. Executables from `bun build --compile` do not download packages.
+
 ## Audit deployed objects
 
 Run the catalog audit with your configured environment connection.
