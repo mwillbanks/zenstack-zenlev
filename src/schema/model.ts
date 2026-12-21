@@ -1,27 +1,28 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { loadDocument } from '@zenstackhq/language'
-import {
-  isArrayExpr,
-  isDataModel,
-  isDataSource,
-  isEnum,
-  isReferenceExpr,
-  type AstNode,
-  type DataField,
-  type DataFieldAttribute,
-  type DataModel,
-  type DataModelAttribute,
-  type Expression,
-  type Model,
+import type {
+  AstNode,
+  DataField,
+  DataFieldAttribute,
+  DataModel,
+  DataModelAttribute,
+  Expression,
+  Model,
 } from '@zenstackhq/language/ast'
+import type { Dialect } from '../types'
 import {
   getAllFields,
   getAttributeArg,
   getDataSourceProvider,
   getLiteral,
-} from '@zenstackhq/language/utils'
-import type { Dialect } from '../types'
+  isArrayExpr,
+  isDataModel,
+  isDataSource,
+  isEnum,
+  isReferenceExpr,
+  loadDocument,
+  loadLanguage,
+} from './language'
 
 export interface SchemaSource {
   readonly path: string
@@ -297,6 +298,7 @@ export function nativeType(attribute: Attribute): string | undefined {
 
 export async function loadResolvedZModel(options: LoadSchemaOptions) {
   const path = await resolveSchemaPath(options.cwd, options.schema)
+  await loadLanguage()
   const loaded = await loadDocument(path, [], true)
   if (!loaded.success) throw new Error('Invalid ZModel schema:\n' + loaded.errors.join('\n'))
   return { path, model: loaded.model, warnings: loaded.warnings }

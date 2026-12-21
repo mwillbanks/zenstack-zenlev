@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { SpanLimits } from '@opentelemetry/sdk-trace'
+import { missingDependency } from './optional'
 import type { Span, SpanExporter, ReadableSpan } from './telemetry/types'
 import type { Attributes, Reporter, ReporterSpan, ZenlevSettings } from './types'
 
@@ -126,17 +127,22 @@ export async function createTelemetry(
 ) {
   if (!options?.enabled) return { reporter: silentReporter, close: async () => {} }
 
+  const missing = (name: string) => missingDependency('@opentelemetry/' + name, 'Telemetry')
   const [sdk, { resourceFromAttributes }, api] = await Promise.all([
-    import('@opentelemetry/sdk-trace'),
-    import('@opentelemetry/resources'),
-    import('@opentelemetry/api'),
+    import('@opentelemetry/sdk-trace').catch(missing('sdk-trace')),
+    import('@opentelemetry/resources').catch(missing('resources')),
+    import('@opentelemetry/api').catch(missing('api')),
   ])
-  const exporter =
-    options.exporter === 'otlp'
-      ? new (await import('@opentelemetry/exporter-trace-otlp-http')).OTLPTraceExporter(
-          options.otlpEndpoint === undefined ? {} : { url: options.otlpEndpoint },
-        )
-      : consoleExporter(write)
+  const otlp =
+    options.exporter === 'otlp' &&
+    (await import('@opentelemetry/exporter-trace-otlp-http').catch(
+      missing('exporter-trace-otlp-http'),
+    ))
+  const exporter = otlp
+    ? new otlp.OTLPTraceExporter(
+        options.otlpEndpoint === undefined ? {} : { url: options.otlpEndpoint },
+      )
+    : consoleExporter(write)
   const sampler = samplerFromEnv(sdk, env)
   const provider = new sdk.TracerProvider({
     resource: resourceFromAttributes({ 'service.name': options.serviceName ?? 'zenlev' }),

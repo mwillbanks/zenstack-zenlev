@@ -6,6 +6,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Changed
+
+- Run migrations in production without lint, terminal, ZModel, or telemetry packages. `oxc-parser`, `@zenstackhq/language`, `@mwillbanks/tuil`, `@mwillbanks/tuil-cell`, and the `@opentelemetry/*` packages are now optional peers that load on first use. Package managers no longer install them for you: add `oxc-parser` to lint migrations or application source or to use `lintPlugin()`, `@zenstackhq/language` to read a ZModel schema, and the OpenTelemetry packages to enable telemetry. A feature whose package is missing stops with an error that names it. A missing SQL parser is still a coverage warning. Terminal output is plain text without Tuil.
+- Update `typebox` to 1.4.10. The optional `oxc-parser` peer is `^0.163.0` and `@opentelemetry/exporter-trace-otlp-http` is `^0.303.0`.
+
+### Fixed
+
+- Bundle or compile an application that does not install every optional package. A missing optional package, such as a SQL parser for another dialect, no longer fails the build.
+- `createKyselyAdapter` accepts an untyped `Kysely` instance with Kysely 0.29.10.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

@@ -33,22 +33,25 @@ function requireRoot(kysely: Kysely<any>): void {
   }
 }
 
+/** An untyped `Kysely` infers `unknown`, which is not assignable to `Kysely<any>`. */
+type AdapterDatabase<DB> = unknown extends DB ? any : DB
+
 export function createKyselyAdapter<DB>(
   kysely: Kysely<DB>,
   dialect: Dialect,
-): DatabaseAdapter<Kysely<DB>, DB> {
+): DatabaseAdapter<Kysely<DB>, AdapterDatabase<DB>> {
   const supportedDialect = requireDialect(dialect)
+  const session = (client: Kysely<DB>) => {
+    const executor = client as Kysely<any>
+    return { kysely: executor, physical: executor, client }
+  }
   return {
     dialect: supportedDialect,
     transactionalDdl: supportedDialect !== 'mysql',
-    root: { kysely, physical: kysely, client: kysely },
+    root: session(kysely),
     async transaction(run) {
       requireRoot(kysely)
-      return kysely
-        .transaction()
-        .execute((transaction) =>
-          run({ kysely: transaction, physical: transaction, client: transaction }),
-        )
+      return kysely.transaction().execute((transaction) => run(session(transaction)))
     },
   }
 }

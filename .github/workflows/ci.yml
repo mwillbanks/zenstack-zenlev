@@ -146,7 +146,7 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       ZENLEV_TEST_POSTGRES_URL: postgresql://zenlev:zenlev@127.0.0.1:5432/zenlev_test
-      ZENLEV_TEST_MYSQL_URL: mysql://root:zenlev@127.0.0.1:3306/zenlev_test
+      ZENLEV_TEST_MYSQL_URL: mysql://root:zenlev@127.0.0.1:3306/zenlev_test?allowPublicKeyRetrieval=true
     steps:
       - uses: actions/checkout@v7
         with:

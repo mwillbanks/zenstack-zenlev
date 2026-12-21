@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
-import { parseSync, visitorKeys, type Node, type Program } from 'oxc-parser'
+import type { Node, Program } from 'oxc-parser'
 import type {
   LintGap,
   LintInput,
@@ -12,6 +12,7 @@ import type {
 } from '../types'
 import { catalogBuilderChain, catalogSqlTemplate } from './catalog-reads'
 import { memberName } from './kysely/ast'
+import { loadOxc, parseSync, visitorKeys } from './oxc'
 import { sourceAt } from './tokens'
 import {
   applicationDatabaseValue,
@@ -212,6 +213,7 @@ async function readApplication(
   linted: ReadonlySet<string>,
   trustedSinks: readonly LintTrustedSink[],
 ): Promise<LintInput> {
+  await loadOxc()
   const modules = new Map<string, ApplicationValue>()
   const input: { nodes: LintNode[]; gaps: LintGap[]; trustedSinkUses: LintTrustedSinkUse[] } = {
     nodes: [],
