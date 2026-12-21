@@ -1,7 +1,10 @@
+import { missingDependency } from '../../optional'
 import type { StatementRange } from '../source/sql'
 
 export async function postgresStatements(text: string): Promise<StatementRange[]> {
-  const { parse } = await import('libpg-query')
+  const { parse } = await import('libpg-query').catch(
+    missingDependency('libpg-query', 'PostgreSQL lint'),
+  )
   const parsed = await parse(text)
   const bytes = Buffer.from(text)
   return (parsed.stmts ?? []).map((statement) => {

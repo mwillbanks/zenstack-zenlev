@@ -1,6 +1,6 @@
+import type { CellFrame } from '@mwillbanks/tuil-cell'
+import { undefinedIfMissing } from '../optional'
 import type { ConventionsResult } from '../types'
-import { createApp } from '@mwillbanks/tuil'
-import { CellRendererBackend, encodeCellOutput, type CellFrame } from '@mwillbanks/tuil-cell'
 
 export function renderConventionsResult(result: ConventionsResult): string {
   if (result.command === 'upgrade') {
@@ -28,11 +28,16 @@ export function renderConventionsResult(result: ConventionsResult): string {
   ].join('\n')
 }
 
-/** Render a single cell-backed result into terminal scrollback. */
+/** Render a single result into terminal scrollback, as plain text when Tuil is not installed. */
 export async function renderTerminal(
   text: string,
   write: (text: string) => void | Promise<void>,
 ): Promise<void> {
+  const tuil = await import('@mwillbanks/tuil').catch(undefinedIfMissing)
+  const cell = await import('@mwillbanks/tuil-cell').catch(undefinedIfMissing)
+  if (!tuil || !cell) return write(text + '\n')
+  const { createApp } = tuil
+  const { CellRendererBackend, encodeCellOutput } = cell
   const lines = text.split('\n')
   const width = Math.max(1, ...lines.map((line) => line.length * 2))
   const backend = new CellRendererBackend()

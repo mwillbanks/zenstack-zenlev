@@ -147,6 +147,14 @@ export default defineConfig({
 
 Offline lint uses Oxc to read both `up` and `down` migration handlers. It projects supported Kysely schema builders directly into lint evidence, and parses static SQL strings and Kysely SQL templates with bound values. Dynamic SQL, dynamic module imports, unresolved helper effects, and opaque procedural bodies produce coverage warnings. Plain SQL and unescaped TypeScript literals can point to the SQL token. Escaped strings, interpolated templates, and Kysely builders point to the enclosing source expression. PostgreSQL source signatures use authored argument text where available. Live signatures use catalog input types. Source call rules recognize explicit `CALL` and qualified calls in supported SQL queries. Unqualified function calls can produce unresolved-identity warnings. Function overload selection can depend on runtime argument types.
 
+## Install the TypeScript and ZModel parsers
+
+Linting migrations or application source needs `oxc-parser`. Linting a ZModel schema needs `@zenstackhq/language`. Both are optional peers, so a deployment that only applies migrations does not carry them.
+
+```sh
+bun add --dev oxc-parser @zenstackhq/language
+```
+
 ## Install a parser for SQL text and SQLite catalogs
 
 Install an optional peer for authored SQL text and SQLite catalog parsing of stored table definitions. Zenlev loads that parser when SQL text analysis first needs it. Structured ZModel, supported Kysely schema builders, and generated statement evidence do not need a SQL parser peer. A SQLite catalog audit during `db push` still attempts to parse each stored table definition that exists.
@@ -193,6 +201,19 @@ The plugin uses the same lint settings as the standalone command. It checks the 
 An error rejects the entire plan before migration handlers or push SQL execute. Coverage warnings permit the write. Require `lint --max-warnings 0` in pull request checks when all warnings need review.
 
 The existing lock path can initialize Zenlev's internal ledger before a lint rejection. Dry runs, plan-only commands, SQL previews, and migration generation stay outside write enforcement. Static analysis reports supported effects. Review arbitrary migration code and external effects separately.
+
+### Leave lint out of a production runtime
+
+`lintPlugin()` parses each migration again before apply, so a runtime that registers it needs `oxc-parser` and usually the SQL parser for its dialect. When CI already lints every migration, use a production configuration without the plugin and leave those packages out of the deployment.
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+import { db } from './db'
+
+export default defineConfig({ client: db })
+```
+
+Apply then checks migration hashes and the plan but not lint policy. If you bundle from an install that includes development dependencies, exclude the parsers with `bun build --external oxc-parser --external libpg-query`. Apply fails before it writes when the plugin is registered and `oxc-parser` is missing.
 
 ## Audit deployed objects
 

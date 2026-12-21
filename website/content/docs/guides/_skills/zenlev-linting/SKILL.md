@@ -54,7 +54,7 @@ Application checks run offline without importing application modules or acquirin
 
 ## Enforce policy during writes
 
-Add `lintPlugin()` to the existing `defineConfig({ plugins: [...] })` only when the project wants write enforcement. Install parser peers as regular dependencies if deployment installs omit dev dependencies.
+Add `lintPlugin()` to the existing `defineConfig({ plugins: [...] })` only when the project wants write enforcement. It needs `oxc-parser` and the dialect's SQL parser at runtime. Install them as regular dependencies if deployment installs omit dev dependencies, or leave the plugin out of the production config when CI lints every migration.
 
 The plugin checks the final locked apply or push plan. Errors veto it. Warnings permit writes, so retain the standalone CI warning budget. A veto can leave Zenlev's internal ledger initialized. Follow the project's normal authorization and preview process before running apply or push.
 

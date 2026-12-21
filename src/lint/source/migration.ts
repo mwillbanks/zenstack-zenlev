@@ -7,6 +7,7 @@ import {
 import type { LintInput, LintNode, LintGap, LintSource } from '../types'
 import { memberName, readKyselyBuilder, staticString } from './kysely'
 import { isRawSql, staticSql } from './kysely/ast'
+import { loadOxc, parseSync, visitorKeys } from './oxc'
 import { parseSqlLintInput } from './sql'
 import { sourceAt } from './tokens'
 
@@ -42,7 +43,7 @@ export async function readMigrationLintInputs(
   if (expected && hashMigrationContent(bytes, expected.hashing) !== expected.hash)
     throw new Error('Migration hash changed before lint: ' + path)
   const text = bytes.toString('utf8')
-  const { parseSync, visitorKeys } = await import('oxc-parser')
+  await loadOxc()
   const { program, errors } = parseSync(path, text, {
     lang: 'ts',
     sourceType: 'module',

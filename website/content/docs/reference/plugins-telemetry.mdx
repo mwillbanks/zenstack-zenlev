@@ -65,7 +65,13 @@ The plugin uses project lint settings and reports unresolved effects as coverage
 
 ## OpenTelemetry
 
-Telemetry is disabled by default.
+Telemetry is disabled by default. Install its optional packages before you enable it:
+
+```sh
+bun add @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/exporter-trace-otlp-http
+```
+
+The console exporter does not need `@opentelemetry/exporter-trace-otlp-http`.
 
 ```ts
 import { defineConfig } from '@mwillbanks/zenstack-zenlev'

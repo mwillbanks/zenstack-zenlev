@@ -2,21 +2,21 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { loadDocument, ZModelCodeGenerator } from '@zenstackhq/language'
-import {
-  isDataModel,
-  isDataSource,
-  isEnum,
-  isPlugin,
-  type DataModel,
-} from '@zenstackhq/language/ast'
+import type { DataModel } from '@zenstackhq/language/ast'
+import type { SchemaDef } from '@zenstackhq/orm/schema'
+import { missingDependency } from '../optional'
 import {
   getAllFields,
   getDataSourceProvider,
   getPluginDocuments,
   getStringLiteral,
-} from '@zenstackhq/language/utils'
-import type { SchemaDef } from '@zenstackhq/orm/schema'
+  isDataModel,
+  isDataSource,
+  isEnum,
+  isPlugin,
+  loadDocument,
+  ZModelCodeGenerator,
+} from '../schema/language'
 import {
   arg,
   attr,
@@ -367,7 +367,9 @@ export async function compileDynamicSchema(
     const loaded = await loadDocument(path)
     if (!loaded.success)
       throw new Error('Invalid dynamic ZModel schema:\n' + loaded.errors.join('\n'))
-    const { PrismaSchemaGenerator, TsSchemaGenerator } = await import('@zenstackhq/sdk')
+    const { PrismaSchemaGenerator, TsSchemaGenerator } = await import('@zenstackhq/sdk').catch(
+      missingDependency('@zenstackhq/sdk', 'Compiling dynamic models'),
+    )
     await new TsSchemaGenerator().generate(loaded.model, {
       outDir: temporary,
       generateModelTypes: false,

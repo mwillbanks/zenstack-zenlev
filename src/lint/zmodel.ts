@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
-import { isDataModel, isEnum, type AstNode, type DataModel } from '@zenstackhq/language/ast'
-import { getAllFields, getDataSourceProvider, getLiteral } from '@zenstackhq/language/utils'
+import type { AstNode, DataModel } from '@zenstackhq/language/ast'
+import {
+  getAllFields,
+  getDataSourceProvider,
+  getLiteral,
+  isDataModel,
+  isEnum,
+} from '../schema/language'
 import {
   arg,
   attr,

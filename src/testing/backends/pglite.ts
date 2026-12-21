@@ -1,4 +1,5 @@
 import { PostgresDialect } from 'kysely'
+import { missingDependency } from '../../optional'
 import { isSameRejection, TestBackendSetupError } from './errors'
 
 export interface PGliteBackendOptions {
@@ -16,7 +17,9 @@ export async function openPGlite(options: PGliteBackendOptions = {}): Promise<{
   close(): Promise<void>
   snapshot(): Promise<Blob>
 }> {
-  const { PGlite } = await import('@electric-sql/pglite')
+  const { PGlite } = await import('@electric-sql/pglite').catch(
+    missingDependency('@electric-sql/pglite', 'The PGlite test backend'),
+  )
   const hookErrors: unknown[] = []
   const trackedDisposers: Array<() => Promise<void>> = []
   function wrapExtensions(

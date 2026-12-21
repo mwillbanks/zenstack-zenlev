@@ -14,6 +14,20 @@ bun run zenlev --help
 
 The help command lists the CLI without connecting to a database. Install Zenlev as a regular dependency instead if your application imports it at runtime or your deployment omits development dependencies.
 
+### Optional packages
+
+Applying migrations needs only Zenlev and Kysely. Install a package below when you use its feature. Use a development dependency when only your machine or CI needs it.
+
+| Feature                                               | Install                                                                                                                     |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Lint migrations or application source, `lintPlugin()` | `oxc-parser`                                                                                                                |
+| Lint SQL text                                         | [The parser for your dialect](./guides/linting)                                                                             |
+| ZModel lint, schema diff, `db push`, dynamic models   | `@zenstackhq/language`                                                                                                      |
+| Telemetry                                             | `@opentelemetry/api`, `@opentelemetry/resources`, `@opentelemetry/sdk-trace`, and `@opentelemetry/exporter-trace-otlp-http` |
+| Styled terminal output                                | `@mwillbanks/tuil`, `@mwillbanks/tuil-cell`, and `react`                                                                    |
+
+A feature whose package is missing stops with an error that names it. Terminal output falls back to plain text.
+
 ## Choose your first task
 
 Pick one walkthrough. None requires completing another. If you combine workflows, merge their settings into one `zenlev.config.ts`.

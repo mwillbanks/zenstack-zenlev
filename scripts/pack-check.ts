@@ -196,6 +196,7 @@ try {
         [manifest.name]: 'file:' + archivePath,
         ...zenStackVersions,
         kysely: manifest.devDependencies.kysely,
+        'oxc-parser': manifest.devDependencies['oxc-parser'],
         ...Object.fromEntries(
           Object.values(sqlParsers).map((name) => [name, manifest.devDependencies[name]]),
         ),
@@ -630,6 +631,71 @@ try {
   const migrationPath = 'migrations/a12345678901234567890123_create_items.ts'
   await mkdir(resolve(optionalConsumer, 'migrations'))
   await Bun.write(resolve(optionalConsumer, migrationPath), fixtureSources[migrationPath])
+  for (const [name, { optional }] of Object.entries(manifest.peerDependenciesMeta)) {
+    if (optional) assert.throws(() => Bun.resolveSync(name, optionalConsumer), name)
+  }
+  await Bun.write(
+    resolve(optionalConsumer, 'production.ts'),
+    `import assert from 'node:assert/strict'
+import { Database } from 'bun:sqlite'
+import { Kysely, SqliteDialect } from 'kysely'
+import { createKyselyAdapter, createZenlev, lintPlugin } from '@mwillbanks/zenstack-zenlev'
+
+const database = new Database(':memory:')
+const db = new Kysely({
+  dialect: new SqliteDialect({
+    database: {
+      close: () => database.close(),
+      prepare(sql) {
+        const statement = database.prepare(sql)
+        return {
+          reader: statement.columnNames.length > 0,
+          all: (parameters) => statement.all(...parameters),
+          run: (parameters) => statement.run(...parameters),
+          iterate: (parameters) => statement.iterate(...parameters),
+        }
+      },
+    },
+  }),
+})
+const config = { cwd: process.argv[2], adapter: createKyselyAdapter(db, 'sqlite') }
+const linted = await createZenlev({ ...config, plugins: [lintPlugin()] })
+await assert.rejects(() => linted.migrate.apply(), /requires the optional dependency oxc-parser/)
+await linted.close()
+const zenlev = await createZenlev(config)
+assert.equal((await zenlev.migrate.status())[0]?.status, 'pending')
+assert.equal((await zenlev.migrate.apply()).status, 'ok')
+assert.equal((await zenlev.migrate.status())[0]?.status, 'applied')
+await assert.rejects(() => zenlev.db.push(), /requires the optional dependency @zenstackhq.language/)
+await zenlev.close()
+await db.destroy()
+`,
+  )
+  await Bun.write(
+    resolve(optionalConsumer, 'schema.zmodel'),
+    'datasource db { provider = "sqlite" }\n',
+  )
+  const bundled = resolve(temporary, 'bundled')
+  await mkdir(bundled)
+  const outfile = resolve(bundled, 'production.js')
+  await run(
+    [process.execPath, 'build', 'production.ts', '--target=bun', '--outfile=' + outfile],
+    optionalConsumer,
+  )
+  // Without node_modules, Bun would download the missing packages.
+  await run([process.execPath, '--no-install', outfile, optionalConsumer], bundled)
+  await rm(resolve(optionalConsumer, 'schema.zmodel'))
+
+  await run(
+    [
+      process.execPath,
+      'add',
+      '--ignore-scripts',
+      '--omit=peer',
+      'oxc-parser@' + manifest.devDependencies['oxc-parser'],
+    ],
+    optionalConsumer,
+  )
   await Bun.write(
     resolve(optionalConsumer, 'lint-consumer.ts'),
     `import assert from 'node:assert/strict'

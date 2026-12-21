@@ -1,5 +1,3 @@
-import { isDataModel } from '@zenstackhq/language/ast'
-import { getAllFields } from '@zenstackhq/language/utils'
 import { createLintRunner, lintIdentity } from '../lint/runner'
 import { template } from '../lint/rules/inflection'
 import {
@@ -13,6 +11,7 @@ import { record, selected, text } from '../lint/rules/shared'
 import type { LintConfig, LintNode } from '../lint/types'
 import type { WriteDiagnostic } from '../plugins'
 import { constraint as defaultConstraint } from '../schema/diff/sql'
+import { getAllFields, isDataModel } from '../schema/language'
 import type { SchemaTable } from '../schema/model'
 import { attr, literal, loadResolvedZModel, mapped } from '../schema/model'
 import type { Dialect } from '../types'

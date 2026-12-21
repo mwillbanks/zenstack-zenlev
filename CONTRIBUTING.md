@@ -24,7 +24,7 @@ bun run pack:check
 
 Use fresh SQLite fixtures, isolated temporary directories, and Bun mocks for external interfaces. Close fixtures and restore mocks in teardown. Control time and asynchronous completion with fixed clocks and deferred promises. The static timing gate checks unit tests and their helpers.
 
-Run `bun run verify:coverage` with `ZENLEV_TEST_POSTGRES_URL` and `ZENLEV_TEST_MYSQL_URL` set to dedicated test databases. The suite owns fixture tables and the default `zenlev` ledger namespace in those databases. The coverage gate checks 95% per file for lines and functions and checks that LCOV includes shipped runtime sources.
+Run `bun run verify:coverage` with `ZENLEV_TEST_POSTGRES_URL` and `ZENLEV_TEST_MYSQL_URL` set to dedicated test databases. The suite owns fixture tables and the default `zenlev` ledger namespace in those databases. Append `?allowPublicKeyRetrieval=true` to a MySQL URL that connects to a local server without TLS. The coverage gate checks 95% per file for lines and functions and checks that LCOV includes shipped runtime sources.
 
 Install documentation dependencies with `bun install --cwd website --frozen-lockfile`. Run `typecheck`, `lint`, `build`, and `verify:build` from `website`.
 

@@ -28,6 +28,8 @@ bun run zenlev --help
 
 [Getting started](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/quick-start) covers installation and project setup. Use a regular dependency instead of `-d` when Zenlev runs in production.
 
+Applying migrations needs only Zenlev and Kysely. Lint, ZModel schemas, telemetry, and styled terminal output use [optional packages](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/quick-start#optional-packages) that you install when you need them.
+
 ### Linting
 
 Check configured rules offline. Fail CI on warnings as well as errors.

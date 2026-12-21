@@ -3,7 +3,7 @@
   "version": "0.6.0",
   "description": "Database engineering toolkit for ZenStack V3: linting, testing, TypeScript migrations, Agent Skills and dynamic models. Lint and migrate with standalone Kysely.",
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "license": "MIT",
   "author": "Mike Willbanks",
   "repository": {
@@ -63,17 +63,16 @@
     "prepack": "bun run build"
   },
   "dependencies": {
-    "@mwillbanks/tuil": "^1.0.3",
-    "@mwillbanks/tuil-cell": "^1.0.3",
     "@paralleldrive/cuid2": "^3.3.0",
-    "oxc-parser": "^0.162.0",
     "pluralize": "^8.0.0",
-    "typebox": "^1.4.9"
+    "typebox": "^1.4.10"
   },
   "peerDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@mwillbanks/tuil": "^1.0.3",
+    "@mwillbanks/tuil-cell": "^1.0.3",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
     "@opentelemetry/resources": "^3.1.0",
     "@opentelemetry/sdk-trace": "^3.1.0",
     "@zenstackhq/language": "^3.10.0",
@@ -83,10 +82,32 @@
     "dt-sql-parser": "^4.6.0",
     "kysely": "^0.29.0",
     "libpg-query": "^18.2.5",
+    "oxc-parser": "^0.163.0",
     "sqlite3-parser": "^0.7.0"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
+      "optional": true
+    },
+    "@mwillbanks/tuil": {
+      "optional": true
+    },
+    "@mwillbanks/tuil-cell": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "@opentelemetry/exporter-trace-otlp-http": {
+      "optional": true
+    },
+    "@opentelemetry/resources": {
+      "optional": true
+    },
+    "@opentelemetry/sdk-trace": {
+      "optional": true
+    },
+    "@zenstackhq/language": {
       "optional": true
     },
     "@zenstackhq/orm": {
@@ -104,19 +125,24 @@
     "libpg-query": {
       "optional": true
     },
+    "oxc-parser": {
+      "optional": true
+    },
     "sqlite3-parser": {
       "optional": true
     }
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite": "^0.6.4",
+    "@mwillbanks/tuil": "^1.0.3",
+    "@mwillbanks/tuil-cell": "^1.0.3",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
-    "@opentelemetry/resources": "^3.1.2",
-    "@opentelemetry/sdk-trace": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@tanstack/intent": "^0.5.7",
-    "@testcontainers/postgresql": "^12.2.2",
-    "@types/bun": "^1.4.5",
+    "@testcontainers/postgresql": "^12.2.3",
+    "@types/bun": "^1.5.0",
     "@types/pg": "^8.23.1",
     "@types/pluralize": "^0.0.33",
     "@zenstackhq/language": "^3.10.5",
@@ -125,16 +151,17 @@
     "@zenstackhq/schema": "^3.10.5",
     "@zenstackhq/sdk": "^3.10.5",
     "dt-sql-parser": "^4.6.1",
-    "kysely": "^0.29.9",
+    "kysely": "^0.29.10",
     "libpg-query": "^18.3.0",
     "mysql-memory-server": "^1.18.0",
-    "mysql2": "^3.26.6",
-    "oxlint": "^1.97.0",
+    "mysql2": "^3.27.0",
+    "oxc-parser": "^0.163.0",
+    "oxlint": "^1.99.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
-    "release-please": "^17.12.0",
+    "release-please": "^17.13.1",
     "sqlite3-parser": "^0.7.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "packageExtensions": {
     "@google-automations/git-file-utils@^3.2.0": {

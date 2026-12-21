@@ -4,6 +4,7 @@ import type { SchemaDef } from '@zenstackhq/orm/schema'
 import { Kysely, type DatabaseConnection, type Dialect as KyselyDialect, type Driver } from 'kysely'
 import type { Dialect, Environment } from '../types'
 import { canAccess } from './definition'
+import { missingDependency } from '../optional'
 import { compileDynamicSchema } from './schema'
 import type {
   DynamicActor,
@@ -340,7 +341,9 @@ export function createDynamicRuntime(options: RuntimeOptions) {
           )
         }
         dialects.add(configured.dialect)
-        const { ZenStackClient } = await import('@zenstackhq/orm')
+        const { ZenStackClient } = await import('@zenstackhq/orm').catch(
+          missingDependency('@zenstackhq/orm', 'Querying dynamic models'),
+        )
         const client = new ZenStackClient(schema, {
           ...configured,
           dialect: requestDialect(configured.dialect, requests, options),
