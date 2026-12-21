@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 ### Changed
 
 - Run migrations in production without lint, terminal, ZModel, or telemetry packages. `oxc-parser`, `@zenstackhq/language`, `@mwillbanks/tuil`, `@mwillbanks/tuil-cell`, and the `@opentelemetry/*` packages are now optional peers that load on first use. Package managers no longer install them for you: add `oxc-parser` to lint migrations or application source or to use `lintPlugin()`, `@zenstackhq/language` to read a ZModel schema, and the OpenTelemetry packages to enable telemetry. A feature whose package is missing stops with an error that names it. A missing SQL parser is still a coverage warning. Terminal output is plain text without Tuil.

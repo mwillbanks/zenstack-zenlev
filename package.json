@@ -1,6 +1,6 @@
 {
   "name": "@mwillbanks/zenstack-zenlev",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Database engineering toolkit for ZenStack V3: linting, testing, TypeScript migrations, Agent Skills and dynamic models. Lint and migrate with standalone Kysely.",
   "type": "module",
   "packageManager": "bun@1.5.0",
