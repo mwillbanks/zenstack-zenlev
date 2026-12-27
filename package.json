@@ -82,7 +82,7 @@
     "dt-sql-parser": "^4.6.0",
     "kysely": "^0.29.0",
     "libpg-query": "^18.2.5",
-    "oxc-parser": "^0.163.0",
+    "oxc-parser": "^0.164.0",
     "sqlite3-parser": "^0.7.0"
   },
   "peerDependenciesMeta": {
@@ -155,7 +155,7 @@
     "libpg-query": "^18.3.0",
     "mysql-memory-server": "^1.18.0",
     "mysql2": "^3.27.0",
-    "oxc-parser": "^0.163.0",
+    "oxc-parser": "^0.164.0",
     "oxlint": "^1.99.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
