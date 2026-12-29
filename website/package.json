@@ -13,34 +13,34 @@
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
-    "@tanstack/react-router": "^1.171.0",
-    "@tanstack/react-start": "^1.170.1",
-    "@tanstack/start-static-server-functions": "^1.167.45",
-    "fumadocs-core": "^17.0.3",
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-start": "^1.170.3",
+    "@tanstack/start-static-server-functions": "^1.167.47",
+    "fumadocs-core": "^17.0.5",
     "fumadocs-mdx": "^16.1.6",
-    "fumadocs-ui": "^17.0.3",
-    "lucide-react": "^1.94.0",
+    "fumadocs-ui": "^17.0.5",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "seroval": "^1.9.5",
-    "shiki": "^4.7.0",
-    "zbsearch": "^4.0.4"
+    "shiki": "^4.8.2",
+    "zbsearch": "^4.0.6"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/router-generator": "^1.169.1",
+    "@tanstack/router-generator": "^1.169.3",
     "@types/bun": "^1.5.0",
     "@types/mdx": "^2.0.14",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "nitro": "^3.0.261221-rc",
+    "@vitejs/plugin-react": "^6.4.0",
+    "nitro": "^3.0.26122300",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   }
 }
