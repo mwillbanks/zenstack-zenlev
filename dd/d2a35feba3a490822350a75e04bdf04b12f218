@@ -1,0 +1,65 @@
+website/content/docs/reference/rules/statement-budget.mdx
+  s_81b84a639c3dad::t_4c4a62315c4a3a 1-40
+website/content/docs/reference/rules/index-concurrency.mdx
+  s_81b84a639c3dad::t_4c4a62315c4a3a 1-19,24-39
+  s_81b84a639c3dad::t_60eb0c143f879f 20-23
+src/lint/source/sql.ts
+  s_81b84a639c3dad::t_2125ebf43a51ee 21-25,32-35,44-46,64,70
+website/src/lib/rule-directory.ts
+  s_81b84a639c3dad::t_f01e333cf7b6ae 8
+website/content/docs/reference/rules/lock-budget.mdx
+  s_81b84a639c3dad::t_4c4a62315c4a3a 1-40
+src/lint/postgresql/operations.ts
+  s_81b84a639c3dad::t_6959e7194b8dcc 150-163
+src/lint/operations/replay.ts
+  s_81b84a639c3dad::t_d186af740d1bdf 17,147,170,175-177
+  s_81b84a639c3dad::t_6959e7194b8dcc 35-42,149-150,171-174
+test/lint/rules/registry.test.ts
+  s_81b84a639c3dad::t_6959e7194b8dcc 137-143
+  s_81b84a639c3dad::t_45dbcf2b795e07 144
+src/lint/rules/index-safety.ts
+  s_81b84a639c3dad::t_6959e7194b8dcc 10-15,25-31,33-38,45-46,49-59
+  s_81b84a639c3dad::t_443cf8e65181be 1-9,16-24,32,39-44,47-48,60-70
+website/scripts/verify-build.ts
+  s_81b84a639c3dad::t_f01e333cf7b6ae 101
+test/lint/rules/index-safety.test.ts
+  s_81b84a639c3dad::t_9c8093d5479b56 1-20,22-28,33-35,39-42,72-77,90-91,95-96,100-105,108,110-114,119-125,132-137,142-150,155,170,179-183
+  s_81b84a639c3dad::t_6959e7194b8dcc 21,29-32,36-38,43-71,78-89,92-94,97-99,106-107,109,115-118,126-131,138-141,151-154,156-169,171-178
+src/lint/rules/definitions.ts
+  s_81b84a639c3dad::t_45dbcf2b795e07 104-107,109-113,117-119,363-365,370-374,377,380-382,387-388,393
+  s_81b84a639c3dad::t_6959e7194b8dcc 114-116,366-369,375-376,378-379,383-386,389-392
+  s_81b84a639c3dad::t_d186af740d1bdf 108
+website/content/docs/reference/rules/transaction-scope.mdx
+  s_81b84a639c3dad::t_4c4a62315c4a3a 1-40
+scripts/pack-check.ts
+  s_81b84a639c3dad::t_f72047ce5b01a8 139,148-152,163-164,169,171-179,182-183,213-217,876
+  s_81b84a639c3dad::t_a84a7d4269832f 105-127,129-138,140-147,153,155,161-162,165-166,170,180-181,189-192,204-206,210-212,218-219,235-240,706,851
+  s_81b84a639c3dad::t_4655742796812c 128,154,156-160,167-168,184-188,193-203,207-209,220-234
+test/integration/lint/migration-safety.test.ts
+  s_81b84a639c3dad::t_07507f5639542c 27
+  s_81b84a639c3dad::t_7c861bcf5e1811 1-26,28-107
+website/content/docs/reference/rules/meta.json
+  s_81b84a639c3dad::t_f01e333cf7b6ae 23-26
+src/conventions/catalog.ts
+  s_81b84a639c3dad::t_45dbcf2b795e07 61-68
+test/conventions/editor.test.ts
+  s_81b84a639c3dad::t_f01e333cf7b6ae 105-132
+src/lint/rules.ts
+  s_81b84a639c3dad::t_45dbcf2b795e07 1,23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ddd2a35feba3a490822350a75e04bdf04b12f218",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
