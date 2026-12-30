@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { baselineDigest, parseManifest } from '../src/conventions/manifest'
+import { invalidSql, matrixLint, matrixSql, safetyIds } from '../test/fixtures/lint-safety'
 import { createEditor, editPolicy, editorOutput } from '../website/src/components/conventions/state'
 
 const root = resolve(import.meta.dir, '..')
@@ -130,6 +131,17 @@ const findings = await inspect({}, {
 })
 assert.deepEqual(findings.map(f => f.ruleId).sort(), ['zenlev/postgres/index-concurrency', 'zenlev/postgres/lock-budget', 'zenlev/postgres/statement-budget'])
 assert(findings.every(f => f.source.path === '<db push>' && f.source.line === 1 && f.severity === 'warn'))
+if (config.lint.sql.includes('changes.sql')) {
+  const statements = await Promise.all(config.lint.sql.map(path => Bun.file(path).text()))
+  const planned = await inspect({}, { command: 'db push', statements, affected: [] }, {
+    adapter: { dialect: 'postgresql', root: {} },
+    config: { cwd: import.meta.dir, lint: { ...config.lint, catalog: { dialect: 'postgresql', read: () => ({ nodes: [], gaps: [] }) } } }
+  })
+  const keys = rows => rows.map(d => d.ruleId + ':' + d.severity).sort()
+  const gaps = result.coverage.gaps.map(gap => ({ ...gap, severity: 'warn' }))
+  assert.deepEqual(keys(planned), keys([...result.diagnostics, ...gaps]))
+  assert(!JSON.stringify(planned).includes('private_safety_literal'))
+}
 console.log(JSON.stringify(result))
 `,
   )
@@ -169,6 +181,7 @@ console.log(JSON.stringify(result))
         ],
         [index, 1, [...indexWarnings, qualification], true],
         [index, 0, [...indexWarnings, qualification, ...indexWarnings, qualification], false, true],
+        [matrixSql, 1, safetyIds],
         ['', 2, []],
         [
           'BEGIN; CREATE INDEX CONCURRENTLY ix ON items (id); COMMIT',
@@ -179,11 +192,21 @@ console.log(JSON.stringify(result))
       ] as const)
     : ([[index, 0, []]] as const)
   for (const [sql, code, expected, strict, migrations] of cases) {
-    await Bun.write(resolve(cwd, 'safety.sql'), sql)
+    const matrix = sql === matrixSql
+    if (matrix) {
+      await Bun.write(resolve(cwd, 'changes.sql'), sql)
+      await Bun.write(resolve(cwd, 'invalid.sql'), invalidSql)
+    } else await Bun.write(resolve(cwd, 'safety.sql'), sql)
     config.lint.migrations = migrations === true
     await Bun.write(
       resolve(cwd, 'safety.json'),
-      JSON.stringify(code === 2 ? { lint: { presets: ['missing-preset'] } } : config),
+      JSON.stringify(
+        code === 2
+          ? { lint: { presets: ['missing-preset'] } }
+          : matrix
+            ? { lint: matrixLint }
+            : config,
+      ),
     )
     const api =
       code === 2
@@ -191,7 +214,10 @@ console.log(JSON.stringify(result))
         : await run([process.execPath, 'safety.mjs', ...(strict ? ['strict'] : [])], cwd)
     assert(!api.includes(secret))
     const result = JSON.parse(api)
-    if (result)
+    if (matrix) {
+      const ids = result.diagnostics.map((d: { ruleId: string }) => d.ruleId)
+      assert.deepEqual([...new Set(ids)].sort(), safetyIds)
+    } else if (result)
       assert.deepEqual(
         result.diagnostics
           .map((d: { ruleId: string; severity: string }) => d.ruleId + ':' + d.severity)

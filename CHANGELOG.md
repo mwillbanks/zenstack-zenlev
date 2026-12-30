@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0) and
 
 ## [Unreleased]
 
+### Added
+
+- Opt into `migration-safety` to catch unsafe migration operations before deployment. Configure individual risks as warnings or write-blocking errors and review coverage gaps when evidence is incomplete.
+
 ## [0.7.0] - 2026-12-21
 
 ### Changed

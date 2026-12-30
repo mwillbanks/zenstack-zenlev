@@ -31,6 +31,8 @@ The recommended preset enables allowed types, direct Kysely checks and raw SQL c
 
 ## Opt-in rules
 
+The directory shows `recommended` defaults. Use `presets: ['recommended', 'migration-safety']` for [migration checks](./guides/linting#migration-safety). Filter by SQL or PostgreSQL to find applicable rules. Grouped rules accept `variants` with individual `off`, `warn` or `error` levels. Omitted variants inherit the rule level. A disabled rule stays off.
+
 Formats include `PascalCase`, `camelCase`, `snake_case`, `kebab-case`, and `UPPER_SNAKE_CASE`. Identifier limits use PostgreSQL UTF-8 bytes and MySQL character counts.
 
 ## Naming templates
