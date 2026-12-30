@@ -1,0 +1,27 @@
+website/content/docs/guides/conventions.mdx
+  s_81b84a639c3dad::t_b78556591b8ba0 14
+test/conventions/editor.test.ts
+  s_81b84a639c3dad::t_8cd403b765e036 120-125
+  s_81b84a639c3dad::t_b78556591b8ba0 5,119,126-129
+  s_81b84a639c3dad::t_5c45a7e9b1d7a4 130-131
+website/src/components/conventions/editor.tsx
+  s_81b84a639c3dad::t_b78556591b8ba0 25,282-283,481-483,489,543-552,624-625,636-641
+website/src/components/conventions/state.ts
+  s_81b84a639c3dad::t_b78556591b8ba0 184-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b464e3789612875cabc59f907d78fa1502891b57",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
