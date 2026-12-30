@@ -1,0 +1,32 @@
+test/conventions/editor.test.ts
+  s_81b84a639c3dad::t_45271605bc7b0c 108
+  s_81b84a639c3dad::t_3362cbff6e0b03 12,106-107,109-115
+  s_81b84a639c3dad::t_fa013b615b36bb 116-117
+website/scripts/verify-build.ts
+  s_81b84a639c3dad::t_3362cbff6e0b03 103
+website/content/docs/guides/conventions.mdx
+  s_81b84a639c3dad::t_01e8c6a50c0cb9 14
+website/src/components/conventions/editor.tsx
+  s_81b84a639c3dad::t_6def7a7bfe5b74 319-320
+  s_81b84a639c3dad::t_3362cbff6e0b03 29,297-301,317,603-624
+  s_81b84a639c3dad::t_01e8c6a50c0cb9 318,321-322,600,627,634
+website/src/components/conventions/state.ts
+  s_81b84a639c3dad::t_45271605bc7b0c 185
+  s_81b84a639c3dad::t_3362cbff6e0b03 184,186-187,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5bdf7965511d03dc09ef3e61ce613d82f44d09d4",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
