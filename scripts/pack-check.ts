@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { baselineDigest, parseManifest } from '../src/conventions/manifest'
+import { invalidSql, matrixLint, matrixSql, safetyIds } from '../test/fixtures/lint-safety'
 import { createEditor, editPolicy, editorOutput } from '../website/src/components/conventions/state'
 
 const root = resolve(import.meta.dir, '..')
@@ -100,6 +101,179 @@ for (const name of Object.keys(manifest.peerDependencies)) {
   if (!name.startsWith('@zenstackhq/')) continue
   const { version } = await Bun.file(resolve(root, 'node_modules', name, 'package.json')).json()
   zenStackVersions[name] = version
+}
+
+async function checkMigrationSafety(cwd: string, parser: boolean) {
+  await Bun.write(
+    resolve(cwd, 'safety.mjs'),
+    `import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { lintPlugin, lintProject } from '@mwillbanks/zenstack-zenlev'
+const config = await Bun.file('safety.json').json()
+const options = process.argv[2] ? { maxWarnings: 0 } : {}
+const result = await lintProject(config, options)
+assert.deepEqual(await Promise.all([lintProject(config, options), lintProject(config, options)]), [result, result])
+let inspect
+await lintPlugin().setup({ onBeforeWrite(fn) { inspect = fn } })
+const statement = 'CREATE INDEX ix ON items (id)'
+const fingerprint = createHash('sha256').update(statement).digest('hex')
+const anchor = { kind: 'index', origin: 'sql', name: 'ix', table: 'items', action: 'create', source: { fingerprint, path: 'generated', line: 9, column: 1 } }
+const operation = {
+  anchor, order: [0,0,0,0,0,0], provenance: 'generated', continuity: 'new',
+  fact: { kind: 'index', action: 'create', concurrent: false, relation: [{ name: 'items' }], guarded: false, cascade: false, targets: 1 }
+}
+const findings = await inspect({}, {
+  command: 'db push', statements: [statement], affected: [],
+  evidence: [{ nodes: [anchor], gaps: [], operations: [operation], statementFingerprint: fingerprint }],
+}, {
+  adapter: { dialect: 'postgresql', root: {} },
+  config: { cwd: import.meta.dir, lint: { ...config.lint, catalog: { dialect: 'postgresql', read: () => ({ nodes: [], gaps: [] }) } } }
+})
+assert.deepEqual(findings.map(f => f.ruleId).sort(), ['zenlev/postgres/index-concurrency', 'zenlev/postgres/lock-budget', 'zenlev/postgres/statement-budget'])
+assert(findings.every(f => f.source.path === '<db push>' && f.source.line === 1 && f.severity === 'warn'))
+if (config.lint.sql.includes('changes.sql')) {
+  const statements = await Promise.all(config.lint.sql.map(path => Bun.file(path).text()))
+  const planned = await inspect({}, { command: 'db push', statements, affected: [] }, {
+    adapter: { dialect: 'postgresql', root: {} },
+    config: { cwd: import.meta.dir, lint: { ...config.lint, catalog: { dialect: 'postgresql', read: () => ({ nodes: [], gaps: [] }) } } }
+  })
+  const keys = rows => rows.map(d => d.ruleId + ':' + d.severity).sort()
+  const gaps = result.coverage.gaps.map(gap => ({ ...gap, severity: 'warn' }))
+  assert.deepEqual(keys(planned), keys([...result.diagnostics, ...gaps]))
+  assert(!JSON.stringify(planned).includes('private_safety_literal'))
+}
+console.log(JSON.stringify(result))
+`,
+  )
+  const secret = 'private_safety_literal'
+  const index = 'CREATE INDEX ix ON items (id)'
+  const config = {
+    migrationsDir: 'safety-migrations',
+    lint: {
+      dialect: 'postgresql',
+      presets: ['migration-safety'],
+      zmodel: false,
+      migrations: false,
+      sql: ['safety.sql'],
+    },
+  }
+  if (parser)
+    await Bun.write(
+      resolve(cwd, 'safety-migrations/aaaa_index.ts'),
+      "throw new Error('private_safety_literal'); export async function up(ctx) { await ctx.db.schema.createIndex('ix').on('items').column('id').execute() }",
+    )
+  const qualification = 'zenlev/sql/authored-qualification:warn'
+  const statement = 'zenlev/postgres/statement-budget:warn'
+  const budgets = ['zenlev/postgres/lock-budget:warn', statement]
+  const indexWarnings = ['zenlev/postgres/index-concurrency:warn', ...budgets]
+  const cases = parser
+    ? ([
+        ['', 0, []],
+        [
+          "SET lock_timeout = '1s'; SET statement_timeout = '3s'; ALTER TABLE items ADD COLUMN note text",
+          0,
+          [qualification],
+        ],
+        [
+          "SET lock_timeout = '1s'; ALTER TABLE items ADD COLUMN note text",
+          0,
+          [statement, qualification],
+        ],
+        [index, 1, [...indexWarnings, qualification], true],
+        [index, 0, [...indexWarnings, qualification, ...indexWarnings, qualification], false, true],
+        [matrixSql, 1, safetyIds],
+        ['', 2, []],
+        [
+          'BEGIN; CREATE INDEX CONCURRENTLY ix ON items (id); COMMIT',
+          1,
+          [...budgets, 'zenlev/postgres/transaction-scope:error', qualification],
+        ],
+        ["SELECT '" + secret + "' FROM", 1, ['zenlev/sql/invalid-syntax:error']],
+      ] as const)
+    : ([[index, 0, []]] as const)
+  for (const [sql, code, expected, strict, migrations] of cases) {
+    const matrix = sql === matrixSql
+    if (matrix) {
+      await Bun.write(resolve(cwd, 'changes.sql'), sql)
+      await Bun.write(resolve(cwd, 'invalid.sql'), invalidSql)
+    } else await Bun.write(resolve(cwd, 'safety.sql'), sql)
+    config.lint.migrations = migrations === true
+    await Bun.write(
+      resolve(cwd, 'safety.json'),
+      JSON.stringify(
+        code === 2
+          ? { lint: { presets: ['missing-preset'] } }
+          : matrix
+            ? { lint: matrixLint }
+            : config,
+      ),
+    )
+    const api =
+      code === 2
+        ? 'null'
+        : await run([process.execPath, 'safety.mjs', ...(strict ? ['strict'] : [])], cwd)
+    assert(!api.includes(secret))
+    const result = JSON.parse(api)
+    if (matrix) {
+      const ids = result.diagnostics.map((d: { ruleId: string }) => d.ruleId)
+      assert.deepEqual([...new Set(ids)].sort(), safetyIds)
+    } else if (result)
+      assert.deepEqual(
+        result.diagnostics
+          .map((d: { ruleId: string; severity: string }) => d.ruleId + ':' + d.severity)
+          .sort(),
+        [...expected].sort(),
+      )
+    if (!parser || sql.includes(secret)) assert(result.coverage.gaps.length)
+    for (const alias of ['zenlev', 'zenstack-zenlev']) {
+      for (const json of [true, false]) {
+        const child = Bun.spawn(
+          [
+            process.execPath,
+            'run',
+            '--silent',
+            alias,
+            'lint',
+            '--config',
+            'safety.json',
+            ...(strict ? ['--max-warnings', '0'] : []),
+            ...(json ? ['--json'] : []),
+          ],
+          { cwd, stdout: 'pipe', stderr: 'pipe' },
+        )
+        const [stdout, stderr, exit] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ])
+        assert(!(stdout + stderr).includes(secret))
+        assert.equal(exit, code, alias + ': ' + stdout + stderr)
+        if (code === 2) {
+          assert((stdout + stderr).includes('missing-preset'))
+          if (json) assert.equal(JSON.parse(stdout).status, 'error')
+        } else if (json)
+          assert.deepEqual(JSON.parse(stdout), { status: code ? 'error' : 'ok', result })
+        else {
+          for (const { source, severity, ruleId, message } of result.diagnostics)
+            assert(
+              stdout.includes(
+                [
+                  [source.path, source.line, source.column].join(':'),
+                  severity,
+                  ruleId,
+                  message,
+                ].join(' · '),
+              ),
+            )
+          assert(
+            stdout.includes(
+              'Database lint · ' + result.status + ' · ' + result.diagnostics.length + ' findings',
+            ),
+          )
+        }
+      }
+    }
+  }
 }
 
 async function run(command: string[], cwd: string, expectFailure = false): Promise<string> {
@@ -567,6 +741,7 @@ try {
 
   await run([process.execPath, 'consumer.ts'], consumer)
   await run([process.execPath, 'lint-consumer.ts'], consumer)
+  await checkMigrationSafety(consumer, true)
   await run([process.execPath, 'conventions-consumer.ts'], consumer)
 
   for (const alias of ['zenlev', 'zenstack-zenlev']) {
@@ -711,6 +886,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
 `,
   )
   await run([process.execPath, 'lint-consumer.ts'], optionalConsumer)
+  await checkMigrationSafety(optionalConsumer, false)
   await copyFile(resolve(consumer, 'lint.sql'), resolve(optionalConsumer, 'lint.sql'))
   for (const [dialect, parser] of Object.entries(sqlParsers)) {
     await Bun.write(
@@ -735,6 +911,7 @@ for (const dialect of ['sqlite', 'postgresql', 'mysql'] as const) {
     const report = JSON.parse(output).result
     assert.equal(report.status, 'ok')
     assert.equal(report.coverage.gaps.length, 1)
+    assert.throws(() => Bun.resolveSync(parser, optionalConsumer))
     assert(report.coverage.gaps[0].message.includes(parser))
   }
 

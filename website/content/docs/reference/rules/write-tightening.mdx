@@ -1,0 +1,36 @@
+---
+title: 'Write tightening'
+description: 'Identify newly enforced restrictions on application writes.'
+---
+
+NOT VALID postpones checking old rows, not enforcement on future writes. NOT ENFORCED does not impose a new writer restriction. Configure scan severity independently.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/constraints/write-tightening': ['warn', { variants: { nullability: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.nullability`, `variants.check`, `variants.foreignKey`, `variants.unique`, `variants.timing` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+Validate an already enforced constraint without introducing another writer restriction.
+
+```sql
+ALTER TABLE orders VALIDATE CONSTRAINT orders_customer;
+```

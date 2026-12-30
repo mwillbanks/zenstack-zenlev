@@ -69,7 +69,7 @@ function columnType(argument: Node | undefined, context: BuilderContext): string
 function alteredType(argument: Node | undefined, context: BuilderContext): string | undefined {
   const node = unwrap(argument)
   const literal = staticString(node)
-  if (literal !== undefined) return literal
+  if (literal !== undefined) return literal.split(/\s+using\s+/i)[0]
   if (context.dialect !== 'postgresql') return
   const fragment = staticSql(node, context.isSql)
   if (fragment === undefined) return
@@ -84,7 +84,8 @@ function alterColumn(call: CallExpression, context: BuilderContext): void {
     return
   }
   const values: { -readonly [K in keyof LintNode]?: LintNode[K] } = {}
-  for (const modifier of modifierCalls(call.arguments[1], context.gap)) {
+  const modifiers = modifierCalls(call.arguments[1], context.gap)
+  for (const modifier of modifiers) {
     const method = methodOf(modifier)
     if (method === 'setDataType') {
       const type = alteredType(modifier.arguments[0], context)
@@ -100,8 +101,21 @@ function alterColumn(call: CallExpression, context: BuilderContext): void {
     } else if (method === 'dropDefault') values.default = undefined
     else context.gap(modifier, 'Kysely column modifier is outside static analysis: ' + method)
   }
-  if (Object.keys(values).length)
-    emit(context, 'column', name, { ...values, action: 'alter', partial: true })
+  if (Object.keys(values).length) {
+    const column = emit(context, 'column', name, { ...values, action: 'alter', partial: true })
+    if (modifiers.length === 1) {
+      const modifier = modifiers[0]!
+      const method = methodOf(modifier)
+      const hasUsing =
+        method === 'setDataType' &&
+        /\s+using\s+/i.test(
+          staticString(unwrap(modifier.arguments[0])) ??
+            staticSql(unwrap(modifier.arguments[0]), context.isSql) ??
+            '',
+        )
+      context.columnMethods.set(column, hasUsing ? 'setDataTypeUsing' : method)
+    }
+  }
 }
 
 function addColumn(call: CallExpression, context: BuilderContext): void {
@@ -131,6 +145,23 @@ function addColumn(call: CallExpression, context: BuilderContext): void {
     const method = methodOf(modifier)
     if (method === 'primaryKey') constraint(context, 'primary-key', undefined, [name])
     else if (method === 'notNull') Object.assign(column, { nullable: false })
+    else if (
+      context.dialect === 'postgresql' &&
+      (method === 'generatedAlwaysAsIdentity' || method === 'generatedByDefaultAsIdentity')
+    ) {
+      context.columnMethods.set(column, 'identity')
+      Object.assign(column, { sequential: true, nullable: false })
+    } else if (
+      context.dialect === 'postgresql' &&
+      method === 'generatedAlwaysAs' &&
+      expression(modifier.arguments[0], context) !== undefined
+    ) {
+      context.columnMethods.set(column, 'virtual')
+      Object.assign(column, { generated: true })
+    } else if (method === 'stored' && context.columnMethods.get(column) === 'virtual')
+      context.columnMethods.set(column, 'stored')
+    else if (method === 'check' && expression(modifier.arguments[0], context) !== undefined)
+      constraint(context, 'check', undefined, [name])
     else if (method === 'unique') {
       inlineUnique = true
       constraint(context, 'unique', undefined, [name])
@@ -168,7 +199,7 @@ function addColumn(call: CallExpression, context: BuilderContext): void {
 export function readTable(calls: readonly CallExpression[], initial: BuilderContext): void {
   const table = initial.nodes.find((node) => node.kind === 'table')!
   Object.assign(table, { checksKnown: true })
-  const context: BuilderContext = {
+  const base: BuilderContext = {
     ...initial,
     gap(node, message) {
       Object.assign(table, { checksKnown: false, partial: true })
@@ -176,9 +207,21 @@ export function readTable(calls: readonly CallExpression[], initial: BuilderCont
     },
   }
   for (const call of calls) {
+    const context = {
+      ...base,
+      source: base.location(call.callee.type === 'MemberExpression' ? call.callee.property : call),
+    }
     const method = methodOf(call)
     if (['ifNotExists', 'ifExists', 'temporary'].includes(method)) continue
-    if (method === 'renameColumn' || method === 'renameConstraint') {
+    if (method === 'renameTo') {
+      const name = staticString(call.arguments[0])
+      if (name) Object.assign(table, { previousName: table.name, name })
+      else context.gap(call, 'Dynamic Kysely rename cannot be analyzed.')
+    } else if (method === 'dropColumn') {
+      const name = staticString(call.arguments[0])
+      if (name) emit(context, 'column', name, { action: 'drop' })
+      else context.gap(call, 'Dynamic Kysely column drop cannot be analyzed.')
+    } else if (method === 'renameColumn' || method === 'renameConstraint') {
       const from = staticString(call.arguments[0])
       const to = staticString(call.arguments[1])
       if (!from || !to) context.gap(call, 'Dynamic Kysely rename cannot be analyzed.')
@@ -237,6 +280,7 @@ export function readTable(calls: readonly CallExpression[], initial: BuilderCont
       else context.gap(call, 'Dynamic Kysely check constraint cannot be analyzed.')
     } else context.gap(call, 'Kysely schema modifier is outside static analysis: ' + method)
   }
+  const context = base
   const primary = context.nodes.find((node) => node.kind === 'primary-key')
   for (const column of context.nodes.filter((node) => node.kind === 'column')) {
     if (!primary?.columns?.includes(column.name)) continue

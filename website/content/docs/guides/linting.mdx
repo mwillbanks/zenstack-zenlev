@@ -57,6 +57,40 @@ export default defineConfig({
 
 This rule permits cleanup drops while rejecting new routines. Use `presets: []` to start with an explicit rule set. The built-in `naming`, `objects`, and `access` presets provide opt-in policy groups.
 
+## Migration safety
+
+Keep the recommended checks and add migration checks explicitly. Merge this example into your configuration. Set `targetVersion` to the deployed PostgreSQL version.
+
+```json
+{
+  "lint": {
+    "dialect": "postgresql",
+    "targetVersion": "16",
+    "presets": ["recommended", "migration-safety"],
+    "rules": {
+      "zenlev/postgres/lock-budget": "error",
+      "zenlev/postgres/statement-budget": "off",
+      "zenlev/objects/operation-policy": [
+        "warn",
+        { "variants": { "dropTable": "error", "addColumn": "off" } }
+      ]
+    }
+  }
+}
+```
+
+This policy requires a lock timeout but opts out of the independent statement timeout check. A lock timeout limits waiting for locks, not total statement duration. Set each budget before the affected statement. Use a local setting only inside a transaction.
+
+The operation policy rejects table drops, skips column additions and warns on other covered operations. Unspecified variants inherit the parent level. Setting the parent to `off` disables all variants. Remove `migration-safety` and its explicit overrides to return to recommended checks alone.
+
+Run either `zenlev lint --json --max-warnings 0` or `zenstack-zenlev lint --json --max-warnings 0`. From the package root API, call `await lintProject(config, { maxWarnings: 0 })`. Compare `result.diagnostics` and `result.coverage.gaps`. The offline warning budget does not turn warnings into write vetoes. Register `lintPlugin()` to stop writes on errors.
+
+For example, a generated rollback can select an earlier migration’s `down` handler. If it drops a table, the policy above blocks apply before that handler runs. Keep the table until readers migrate, then review the removal separately. For large tables, add a nullable column, backfill in batches and validate before enforcing non-null values.
+
+Static Kysely schema chains such as `createTable` and `alterTable` expose supported operations without executing handlers. Dynamic SQL, unresolved wrappers, unknown transaction scope or an unknown server version can leave coverage gaps. Review missing evidence manually. A live catalog cannot reconstruct statement order.
+
+Migration source requires `oxc-parser`. Aligned generated operations need no SQL parser. Install the matching dialect peer for SQL text. Missing SQL parsers produce coverage warnings, not proof of safety. SQLite also attempts to parse each stored table definition and continues PRAGMA checks without that peer.
+
 ## Check application queries
 
 Set `lint.source` to application TypeScript and JavaScript globs relative to the effective project directory. Application scanning is opt-in. The recommended preset enables three query rules for selected files.
@@ -204,7 +238,7 @@ The existing lock path can initialize Zenlev's internal ledger before a lint rej
 
 ### Leave lint out of a production runtime
 
-`lintPlugin()` parses each migration again before apply, so a runtime that registers it needs `oxc-parser` and usually the SQL parser for its dialect. When CI already lints every migration, use a production configuration without the plugin and leave those packages out of the deployment.
+`lintPlugin()` parses each migration again before apply, so a runtime that registers it needs `oxc-parser` for migration source. When CI already lints every migration, use a production configuration without the plugin and leave those packages out of the deployment.
 
 ```ts
 import { defineConfig } from '@mwillbanks/zenstack-zenlev'

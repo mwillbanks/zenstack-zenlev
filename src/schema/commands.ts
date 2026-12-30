@@ -264,11 +264,15 @@ export async function push(context: CommandContext, options: PushOptions): Promi
     for (const operation of changes.operations) {
       if (operation.table) affected.add(operation.table)
     }
+    const evidence: import('../lint/types').LintInput[] = []
+    for (const operation of changes.operations)
+      evidence.push(...readStatementEvidence(operation, evidence.length))
     const diagnostics = await context.plugins.beforeWrite(
       {
         command: 'db push',
+        transactional: adapter.transactionalDdl,
         statements: statements.map(({ sql }) => sql),
-        evidence: changes.operations.flatMap(readStatementEvidence),
+        evidence,
         desired: current.target,
         affected: [...affected],
         ...(context.plugins.hasBeforeWrite && context.config.lint?.zmodel !== false

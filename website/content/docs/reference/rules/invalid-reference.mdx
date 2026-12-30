@@ -1,0 +1,33 @@
+---
+title: 'Invalid reference'
+description: 'Select only columns exported by a closed common table expression.'
+---
+
+Zenlev checks direct PostgreSQL SQL projections against a single local source. A query requesting `y` from a CTE exporting only `x` fails. External relations, joins and unknown star expansions leave coverage gaps.
+
+The opt-in `migration-safety` preset sets this rule to `error`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/sql/invalid-reference': 'error',
+    },
+  },
+})
+```
+
+## Parameters
+
+Set the severity to `off`, `warn` or `error`. This rule has no additional options.
+
+## Example
+
+```sql
+WITH totals(x) AS (SELECT 1) SELECT x FROM totals;
+```

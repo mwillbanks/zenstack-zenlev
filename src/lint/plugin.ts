@@ -16,10 +16,16 @@ async function plannedInputs(
     const inputs: LintInput[] = []
     for (const { migration, direction } of plan.handlers) {
       inputs.push(
-        await readMigrationLintInputs(migration.filePath, adapter.dialect, [direction], {
-          hash: migration.hash,
-          ...(config.hashing ? { hashing: config.hashing } : {}),
-        }),
+        await readMigrationLintInputs(
+          migration.filePath,
+          adapter.dialect,
+          [direction],
+          {
+            hash: migration.hash,
+            ...(config.hashing ? { hashing: config.hashing } : {}),
+          },
+          plan.transactional,
+        ),
       )
     }
     return inputs
@@ -35,10 +41,23 @@ async function plannedInputs(
       fingerprint: createHash('sha256').update(statement).digest('hex'),
     }
     const evidence = plan.evidence?.[index]
+    if (
+      plan.evidence &&
+      (evidence?.statementFingerprint !== source.fingerprint ||
+        evidence?.operations?.some(
+          ({ anchor }) => anchor.source.fingerprint !== source.fingerprint,
+        ))
+    )
+      throw new Error('Generated write evidence does not match the final SQL plan')
     inputs.push(
       evidence
         ? {
             ...evidence,
+            operations:
+              evidence.operations?.map((operation) => ({
+                ...operation,
+                anchor: { ...operation.anchor, source },
+              })) ?? [],
             nodes: evidence.nodes.map((node) => ({ ...node, source })),
             gaps: evidence.gaps.map((gap) => ({ ...gap, source })),
           }
@@ -103,7 +122,26 @@ export function lintPlugin() {
         const nodes = inputs.flatMap((input) => input.nodes)
         const gaps = inputs.flatMap((input) => input.gaps)
         const capabilities = inputs.flatMap((input) => input.capabilities ?? [])
-        if (!nodes.length && !gaps.length) return
+        const operations = inputs.flatMap((input, index) =>
+          (input.operations ?? []).map((operation, ordinal) => {
+            const [, direction, batch, statement, child, target] = operation.order
+            const previous = inputs[index - 1]
+            const join = previous && !ordinal && operation.continuity === 'new'
+            const interrupted =
+              previous &&
+              (previous.interrupted || !previous.operations?.length || previous.gaps.length > 0)
+            return {
+              ...operation,
+              order: [index, direction, batch, statement, child, target] as const,
+              continuity: !join
+                ? operation.continuity
+                : interrupted || !plan.transactional
+                  ? ('unknown' as const)
+                  : ('same' as const),
+            }
+          }),
+        )
+        if (!nodes.length && !gaps.length && !operations.length) return
         const catalog = nodes.length
           ? await readLintCatalog(adapter, lint, config.store).catch((): LintInput => ({
               nodes: [],
@@ -113,8 +151,13 @@ export function lintPlugin() {
         const result = await run([
           {
             nodes: resolveWriteNamespaces(nodes, catalog.defaultSchema),
+            operations,
+            dialect: adapter.dialect,
+            ...(plan.transactional !== undefined ? { transactional: plan.transactional } : {}),
+            ...(lint.targetVersion ? { targetVersion: lint.targetVersion } : {}),
             gaps: [...gaps, ...catalog.gaps],
             capabilities: [...capabilities, ...(catalog.capabilities ?? [])],
+            defaultSchema: catalog.defaultSchema,
             context: catalog.nodes,
             ...(plan.command === 'db push' && plan.registryNames
               ? { includeRule: (id: string) => !isAllocatedNamingRule(id) }

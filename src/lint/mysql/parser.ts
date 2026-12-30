@@ -7,9 +7,12 @@ export async function mysqlStatements(text: string): Promise<StatementRange[]> {
   )
   const parser = new MySQL()
   const errors = parser.validate(text)
-  if (errors.length) throw new Error(errors.map((error) => error.message).join('\n'))
+  if (errors.length) return [{ start: 0, end: 0, rejected: 'unsupported' }]
+  // ANTLR reports inclusive Unicode scalar indices rather than JavaScript offsets.
+  const offsets = [0]
+  for (const character of text) offsets.push(offsets.at(-1)! + character.length)
   return (parser.splitSQLByStatement(text) ?? []).map((slice) => ({
-    start: slice.startIndex,
-    end: slice.endIndex + 1,
+    start: offsets[slice.startIndex]!,
+    end: offsets[slice.endIndex + 1]!,
   }))
 }

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { schemaOperations } from '../../lint/source/kysely/context'
 import type { LintInput, LintNode } from '../../lint/types'
 import { identity } from '../../identity'
 import type { SchemaOperation, SqlStatement } from '../diff'
@@ -12,11 +14,59 @@ import { constraint, defaultValue, foreignName, indexName, renderType } from './
 const evidence = new WeakMap<SqlStatement, LintInput>()
 
 /** Keep internal analysis out of the public change-set representation. */
-export function readStatementEvidence(operation: SchemaOperation): readonly LintInput[] {
-  return operation.up.map((statement) => {
+export function readStatementEvidence(
+  operation: SchemaOperation,
+  offset = 0,
+): readonly LintInput[] {
+  return operation.up.map((statement, index) => {
     const input = evidence.get(statement)
     if (!input) throw new Error('Missing generated statement evidence: ' + operation.id)
-    return input
+    const fingerprint = createHash('sha256').update(statement.sql).digest('hex')
+    if (fingerprint !== input.statementFingerprint)
+      throw new Error('Generated write evidence does not match the final SQL plan')
+    const source = {
+      path: '<db push>',
+      line: offset + index + 1,
+      column: 1,
+      fingerprint,
+    }
+    // A constraint drop can include a synthetic backing index for legacy
+    // catalog rules. It does not execute a second DROP INDEX statement.
+    const authored = input.nodes.filter(
+      (node) =>
+        !(
+          node.kind === 'index' &&
+          node.action === 'drop' &&
+          input.nodes.some(
+            (other) =>
+              other.kind === 'unique' && other.name === node.name && other.dialect === 'postgresql',
+          )
+        ),
+    )
+    const operations = schemaOperations(authored, source, 'generated', {
+      guarded: false,
+      cascade: false,
+      subtype: operation.kind,
+      columnMethods: new Map(
+        authored
+          .filter(
+            (node) =>
+              operation.kind === 'add-column' &&
+              node.kind === 'column' &&
+              node.dialect === 'postgresql' &&
+              node.sequential,
+          )
+          .map((node) => [node, 'identity']),
+      ),
+      ...(operation.kind === 'add-column'
+        ? {
+            additions: new Set(
+              input.nodes.filter((node) => node.kind === 'column').map((node) => node.name),
+            ),
+          }
+        : {}),
+    })
+    return { ...input, operations }
   })
 }
 
@@ -25,6 +75,7 @@ export function recordStatementEvidence(
   nodes: readonly LintNode[],
 ): SqlStatement {
   evidence.set(statement, {
+    statementFingerprint: createHash('sha256').update(statement.sql).digest('hex'),
     nodes,
     gaps: [],
     capabilities: ['sql-objects', 'sql-columns', 'sql-constraints'],

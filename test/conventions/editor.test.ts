@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { simulatePriorCatalog } from './historical'
 import {
   acceptUpgrade,
+  canEnableMigrationSafety,
   createEditor,
   editPolicy,
   editorOutput,
@@ -9,6 +10,7 @@ import {
   inheritedSetting,
   initialOption,
   inputOption,
+  isMigrationSafetyRule,
   matchesRule,
   move,
   replaceOptionItem,
@@ -100,6 +102,65 @@ test('round trips edited rule controls and manual review without dropping hidden
   const changed = editPolicy(imported, { rules: { ...imported.policy.rules, [rls]: warning } })
   expect(importPolicy(editorOutput(changed)!.json).policy.rules[rls]).toEqual(warning)
   expect(rules[rls]).toEqual(['off', { noBroad: true }])
+})
+
+test('migration safety category and search include every preset rule even when disabled', () => {
+  const ids = Object.keys(conventionCatalog.rules)
+  const expected = Object.keys(conventionCatalog.presets['migration-safety']?.rules ?? {}).sort()
+  expect(expected).toHaveLength(26)
+  expect(ids.filter(isMigrationSafetyRule).sort()).toEqual(expected)
+  const { policy } = createEditor()
+  for (const query of ['migration safety', 'migration-safety'])
+    expect(ids.filter((id) => matchesRule(policy, id, { query, filter: 'all' })).sort()).toEqual(
+      expected,
+    )
+})
+
+test('the migration safety preset requires PostgreSQL even in mixed projects', () => {
+  for (const [dialects, expected] of [
+    [['mysql'], false],
+    [['sqlite'], false],
+    [['mysql', 'sqlite'], false],
+    [['postgresql'], true],
+    [['mysql', 'postgresql'], true],
+    [['sqlite', 'postgresql'], true],
+    [['mysql', 'sqlite', 'postgresql'], true],
+  ] as const) {
+    const state = editPolicy(createEditor(), { dialects })
+    expect(editorOutput(state)).toBeDefined()
+    expect(canEnableMigrationSafety(state.policy)).toBe(expected)
+    const enabled = editPolicy(state, { presets: ['recommended', 'migration-safety'] })
+    expect(Boolean(editorOutput(enabled))).toBe(expected)
+    if (!expected) expect(enabled.error).toContain('requires PostgreSQL')
+  }
+})
+
+test('round trips nested migration variants and restores inherited severity', () => {
+  const id = 'zenlev/postgres/index-concurrency'
+  const state = editPolicy(createEditor(), {
+    dialects: ['postgresql'],
+    presets: ['recommended', 'migration-safety'],
+  })
+  const inherited = inheritedSetting(state.policy, id)
+  expect(inherited).toBe('warn')
+  const schema = conventionCatalog.rules[id]!.schema[0] as OptionSchema
+  const variants = schema.properties!.variants!
+  const { create, drop } = variants.properties!
+  const first = setOptionField({}, 'create', inputOption(create!, 'error'))
+  const both = setOptionField(first, 'drop', inputOption(drop!, 'off'))
+  const setting = updateRuleOption(inherited, 'variants', both)
+  const edited = editPolicy(state, { rules: { [id]: setting } })
+  const imported = importPolicy(editorOutput(edited)!.json)
+  expect(imported.policy.rules[id]).toEqual([
+    'warn',
+    { variants: { create: 'error', drop: 'off' } },
+  ])
+  const remaining = setOptionField(both, 'create', inputOption(create!, ''))
+  expect(updateRuleOption(setting, 'variants', remaining)).toEqual([
+    'warn',
+    { variants: { drop: 'off' } },
+  ])
+  expect(updateRuleOption(setting, 'variants', undefined)).toBe('warn')
 })
 
 test('preserves override precedence and standalone inheritance', () => {

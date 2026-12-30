@@ -82,6 +82,37 @@ test('checks the final transformed apply plan and warns when catalog evidence is
   }
 })
 
+test('passes the selected nontransactional plan on a transactional adapter', async () => {
+  await migration(
+    'aaaa',
+    'items',
+    "await ctx.db.schema.createTable('items').addColumn('id','text').execute()",
+  )
+  const wrappers: (boolean | undefined)[] = []
+  const adapter = createKyselyAdapter(db, 'sqlite')
+  expect(adapter.transactionalDdl).toBe(true)
+  const zenlev = await createZenlev({
+    cwd,
+    adapter,
+    plugins: [
+      definePlugin({
+        name: 'observe-wrapper',
+        setup(api) {
+          api.onBeforeWrite((_context, plan) => {
+            wrappers.push(plan.transactional)
+          })
+        },
+      }),
+    ],
+  })
+  try {
+    expect((await zenlev.migrate.apply({ noTransaction: true })).status).toBe('ok')
+    expect(wrappers).toEqual([false])
+  } finally {
+    await zenlev.close()
+  }
+})
+
 test('warns on opaque writes without reading the catalog', async () => {
   await migration('aaaa', 'opaque', 'await Promise.resolve()')
   const catalogRead = mock(() => ({ nodes: [], gaps: [] }))
@@ -394,7 +425,19 @@ test('schema push supplies ordered facts and anchors diagnostics to generated st
     setup(api) {
       api.onBeforeWrite((_context, plan) => {
         if (plan.command !== 'db push') return
+        expect(plan.transactional).toBe(true)
         expect(plan.evidence).toHaveLength(plan.statements.length)
+        expect(plan.evidence?.[0]?.operations?.[0]).toMatchObject({
+          provenance: 'generated',
+          fact: { kind: 'table', action: 'create', guarded: false },
+          anchor: {
+            source: {
+              path: '<db push>',
+              line: 1,
+              fingerprint: createHash('sha256').update(plan.statements[0]!).digest('hex'),
+            },
+          },
+        })
         expect(plan.evidence?.every((input) => input.nodes.length && !input.gaps.length)).toBe(true)
         seen.push({ statements: plan.statements, count: plan.evidence!.length })
       })
@@ -507,6 +550,13 @@ test('lint hook validates optional evidence and supports SQL-only snapshots', as
   await expect(inspect!({} as never, { ...plan, evidence: [] }, project)).rejects.toThrow(
     'does not match',
   )
+  for (const evidence of [
+    Object.assign([], { length: 1 }),
+    [{ nodes: [], gaps: [], operations: [], statementFingerprint: 'wrong' }],
+  ])
+    await expect(inspect!({} as never, { ...plan, evidence }, project)).rejects.toThrow(
+      'does not match',
+    )
   expect(await inspect!({} as never, plan, project)).toContainEqual(
     expect.objectContaining({ ruleId: 'zenlev/naming/table-case', severity: 'error' }),
   )
@@ -537,8 +587,13 @@ test.each(['sqlite', 'mysql'] as const)(
         command: 'db push',
         statements,
         evidence: [
-          { nodes: [], gaps: [] },
           {
+            nodes: [],
+            gaps: [],
+            statementFingerprint: createHash('sha256').update(statements[0]!).digest('hex'),
+          },
+          {
+            statementFingerprint: createHash('sha256').update(statements[1]!).digest('hex'),
             nodes: [],
             gaps: [
               {

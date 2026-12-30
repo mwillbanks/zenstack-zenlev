@@ -1,0 +1,32 @@
+---
+title: 'Column type preferences'
+description: 'Review column types with padding, range, length or time zone implications.'
+---
+
+Review column types with padding, range, length or time zone implications. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks migration SQL, static builders and generated plans with matching evidence.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/columns/type-preference': ['warn', { variants: { fixedChar: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Set `fixedChar`, `integer`, `smallint`, `boundedText`, `timestamp` under `variants` to `off`, `warn` or `error`. Omitted variants inherit the level. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+CREATE TABLE app.item (code char(4), note varchar(20), seen timestamp);
+```
+
+Use text for unrestricted values and timestamptz for instants. Keep bounded or padded types when the domain requires them. Review integer and smallint capacity against bigint.

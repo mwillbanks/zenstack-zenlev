@@ -1,0 +1,32 @@
+---
+title: 'Authored table qualification'
+description: 'Require explicit schema names for authored table references.'
+---
+
+Require explicit schema names for authored table references. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks authored migration SQL and static builders. It skips generated plans.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/sql/authored-qualification': ['warn', { variants: { tableReference: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Set `tableReference` under `variants` to `off`, `warn` or `error`. Omitted variants inherit the level. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+SELECT * FROM item;
+```
+
+Write `SELECT * FROM app.item` to pin the table. A resolved default schema does not prove qualification. A quoted dot belongs to one component.

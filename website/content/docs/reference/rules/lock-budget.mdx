@@ -1,0 +1,40 @@
+---
+title: 'Lock wait budget'
+description: 'Check for a positive PostgreSQL lock timeout before lock-taking statements.'
+---
+
+A short `lock_timeout` bounds each lock wait. A statement timeout alone does not provide a separate lock budget. A missing authored setting does not prove that the database allows unlimited waits.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/lock-budget': 'warn',
+    },
+  },
+})
+```
+
+## Parameters
+
+No rule-specific options. Zero disables the timeout. `RESET` restores a default. Zenlev cannot verify a positive budget from `RESET`, even when the default is positive.
+
+## Example
+
+Without the first setting, the column change lacks an explicit lock budget. Set both budgets before requesting the lock. `SET LOCAL` expires at transaction end.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
+ALTER TABLE orders ADD COLUMN tracking_code text;
+COMMIT;
+```

@@ -18,6 +18,8 @@ export default defineConfig({
 })
 ```
 
+For migration checks, add `presets: ['recommended', 'migration-safety']` under `lint`. Review [parser requirements and safe rollout examples](./guides/linting#migration-safety) before enforcing errors.
+
 ## Run the check
 
 ```sh

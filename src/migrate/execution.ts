@@ -220,10 +220,16 @@ export async function apply(
     }
     const diagnostics = [
       ...pinned,
-      ...(await plugins.beforeWrite(registry?.writePlan ?? { command: 'migrate apply', handlers }, {
-        config: context.config,
-        adapter,
-      })),
+      ...(await plugins.beforeWrite(
+        {
+          ...(registry?.writePlan ?? { command: 'migrate apply', handlers }),
+          transactional: plan.transactional,
+        },
+        {
+          config: context.config,
+          adapter,
+        },
+      )),
     ]
     const findings = diagnostics.length ? { diagnostics } : {}
     if (diagnostics.some(({ severity }) => severity === 'error'))

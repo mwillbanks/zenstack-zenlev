@@ -1,0 +1,36 @@
+---
+title: 'Transaction balance'
+description: 'Detect nested or unfinished PostgreSQL transactions.'
+---
+
+A second `BEGIN` does not add depth. An ordinary `COMMIT` or `ROLLBACK` closes the explicit block. `AND CHAIN` immediately starts another transaction. Zenlev points to the nested opener or the opener still active at end of input. An engine wrapper alone does not require a closing statement. Use a savepoint for partial recovery.
+
+Zenlev checks recognized PostgreSQL statements in SQL and migration or generated plans with equivalent evidence.
+The `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    rules: {
+      'zenlev/postgres/transaction-balance': ['warn', { variants: { nested: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+`variants.nested` and `variants.unfinished`: choose `warn`, `error` or `off`. Omitted variants inherit the rule severity. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+BEGIN;
+SAVEPOINT retry;
+ROLLBACK TO retry;
+COMMIT;
+```

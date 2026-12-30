@@ -1,0 +1,32 @@
+---
+title: 'PostgreSQL identity generation'
+description: 'Review sequence-backed serial declarations.'
+---
+
+Review sequence-backed serial declarations. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks PostgreSQL migration SQL, static builders and generated plans with matching evidence.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/postgres/identity-generation': ['warn', { variants: { serial: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Set `serial` under `variants` to `off`, `warn` or `error`. Omitted variants inherit the level. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+CREATE TABLE app.item (id serial PRIMARY KEY, batch bigserial);
+```
+
+On PostgreSQL 10 or later, preserve the column width. Use `integer GENERATED ALWAYS AS IDENTITY` for `serial`, `bigint GENERATED ALWAYS AS IDENTITY` for `bigserial` and `smallint GENERATED ALWAYS AS IDENTITY` for `smallserial`. Identity does not enforce uniqueness. Unknown and earlier versions receive no identity recommendation.

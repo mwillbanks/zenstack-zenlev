@@ -1,0 +1,37 @@
+---
+title: 'Unique build'
+description: 'Check unique and primary key builds on existing tables.'
+---
+
+Attachment needs a unique default-order B-tree on the same nonpartitioned table without a predicate or expression. Primary keys may require a separate null check.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/unique-build': ['warn', { variants: { unique: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.unique`, `variants.primary` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+On an ordinary heap, build outside a transaction and then attach the eligible index. Attachment still takes a lock.
+
+```sql
+CREATE UNIQUE INDEX CONCURRENTLY orders_ref ON orders (ref);
+ALTER TABLE orders ADD CONSTRAINT orders_ref UNIQUE USING INDEX orders_ref;
+```

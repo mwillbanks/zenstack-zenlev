@@ -52,9 +52,14 @@ export interface PlannedMigrationHandler {
 }
 
 export type WritePlan =
-  | { readonly command: 'migrate apply'; readonly handlers: readonly PlannedMigrationHandler[] }
+  | {
+      readonly command: 'migrate apply'
+      readonly handlers: readonly PlannedMigrationHandler[]
+      readonly transactional?: boolean
+    }
   | {
       readonly command: 'db push'
+      readonly transactional?: boolean
       readonly statements: readonly string[]
       /** Ordered structured facts for each generated forward statement. */
       readonly evidence?: readonly LintInput[]

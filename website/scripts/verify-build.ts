@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { conventionCatalog } from '../../src/conventions/catalog'
+import { RuleOptions } from '../src/components/conventions/options'
 import { FilePreview } from '../src/components/file-preview'
 import { createEditor, editPolicy, editorOutput } from '../src/components/conventions/state'
 import { ruleDirectory, families } from '../src/lib/rule-directory'
@@ -98,7 +100,8 @@ for (const marker of [
 const builder = readFileSync(join(root, 'tools', 'conventions', 'index.html'), 'utf8')
 for (const label of [
   'Rule categories',
-  'Row-level security',
+  'Migration safety',
+  'PostgreSQL',
   'Manual review',
   'Scoped overrides',
   'Preview standards',
@@ -280,6 +283,28 @@ for (const slug of ['linting', 'testing', 'migrations', 'agent-skills', 'dynamic
   )
     throw new Error('Missing Quick Start navigation: ' + route)
 }
+const lintGuide = readFileSync(join(root, 'docs/guides/linting/index.html'), 'utf8')
+let guidance = ''
+new HTMLRewriter()
+  .on('main', {
+    text(chunk) {
+      guidance += chunk.text
+    },
+  })
+  .transform(lintGuide)
+for (const phrase of [
+  'migration-safety',
+  'dropTable',
+  'statement-budget',
+  'backfill in batches',
+  'unknown transaction scope',
+  'Aligned generated operations need no SQL parser',
+  'Missing SQL parsers produce coverage warnings',
+]) {
+  if (!guidance.includes(phrase)) throw new Error('Missing lint guidance: ' + phrase)
+}
+if (guidance.includes('usually the SQL parser for its dialect'))
+  throw new Error('Obsolete migration parser guidance')
 const lintIndex = readFileSync(join(root, 'docs/reference/lint-rules/index.html'), 'utf8')
 const listing =
   lintIndex.match(
@@ -287,6 +312,8 @@ const listing =
   )?.[1] ?? ''
 if (
   !listing.includes('<table') ||
+  ruleDirectory.length !== Object.keys(conventionCatalog.rules).length ||
+  new Set(ruleDirectory.map((rule) => rule.slug)).size !== ruleDirectory.length ||
   new Set(ruleDirectory.map((rule) => rule.slug)).size !==
     pages.filter((page) => page.route.startsWith('/docs/reference/rules/')).length
 )
@@ -295,9 +322,28 @@ for (const rule of ruleDirectory) {
   const path = 'docs/reference/rules/' + rule.slug
   const markup = readFileSync(join(root, path, 'index.html'), 'utf8')
   const nav = markup.split('</aside>')[0]!
+  const row = listing.split('<tr>').find((item) => item.includes('>' + rule.id + '</a>'))
+  const description = renderToStaticMarkup(createElement('td', null, rule.description))
+  if (!row?.includes(description) || !row.includes('data-level="' + rule.level + '"'))
+    throw new Error('Incorrect lint metadata: ' + rule.id)
+  const schema = conventionCatalog.rules[rule.id]?.schema[0] as {
+    properties?: { variants?: { properties?: Record<string, unknown> } }
+  }
+  const variants = Object.keys(schema?.properties?.variants?.properties ?? {})
+  if (variants.length) {
+    const controls = renderToStaticMarkup(
+      createElement(RuleOptions, { id: rule.id, inherited: rule.level, change: () => {} }),
+    )
+    for (const variant of variants) {
+      const documented =
+        markup.includes('>' + variant + '<') || markup.includes('>variants.' + variant + '<')
+      if (!controls.includes('>' + variant + '<select') || !documented)
+        throw new Error('Missing variant control or documentation: ' + rule.id + ':' + variant)
+    }
+  }
   if (
-    !listing.includes('href="' + base + path + '"') ||
-    !listing.includes(rule.id) ||
+    listing.split('href="' + base + path + '"').length !== 2 ||
+    !listing.includes('>' + rule.id + '</a>') ||
     !nav.includes('>' + rule.category + '<') ||
     !nav.includes('>All rules<')
   )

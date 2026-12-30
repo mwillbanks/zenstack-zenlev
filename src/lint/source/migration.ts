@@ -1,3 +1,4 @@
+import type { MigrationOperation } from '../operations/types'
 import type { Node } from 'oxc-parser'
 import {
   hashMigrationContent,
@@ -6,7 +7,7 @@ import {
 } from '../../migrate/files'
 import type { LintInput, LintNode, LintGap, LintSource } from '../types'
 import { memberName, readKyselyBuilder, staticString } from './kysely'
-import { isRawSql, staticSql } from './kysely/ast'
+import { chainOf, isRawSql, staticSql } from './kysely/ast'
 import { loadOxc, parseSync, visitorKeys } from './oxc'
 import { parseSqlLintInput } from './sql'
 import { sourceAt } from './tokens'
@@ -34,6 +35,7 @@ export async function readMigrationLintInputs(
   dialect: string | undefined,
   directions: readonly ('up' | 'down')[],
   expected?: { hash: string; hashing?: HashSettings },
+  transactional = false,
 ): Promise<LintInput> {
   const bytes = await readRegularMigrationFile(path)
   const fingerprint = hashMigrationContent(bytes, {
@@ -58,7 +60,13 @@ export async function readMigrationLintInputs(
   const nodes: LintNode[] = []
   const gaps: LintGap[] = []
   const sqlAliases = new Set<string>()
-  const operations: (LintInput | { sql: string; source: LintSource; anchor?: boolean })[] = []
+  const operations: (
+    LintInput | { sql: string; source: LintSource; anchor?: boolean; synthetic?: boolean }
+  )[] = []
+  const executions = new Map<
+    number,
+    { direction: number; continuity: MigrationOperation['continuity'] }
+  >()
   const location = (node: Node) =>
     sourceAt({ path, line: 1, column: 1, fingerprint }, text, node.start, node.end)
   const literalQuery = (sql: string, node: Node) => {
@@ -107,6 +115,7 @@ export async function readMigrationLintInputs(
       if (literal !== undefined) literalQuery(literal, node.quasi)
       else {
         let sql = node.quasi.quasis[0]?.value.cooked ?? ''
+        let synthetic = false
         let dynamic = node.quasi.quasis.some(({ value }) => value.cooked == null)
         for (const [index, expression] of node.quasi.expressions.entries()) {
           visitTemplateImports(expression)
@@ -121,10 +130,11 @@ export async function readMigrationLintInputs(
               expression.type === 'TaggedTemplateExpression')
           )
             dynamic = true
+          if (fragment === undefined) synthetic = true
           sql += (fragment ?? 'NULL') + (node.quasi.quasis[index + 1]?.value.cooked ?? '')
         }
         if (dynamic) gap(node, 'Dynamic SQL structure cannot be analyzed.')
-        else operations.push({ sql, source: location(node), anchor: true })
+        else operations.push({ sql, source: location(node), anchor: true, synthetic })
       }
       return
     }
@@ -149,6 +159,121 @@ export async function readMigrationLintInputs(
       }
     }
     children(node, visit)
+  }
+  // Only direct, sequenced executions can establish state. Keep the legacy
+  // traversal for object linting even when execution cannot be proven.
+  let trailingBoundary = false
+  function handler(name: string, params: readonly Node[], body: Node) {
+    const aliases = new Set(sqlAliases)
+    const clients = new Map<string, string>()
+    function binding(node: Node, path?: string) {
+      if (node.type === 'Identifier') {
+        sqlAliases.delete(node.name)
+        if (path !== undefined) clients.set(node.name, path)
+      } else if (node.type === 'AssignmentPattern') binding(node.left, path)
+      else if (node.type === 'RestElement') binding(node.argument)
+      else if (node.type === 'ArrayPattern') {
+        for (const item of node.elements) if (item) binding(item)
+      } else if (node.type === 'ObjectPattern') {
+        for (const property of node.properties) {
+          if (property.type === 'RestElement') binding(property)
+          else {
+            const key = !property.computed && nameOf(property.key)
+            binding(property.value, path !== undefined && key ? path + '.' + key : undefined)
+          }
+        }
+      }
+    }
+    function clientPath(client: Node): string | undefined {
+      if (client.type === 'Identifier') return clients.get(client.name)
+      if (client.type !== 'MemberExpression' || client.optional) return
+      const parent = clientPath(client.object)
+      const name = memberName(client)
+      if (parent !== undefined && name) return parent + '.' + name
+    }
+    for (const [index, param] of params.entries()) {
+      binding(param, index === 0 ? '' : undefined)
+      visit(param)
+    }
+    const statements = body.type === 'BlockStatement' ? body.body : [body]
+    for (const statement of statements) {
+      if (statement.type === 'VariableDeclaration')
+        for (const { id, init } of statement.declarations)
+          binding(id, statement.kind === 'const' && init ? clientPath(init) : undefined)
+      if (
+        (statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') &&
+        statement.id
+      )
+        sqlAliases.delete(statement.id.name)
+    }
+    let previous = false
+    let interrupted = false
+    const steps = statements.flatMap<Node>((statement) =>
+      statement.type === 'VariableDeclaration' ? statement.declarations : [statement],
+    )
+    for (const statement of steps) {
+      const first = operations.length
+      const before = gaps.length
+      visit(statement)
+      if (
+        statement.type === 'VariableDeclarator' &&
+        statement.id.type === 'Identifier' &&
+        (!statement.init ||
+          statement.init.type === 'Literal' ||
+          (statement.init.type === 'TemplateLiteral' && !statement.init.expressions.length))
+      )
+        continue
+      const expression = statement.type === 'ExpressionStatement' ? statement.expression : statement
+      const result =
+        expression.type === 'ReturnStatement'
+          ? expression.argument
+          : expression.type === 'VariableDeclarator'
+            ? expression.init
+            : expression
+      const call =
+        result?.type === 'AwaitExpression'
+          ? result.argument
+          : expression.type === 'ReturnStatement' || body.type !== 'BlockStatement'
+            ? result
+            : undefined
+      let owned = false
+      if (
+        call?.type === 'CallExpression' &&
+        !call.optional &&
+        call.callee.type === 'MemberExpression' &&
+        !call.callee.optional &&
+        memberName(call.callee) === 'execute'
+      ) {
+        const receiver = call.callee.object
+        const { root } = chainOf(receiver)
+        const sqlReceiver =
+          (receiver.type === 'TaggedTemplateExpression' && isSql(receiver.tag)) ||
+          isRawSql(receiver, isSql)
+        if (root.type === 'MemberExpression' && memberName(root) === 'schema') {
+          const client = clientPath(root.object)
+          owned = client === '.db' || client === '.db.kysely'
+        } else if (sqlReceiver && call.arguments[0])
+          owned = clientPath(call.arguments[0]) === '.db.kysely'
+      }
+      const query = operations[first]
+      if (
+        owned &&
+        first + 1 === operations.length &&
+        query &&
+        !('synthetic' in query && query.synthetic)
+      ) {
+        executions.set(first, {
+          direction: name === 'down' ? 1 : 0,
+          continuity:
+            interrupted || (previous && !transactional) ? 'unknown' : previous ? 'same' : 'new',
+        })
+        previous = true
+        interrupted = gaps.length !== before
+      } else interrupted = true
+      if (statement.type === 'ReturnStatement' || statement.type === 'ThrowStatement') break
+    }
+    trailingBoundary = interrupted || !previous
+    for (const alias of aliases) sqlAliases.add(alias)
   }
   const inspectInitialization = (node: Node): void => {
     if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return
@@ -187,8 +312,7 @@ export async function readMigrationLintInputs(
       const name = statement.id?.name
       if (name && isDirection(name) && statement.body) {
         inspected.add(name)
-        for (const parameter of statement.params) visit(parameter)
-        visit(statement.body)
+        handler(name, statement.params, statement.body)
       }
     } else if (statement.type === 'VariableDeclaration') {
       for (const { id, init } of statement.declarations) {
@@ -196,7 +320,7 @@ export async function readMigrationLintInputs(
         if (id.type === 'Identifier' && isDirection(id.name)) {
           if (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') {
             inspected.add(id.name)
-            visit(init)
+            if (init.body) handler(id.name, init.params, init.body)
           } else gap(init, 'Migration handler implementation cannot be inspected.')
         } else inspectInitialization(init)
       }
@@ -217,13 +341,33 @@ export async function readMigrationLintInputs(
     )
       gap(statement, 'Re-exported migration handlers require manual review.')
   }
-  for (const query of operations) {
+  const ordered: MigrationOperation[] = []
+  function append(input: LintInput, batch: number, source?: LintSource) {
+    const execution = executions.get(batch)
+    if (!execution) return
+    for (const [ordinal, operation] of (input.operations ?? []).entries()) {
+      const [, , , statement, child, target] = operation.order
+      ordered.push({
+        ...operation,
+        anchor: {
+          ...operation.anchor,
+          origin: 'migration',
+          source: source ?? operation.anchor.source,
+        },
+        order: [0, execution.direction, batch, statement, child, target],
+        continuity: ordinal ? operation.continuity : execution.continuity,
+      })
+    }
+  }
+  for (const [batch, query] of operations.entries()) {
     if (!('sql' in query)) {
+      append(query, batch)
       nodes.push(...query.nodes)
       gaps.push(...query.gaps)
       continue
     }
     const input = await parseSqlLintInput(query.sql, dialect, query.source)
+    append(input, batch, query.anchor ? query.source : undefined)
     nodes.push(
       ...input.nodes.map((node) => ({
         ...node,
@@ -234,5 +378,11 @@ export async function readMigrationLintInputs(
     )
     gaps.push(...input.gaps.map((gap) => (query.anchor ? { ...gap, source: query.source } : gap)))
   }
-  return { nodes, gaps, capabilities: ['migration-source'] }
+  return {
+    nodes,
+    gaps,
+    operations: ordered,
+    interrupted: trailingBoundary || !ordered.length || gaps.length > 0,
+    capabilities: ['migration-source'],
+  }
 }

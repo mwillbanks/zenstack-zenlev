@@ -3,6 +3,20 @@ import { parseSqlLintInput } from '../../../src/lint/source'
 import { node, source } from './fixtures'
 
 describe('SQL parser adapters', () => {
+  test('distinguishes unfinished statements from indeterminate grammar without splitting batches', async () => {
+    for (const [sql, reason] of [
+      ['SELECT FROM; SELECT 1', 'syntax'],
+      ['CREATE TABLE t(', 'syntax'],
+      ['SELECT 1,', 'syntax'],
+      ['UNKNOWN GRAMMAR', 'unsupported'],
+      ['SELECT 1 FROM private_marker QUALIFY true', 'unsupported'],
+    ] as const) {
+      const input = await parseSqlLintInput(sql, 'postgresql', source)
+      expect(input.nodes).toEqual([])
+      expect(input.operations?.map((o) => o.fact)).toEqual([{ kind: 'unknown', reason }])
+      expect(JSON.stringify(input)).not.toContain('private_marker')
+    }
+  })
   test.each(['postgresql', 'mysql', 'sqlite'])(
     'reads %s table, keys and checks',
     async (dialect) => {

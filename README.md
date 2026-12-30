@@ -40,6 +40,8 @@ bun run zenlev lint --max-warnings 0
 
 [Check application queries for raw SQL →](https://mwillbanks.github.io/zenstack-zenlev/docs/quick-start/linting)
 
+Add `presets: ['recommended', 'migration-safety']` under `lint` to [check migration operations](https://mwillbanks.github.io/zenstack-zenlev/docs/guides/linting#migration-safety) without replacing recommended checks.
+
 ### Testing
 
 Use your generated ZenStack schema to simulate a missing user without a database.

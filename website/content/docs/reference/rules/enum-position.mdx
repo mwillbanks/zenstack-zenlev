@@ -1,0 +1,32 @@
+---
+title: 'PostgreSQL enum position'
+description: 'Review implicit enum ordering.'
+---
+
+Review implicit enum ordering. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks parsed PostgreSQL SQL.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/postgres/enum-position': 'warn',
+    },
+  },
+}
+```
+
+## Parameters
+
+No options. Set the rule level to `off`, `warn` or `error`.
+
+## Example
+
+```sql
+ALTER TYPE app.phase ADD VALUE 'ready';
+```
+
+Use `ADD VALUE 'ready' AFTER 'waiting'` or `ADD VALUE 'ready' BEFORE 'waiting'` to document ordering. Commit before use when required. Position does not affect visibility.

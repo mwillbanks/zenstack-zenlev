@@ -54,7 +54,9 @@ Application checks run offline without importing application modules or acquirin
 
 ## Enforce policy during writes
 
-Add `lintPlugin()` to the existing `defineConfig({ plugins: [...] })` only when the project wants write enforcement. It needs `oxc-parser` and the dialect's SQL parser at runtime. Install them as regular dependencies if deployment installs omit dev dependencies, or leave the plugin out of the production config when CI lints every migration.
+Add `lintPlugin()` to the existing `defineConfig({ plugins: [...] })` only when the project wants write enforcement. Migration source requires `oxc-parser`. Aligned generated operations need no SQL parser. Install the matching dialect peer for SQL text. Missing SQL parsers produce coverage warnings, not proof of safety. SQLite also attempts to parse each stored table definition and continues PRAGMA checks without that peer.
+
+For migration checks, set `presets: ['recommended', 'migration-safety']` and confirm `lint.targetVersion`. Configure `zenlev/postgres/lock-budget` and `zenlev/postgres/statement-budget` independently. Set `zenlev/objects/operation-policy` to `['warn', { variants: { dropTable: 'error', addColumn: 'off' } }]` to reject table drops. Other variants inherit the rule level. A parent level of `off` disables all variants. Check rollback handlers too. Prefer staged additions and backfills before enforcing constraints. Review unknown transaction or version evidence manually. The offline warning budget does not veto writes; errors do.
 
 The plugin checks the final locked apply or push plan. Errors veto it. Warnings permit writes, so retain the standalone CI warning budget. A veto can leave Zenlev's internal ledger initialized. Follow the project's normal authorization and preview process before running apply or push.
 

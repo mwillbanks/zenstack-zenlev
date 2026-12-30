@@ -152,7 +152,25 @@ async function readOffline(
   }
   const inputs = new Set([...files, ...migrations, ...application])
   for (const { source } of schema.nodes) if (source) inputs.add(source.path)
-  return { batches, files: inputs.size }
+  return {
+    batches: batches.map((batch, input) => ({
+      ...batch,
+      dialect: batch.dialect ?? dialect,
+      ...(config.targetVersion ? { targetVersion: config.targetVersion } : {}),
+      ...(batch.operations
+        ? {
+            operations: batch.operations.map((operation) => {
+              const [, direction, group, statement, child, target] = operation.order
+              return {
+                ...operation,
+                order: [input, direction, group, statement, child, target] as const,
+              }
+            }),
+          }
+        : {}),
+    })),
+    files: inputs.size,
+  }
 }
 
 export async function lintProject(

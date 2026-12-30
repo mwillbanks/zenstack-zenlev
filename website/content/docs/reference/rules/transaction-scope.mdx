@@ -1,0 +1,58 @@
+---
+title: 'PostgreSQL transaction scope'
+description: 'Find concurrent index builds and drops inside PostgreSQL transactions.'
+---
+
+PostgreSQL rejects concurrent index creation and deletion inside a transaction. A new table does not remove this restriction. Unknown transaction scope does not prove a violation.
+
+The opt-in `migration-safety` preset sets this rule to `error`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+Run `VACUUM`, broad `CLUSTER`, concurrent partition detach and concurrent rebuilds outside transactions. Schema, database and system rebuilds also require separate execution. Named heap clustering and ordinary single-index rebuilds can run inside a transaction. Check partitioned targets separately.
+
+## Enum visibility
+
+Before PostgreSQL 12, add labels to existing enums outside a transaction.
+From 12, commit the addition before using the label. PostgreSQL 17 permits immediate use when the same top-level transaction created the enum.
+Explicit positioning changes sort order, not visibility. Zenlev checks explicit casts of new labels.
+
+```sql
+ALTER TYPE app.phase ADD VALUE 'ready' AFTER 'waiting';
+COMMIT;
+SELECT 'ready'::app.phase;
+```
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/transaction-scope': 'error',
+    },
+  },
+})
+```
+
+Run `ALTER SYSTEM SET` and `ALTER SYSTEM RESET` outside transactions, even when the option-change rule is disabled.
+
+`DROP DATABASE` must run outside a transaction. Connect to a different database first: PostgreSQL cannot drop the current database, even without a transaction. Static lint cannot verify which database the session selected.
+
+## Parameters
+
+No rule-specific options. Set the severity to `error`, `warn` or `off`.
+
+## Example
+
+A concurrent build between `BEGIN` and `COMMIT` fails. Commit first and run the build as a separate statement without an outer migration transaction.
+
+```sql
+BEGIN;
+ALTER TABLE orders ADD COLUMN tracking_code text;
+COMMIT;
+
+CREATE INDEX CONCURRENTLY orders_tracking_idx ON orders (tracking_code);
+```

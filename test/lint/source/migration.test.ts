@@ -25,6 +25,48 @@ async function migration(
 }
 
 describe('migration source inspection', () => {
+  test('keeps literal declarators transparent without clearing opaque boundaries', async () => {
+    const path = join(directory, 'migration.ts')
+    await Bun.write(
+      path,
+      `import { sql } from 'kysely'
+      export async function up(ctx) {
+        const first = 1, a = await sql.raw('DROP TABLE a').execute(ctx.db.kysely)
+        let pending
+        const second = 'ok', b = await sql.raw('DROP TABLE b').execute(ctx.db.kysely)
+        const effect = opaque(), third = true, c = await sql.raw('DROP TABLE c').execute(ctx.db.kysely)
+      }`,
+    )
+    const input = await readMigrationLintInputs(path, 'postgresql', ['up'], undefined, true)
+    expect(input.operations?.map((op) => op.continuity)).toEqual(['new', 'same', 'unknown'])
+    expect(input.gaps).toHaveLength(1)
+  })
+
+  test('replays awaited SQL and schema builder initializers in declaration order', async () => {
+    const input = await migration(
+      "import {sql} from 'kysely'; export async function up(ctx) { const first = await sql.raw('DROP TABLE obsolete').execute(ctx.db.kysely), second = await ctx.db.schema.alterTable('items').alterColumn('n', c => c.setDataType('bigint USING n::bigint')).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.operations?.map(({ anchor }) => anchor.name)).toEqual(['obsolete', 'items', 'n'])
+    expect(input.operations?.[2]).toMatchObject({
+      anchor: { type: 'bigint' },
+      fact: { kind: 'column', subtype: 'setDataTypeUsing' },
+    })
+  })
+
+  test('retains the enclosing guard for builder constraints', async () => {
+    const input = await migration(
+      "export async function up(ctx) { const result = await ctx.db.schema.createTable('items').ifNotExists().addColumn('id','integer').addUniqueConstraint('items_id',['id']).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.operations?.find(({ fact }) => fact.kind === 'constraint')?.fact).toMatchObject({
+      guarded: true,
+      name: 'items_id',
+    })
+  })
+
   test('marks builder identifiers quoted only when unquoted spelling would change them', async () => {
     const input = await migration(
       "export async function up(ctx) { await ctx.db.schema.createTable('audit_log').addColumn('event_id','text').addColumn('EventKind','text').addColumn('select me','text').execute(); }",
@@ -1037,11 +1079,11 @@ test('Kysely alterTable columns keep SQL defaults as column evidence', async () 
 
 test('Kysely alterTable operations outside static analysis remain gaps', async () => {
   const input = await migration(
-    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').dropColumn('old').execute(); }",
+    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').unrecognized('old').execute(); }",
     'postgresql',
   )
   expect(input.gaps.map(({ message }) => message)).toEqual([
-    'Kysely schema modifier is outside static analysis: dropColumn',
+    'Kysely schema modifier is outside static analysis: unrecognized',
   ])
 })
 

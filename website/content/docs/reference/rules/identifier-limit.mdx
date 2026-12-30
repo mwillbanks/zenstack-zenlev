@@ -1,0 +1,32 @@
+---
+title: 'Identifier limits'
+description: 'Check decoded identifiers before database truncation.'
+---
+
+Check decoded identifiers before database truncation. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks migration SQL, static builders and generated plans with matching evidence.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/sql/identifier-limit': 'warn',
+    },
+  },
+}
+```
+
+## Parameters
+
+No options. Set the rule level to `off`, `warn` or `error`.
+
+## Example
+
+```sql
+DROP TABLE app.long_name_long_name_long_name_long_name_long_name_long_name_long_name_;
+```
+
+Use `DROP TABLE app.old_item` instead. PostgreSQL normally retains 63 UTF-8 bytes per component. MySQL permits 64 characters for table, column and index names. No SQLite limit is assumed.

@@ -1,0 +1,36 @@
+---
+title: 'Domain validation'
+description: 'Separate new domain compatibility from validation of existing domain values.'
+---
+
+Creating a domain does not scan existing rows. Adding an immediately validated constraint to a domain can affect many tables.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev reads PostgreSQL domain statements from parsed SQL.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/domain-validation': ['warn', { variants: { createConstrained: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.createConstrained`, `variants.addConstraint` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+Stage the new check and schedule validation independently.
+
+```sql
+ALTER DOMAIN price ADD CONSTRAINT positive CHECK (VALUE > 0) NOT VALID;
+```

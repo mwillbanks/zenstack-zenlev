@@ -9,6 +9,10 @@ Yes. Use the <a href={import.meta.env.BASE_URL + 'tools/conventions'}>database c
 
 Use **Preview** to read the rendered `DATABASE.md` enforcement matrix and review checklist. Switch to **Code** for the Markdown source. In **Export**, copy or download each file from its toolbar. The browser processes the manifest locally; it does not run your project code.
 
+## How do I review migration rules?
+
+Select **Migration safety** to review all 26 checks together. The full [migration-safety preset](./guides/linting#migration-safety) requires PostgreSQL in **Project settings**. For MySQL or SQLite alone, configure individual applicable rules. Disabling the preset preserves explicit settings. Expand Options and selectors to set individual variants. Review the exported settings before enforcement.
+
 ## What should I commit?
 
 | File                      | Ownership                                                                            |

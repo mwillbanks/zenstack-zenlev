@@ -41,6 +41,9 @@ export function extractExpressionCalls(
     if (
       previous?.value === ':' ||
       previous?.value === '.' ||
+      (keyword(tokens[index - 2], 'AS') &&
+        keyword(previous, 'NOT') &&
+        keyword(target.token, 'MATERIALIZED')) ||
       ['AS', 'INTO', 'UPDATE', 'TABLE', 'REFERENCES'].some((word) => keyword(previous, word))
     )
       continue
