@@ -1,0 +1,37 @@
+website/content/docs/reference/rules/access-change.mdx
+  s_81b84a639c3dad::t_5b8ff204a4ab75 8
+src/lint/source/migration.ts
+  s_81b84a639c3dad::t_a5840e3c293a9b 218-220,224-225
+  s_81b84a639c3dad::t_669ffb8ec80dda 221-223
+src/lint/source/statement.ts
+  s_81b84a639c3dad::t_a5840e3c293a9b 133-134,137,294
+src/lint/operations/replay.ts
+  s_81b84a639c3dad::t_f914d04e944c78 353-356,367
+test/lint/source/migration.test.ts
+  s_81b84a639c3dad::t_669ffb8ec80dda 35-41
+  s_81b84a639c3dad::t_d4149b87cefb37 28-34,42-44
+test/lint/rules/access-change.test.ts
+  s_81b84a639c3dad::t_eca35c9709e569 250-262
+src/lint/postgresql/access.ts
+  s_81b84a639c3dad::t_7c5b8d3e72c89e 79,81,85-95
+test/lint/rules/maintenance.test.ts
+  s_81b84a639c3dad::t_21a2a20a1db6a9 17-33
+test/lint/source/regressions.test.ts
+  s_81b84a639c3dad::t_436cf2aaf4dee8 6-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "05770add0757c15203cb4c711443d69fcb0bb941",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
