@@ -1,0 +1,36 @@
+test/lint/source/operations.test.ts
+  s_81b84a639c3dad::t_ab87e218b4252e 166-204
+  s_81b84a639c3dad::t_a9251494769a5d 205-221
+src/lint/postgresql/operations.ts
+  s_81b84a639c3dad::t_2f45eb69812868 53,65-70,89,111,215,226
+src/lint/postgresql/operation-policy.ts
+  s_81b84a639c3dad::t_25286b4f52ad19 96-99
+test/lint/operations/selection.test.ts
+  s_81b84a639c3dad::t_1be8bb3bade4c4 5,90-129
+src/lint/runner.ts
+  s_3c114b97090b10::t_2628b092b40d7c 355-372
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dd67d2d55faa0d4dc899fd987d926c1b57e217d9",
+  "prompts": {},
+  "sessions": {
+    "s_3c114b97090b10": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7d5-b9cc-7cd1-bbcc-3eb728594a1b",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
