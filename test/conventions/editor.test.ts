@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { simulatePriorCatalog } from './historical'
 import {
   acceptUpgrade,
+  canEnableMigrationSafety,
   createEditor,
   editPolicy,
   editorOutput,
@@ -113,6 +114,19 @@ test('migration safety category and search include every preset rule even when d
     expect(ids.filter((id) => matchesRule(policy, id, { query, filter: 'all' })).sort()).toEqual(
       expected,
     )
+})
+
+test('the migration safety preset requires PostgreSQL even in mixed projects', () => {
+  for (const dialects of [
+    ['mysql'],
+    ['sqlite'],
+    ['mysql', 'sqlite'],
+    ['mysql', 'postgresql'],
+  ] as const) {
+    const state = editPolicy(createEditor(), { dialects })
+    const enabled = editPolicy(state, { presets: ['recommended', 'migration-safety'] })
+    expect(canEnableMigrationSafety(state.policy)).toBe(Boolean(editorOutput(enabled)))
+  }
 })
 
 test('round trips nested migration variants and restores inherited severity', () => {

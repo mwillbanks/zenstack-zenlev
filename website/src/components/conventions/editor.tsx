@@ -22,6 +22,7 @@ import { Preview } from './preview'
 import {
   acceptUpgrade,
   applicable,
+  canEnableMigrationSafety,
   createEditor,
   editPolicy,
   importPolicy,
@@ -278,6 +279,8 @@ export function ConventionsEditor() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<RuleFilter>('all')
   const { policy } = state
+  const safetyEnabled = policy.presets.includes('migration-safety')
+  const safetyAvailable = canEnableMigrationSafety(policy)
   const update = (changes: Partial<ManifestPolicy>) =>
     setState((current) => editPolicy(current, changes))
   const inherited = (id: string) => inheritedSetting(policy, id)
@@ -475,11 +478,15 @@ export function ConventionsEditor() {
                   </label>
                   <fieldset className="convention-box">
                     <legend>Dialects</legend>
+                    {safetyEnabled && (
+                      <p>Remove the migration-safety preset before removing PostgreSQL.</p>
+                    )}
                     {conventionDialects.map((dialect) => (
                       <label key={dialect}>
                         <input
                           type="checkbox"
                           checked={policy.dialects.includes(dialect)}
+                          disabled={dialect === 'postgresql' && safetyEnabled && safetyAvailable}
                           onChange={(event) =>
                             update({
                               dialects: event.target.checked
@@ -533,7 +540,16 @@ export function ConventionsEditor() {
                         {Object.keys(conventionCatalog.presets)
                           .filter((preset) => !policy.presets.includes(preset))
                           .map((preset) => (
-                            <option key={preset}>{preset}</option>
+                            <option
+                              key={preset}
+                              value={preset}
+                              disabled={preset === 'migration-safety' && !safetyAvailable}
+                            >
+                              {preset}
+                              {preset === 'migration-safety' && !safetyAvailable
+                                ? ' (requires PostgreSQL)'
+                                : ''}
+                            </option>
                           ))}
                       </select>
                     </label>
@@ -605,7 +621,8 @@ export function ConventionsEditor() {
                     <label>
                       <input
                         type="checkbox"
-                        checked={policy.presets.includes('migration-safety')}
+                        checked={safetyEnabled}
+                        disabled={!safetyEnabled && !safetyAvailable}
                         onChange={(event) =>
                           update({
                             presets: event.target.checked
@@ -616,6 +633,12 @@ export function ConventionsEditor() {
                       />
                       Enable the migration-safety preset
                     </label>
+                    {!safetyAvailable && (
+                      <p>
+                        Select PostgreSQL in Project settings to enable the full preset. You can
+                        still configure individual rules for your dialect.
+                      </p>
+                    )}
                     <p>
                       Review migration risks before deployment. Explicit rule settings take
                       precedence and remain in place when you disable the preset.

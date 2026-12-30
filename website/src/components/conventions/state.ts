@@ -181,6 +181,10 @@ export type RuleFilter =
   | 'applicable'
   | 'not-applicable'
 
+export function canEnableMigrationSafety(policy: ManifestPolicy): boolean {
+  return policy.dialects.includes('postgresql')
+}
+
 export function isMigrationSafetyRule(id: string): boolean {
   return Object.hasOwn(conventionCatalog.presets['migration-safety']?.rules ?? {}, id)
 }
