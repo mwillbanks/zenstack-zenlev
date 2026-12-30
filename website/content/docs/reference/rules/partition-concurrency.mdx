@@ -1,0 +1,33 @@
+---
+title: 'Partition concurrency'
+description: 'Review exclusive locking during PostgreSQL partition detach.'
+---
+
+Ordinary detach takes an exclusive lock on the parent. On PostgreSQL 14 or later, check that no default partition or pending detach exists. Use `FINALIZE` to complete an interrupted detach. Run the concurrent form outside a transaction. Catalog nodes `default-partition` and `pending-detach` identify the parent by schema and table.
+
+Zenlev checks recognized PostgreSQL statements in SQL and migration or generated plans with equivalent evidence.
+The `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    rules: {
+      'zenlev/postgres/partition-concurrency': ['warn', { variants: { detach: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+`variants.detach`: choose `warn`, `error` or `off`. Omitted variants inherit the rule severity. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+ALTER TABLE events DETACH PARTITION events_2025 CONCURRENTLY;
+```

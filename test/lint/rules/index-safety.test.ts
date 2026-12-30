@@ -23,7 +23,15 @@ async function inspect(sql: string, batch: Partial<LintBatch> = {}) {
 
 test('composes independently with every existing preset and rejects invalid variants', () => {
   const safety = resolveSettings({ presets: [preset] }).rules
-  expect(Object.keys(safety)).toEqual([scope, concurrency, lock, statement])
+  expect(safety).toMatchObject({
+    [scope]: { severity: 'error' },
+    [concurrency]: { severity: 'warn' },
+    [lock]: { severity: 'warn' },
+    [statement]: { severity: 'warn' },
+    'zenlev/postgres/transaction-balance': { severity: 'warn' },
+    'zenlev/postgres/partition-concurrency': { severity: 'warn' },
+    'zenlev/postgres/maintenance-lock': { severity: 'warn' },
+  })
   for (const name of ['recommended', 'naming', 'objects', 'access']) {
     const legacy = resolveSettings({ presets: [name] }).rules
     for (const presets of [
@@ -119,6 +127,7 @@ test('withholds concurrent syntax for restricted operations and qualifies unknow
 })
 
 test('checks each authored timeout at the operation, including local and rollback boundaries', async () => {
+  const balance = 'zenlev/postgres/transaction-balance'
   const setLock = "SET lock_timeout = '2s';"
   const setStatement = 'SET statement_timeout = 50;'
   const both = setLock + setStatement
@@ -130,13 +139,15 @@ test('checks each authored timeout at the operation, including local and rollbac
     [both + 'SET lock_timeout = 0;', [lock]],
     [both + 'RESET statement_timeout;', [statement]],
     [setStatement + 'SET LOCAL lock_timeout = 1;', [lock]],
-    [setStatement + 'BEGIN; SET LOCAL lock_timeout = 1;', []],
+    [setStatement + 'BEGIN; SET LOCAL lock_timeout = 1;', [balance]],
     [setStatement + 'BEGIN; SET LOCAL lock_timeout = 1; COMMIT;', [lock]],
-    [setLock + 'BEGIN; SAVEPOINT s;' + setStatement + 'ROLLBACK TO s;', [statement]],
+    [setLock + 'BEGIN; SAVEPOINT s;' + setStatement + 'ROLLBACK TO s;', [balance, statement]],
   ] as const) {
     const result = await inspect(prefix + alter, { transactional: false })
     expect(
-      result.diagnostics.map((d) => d.ruleId),
+      result.diagnostics
+        .map((d) => d.ruleId)
+        .filter((id) => [lock, statement, balance].includes(id)),
       prefix,
     ).toEqual([...expected])
   }
@@ -168,14 +179,18 @@ test('static builders and generated evidence share the same checks without execu
       up: [recordStatementEvidence({ sql: build, parameters: [] }, [node])],
     })
     for (const input of [builder, ...generated]) {
-      expect((await run([input])).diagnostics.map((d) => d.ruleId)).toEqual([
-        concurrency,
-        lock,
-        statement,
-      ])
+      expect(
+        (await run([input])).diagnostics
+          .map((d) => d.ruleId)
+          .filter((id) => id.startsWith('zenlev/postgres/')),
+      ).toEqual([concurrency, lock, statement])
       const operations =
         input.operations?.map((o) => ({ ...o, anchor: { ...o.anchor, dialect: 'sqlite' } })) ?? []
-      expect((await run([{ ...input, dialect: 'sqlite', operations }])).diagnostics).toEqual([])
+      expect(
+        (await run([{ ...input, dialect: 'sqlite', operations }])).diagnostics.filter((d) =>
+          d.ruleId.startsWith('zenlev/postgres/'),
+        ),
+      ).toEqual([])
     }
   } finally {
     await rm(directory, { recursive: true, force: true })

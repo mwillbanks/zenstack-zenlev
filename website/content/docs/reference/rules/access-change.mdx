@@ -1,0 +1,36 @@
+---
+title: 'PostgreSQL access changes'
+description: 'Select individual grants, revocations, policy clauses and row security transitions.'
+---
+
+Zenlev checks parsed PostgreSQL migration SQL. Both recommended and migration-safety leave this rule off.
+
+Each grant target or role produces a separate finding. Revoking only delegation rights selects `revokeOption`, not the underlying privilege or membership.
+An `ALTER POLICY` can change roles, visibility and write checks together. Zenlev reports each explicit clause separately.
+Opposing row security transitions do not cancel each other.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/postgres/access-change': ['warn', { variants: { removeForce: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Use `off`, `warn` or `error` for each variant. Missing variants inherit the rule level. Disabling the rule disables every variant.
+
+`grantPrivilege`, `grantMembership`, `revokePrivilege`, `revokeMembership`, `revokeOption`, `createPolicy`, `dropPolicy`, `policyUsing`, `policyCheck`, `policyRoles`, `enableRls`, `disableRls`, `forceRls`, `removeForce`.
+
+## Example
+
+```sql
+ALTER POLICY read_orders ON orders TO app_reader USING (active);
+```
+
+A predicate-only edit does not change the policy roles. Use `postgres/rls` for effective state.

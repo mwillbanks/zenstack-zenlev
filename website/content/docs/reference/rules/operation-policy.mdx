@@ -1,0 +1,42 @@
+---
+title: 'Exact migration operation policies'
+description: 'Restrict individual destructive or compatibility changes without banning unrelated operations on the same objects.'
+---
+
+This rule defaults to `off`, including in `migration-safety`. Use `objects/restricted` for a common action list across object kinds. Use this rule for exact operation pairs. Each explicit target counts separately, even with `IF EXISTS`. A cascade does not imply an explicit drop of every dependent.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    rules: {
+      'zenlev/objects/operation-policy': [
+        'warn',
+        { variants: { dropTable: 'error', addColumn: 'off' } },
+      ],
+    },
+  },
+})
+```
+
+## Parameters
+
+Each variant accepts `off`, `warn` or `error`. Omitted variants inherit the parent severity. Disabling the parent disables every variant.
+
+- Removal: `dropColumn`, `dropDatabase`, `dropDefault`, `dropFunction`, `dropNotNull`, `dropTable`, `dropTrigger`, `dropType`, `dropView`, `dropSchema`, `dropSequence`, `dropDomain`, `dropConstraint`, `dropExpression`, `dropExtension`, `dropIndex`.
+- Compatibility: `renameColumn`, `renameTable`, `truncateCascade`, `renameObject`, `moveSchema`, `alterIdentity`, `setExpression`, `setDefault`, `disableTrigger`, `replicaIdentity`, `replaceView`, `replaceFunction`, `addEnumValue`, `addAttribute`, `addColumn`, `detachInheritance`.
+- Sequence and extension changes: `sequenceStart`, `sequenceRestart`, `sequenceValues`, `extensionUpdate`, `extensionMembership`, `extensionOptions`.
+
+Zenlev checks parsed PostgreSQL SQL and equivalent facts from static Kysely builders, generated plans, SQLite and MySQL. Replacement means authored `OR REPLACE` syntax, not proof of prior existence. A sequence restart differs from changing its start value. Removing an extension member does not drop the extension.
+
+## Example
+
+The example configuration rejects both targets in `DROP TABLE archived, pending CASCADE`. It permits adding a column and creating a table:
+
+```sql
+CREATE TABLE pending (id integer);
+ALTER TABLE pending ADD COLUMN note text;
+```

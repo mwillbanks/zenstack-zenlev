@@ -1,0 +1,37 @@
+---
+title: 'Foreign key removal'
+description: 'Review removal of proven foreign keys before losing referential integrity.'
+---
+
+Zenlev checks the constraint kind on the exact relation. A matching name alone leaves a coverage gap.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/constraints/foreign-key-removal': 'error',
+    },
+  },
+})
+```
+
+## Parameters
+
+No options. Choose `off`, `warn` or `error`.
+
+## Example
+
+Dropping a known CHECK does not remove a foreign key.
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT positive CHECK (amount > 0);
+ALTER TABLE orders DROP CONSTRAINT positive;
+```

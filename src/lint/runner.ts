@@ -15,6 +15,8 @@ import { resolveIndexDrops } from './indexes'
 import { replayOperations } from './operations/replay'
 import { operationVisitors } from './operations/rules'
 import { builtinRules } from './rules'
+import { restriction } from './rules/objects'
+import { policyHazard, policyVariant } from './rules/operation-policy'
 import type {
   LintConfig,
   LintCoverageGap,
@@ -338,7 +340,10 @@ async function evaluate(
     }
     return cached
   }
-  const operationGroups = groups.filter((group) => operationVisitors.has(group.rule))
+  const operationGroups = groups.filter(
+    (group) =>
+      operationVisitors.has(group.rule) || group.rule === builtinRules['objects/restricted'],
+  )
   if (operationGroups.length) {
     const owners = batches.flatMap((batch) => (batch.operations ?? []).map(() => batch))
     const frames = replayOperations(batches, {
@@ -348,7 +353,7 @@ async function evaluate(
     for (const [index, frame] of frames.entries()) {
       const batch = owners[index]!
       const node = frame.operation.anchor
-      const source = relativeSource(cwd, node.source)
+      const anchorSource = relativeSource(cwd, node.source)
       const identity = lintIdentity(node)
       const selected = new Map<string, { specificity: number; diagnostic: LintDiagnostic }>()
       const position = [...frame.operation.order, index]
@@ -361,9 +366,11 @@ async function evaluate(
         if (setting.severity === 'off') continue
         const options = setting.options[0] as
           { variants?: Record<string, Setting['severity']> } | undefined
-        if (frame.conflict) {
+        const broad = rule === builtinRules['objects/restricted']
+        if (broad && node.action !== 'drop') continue
+        if (frame.conflict && !broad) {
           const gap = {
-            source,
+            source: anchorSource,
             identity,
             ruleId: id,
             message: 'Conflicting dialect or target version evidence for this operation',
@@ -373,7 +380,19 @@ async function evaluate(
           continue
         }
         const pending: import('./operations/rules').OperationFinding[] = []
-        operationVisitors.get(rule)!(frame, (finding) => pending.push(finding))
+        const restrictionResult = broad
+          ? restriction({ ...node, identity }, options ?? {})
+          : undefined
+        if (restrictionResult) {
+          const variant = policyVariant(frame.operation)
+          if (variant && !['dropDefault', 'dropExpression', 'dropNotNull'].includes(variant))
+            pending.push({
+              hazard: policyHazard(variant),
+              specificity: -1,
+              messageId: 'violation',
+              gap: restrictionResult.gap,
+            })
+        } else operationVisitors.get(rule)?.(frame, (finding) => pending.push(finding))
         for (const finding of pending) {
           const severity =
             (finding.variant &&
@@ -382,10 +401,14 @@ async function evaluate(
               ? options.variants[finding.variant]
               : undefined) ?? setting.severity
           if (severity === 'off') continue
-          const message = rule.meta.messages[finding.messageId]
+          const message = restrictionResult?.message ?? rule.meta.messages[finding.messageId]
           if (typeof message !== 'string')
             throw new TypeError('Unknown message ' + finding.messageId + ' for ' + id)
-          const sortKey = position + '\0' + id + '\0' + finding.hazard
+          const source = finding.source ? relativeSource(cwd, finding.source) : anchorSource
+          const location = finding.source
+            ? [source.line, source.column, source.endLine, source.endColumn]
+            : []
+          const sortKey = [position, id, finding.hazard, ...location].join('\0')
           const objectKind = batch.includeObjectKind ? node.kind : undefined
           if (finding.gap) {
             const gap = {
@@ -403,7 +426,7 @@ async function evaluate(
             localFingerprint(source, id, identity, message, node.kind) ??
             fingerprint(source, id, identity, await fileHash(source), undefined, objectKind)
           const key = createHash('sha256')
-            .update(JSON.stringify([base, frame.operation.order, finding.hazard]))
+            .update(JSON.stringify([base, frame.operation.order, finding.hazard, ...location]))
             .digest('hex')
           const matching = exceptions.filter(
             (entry) =>
@@ -461,6 +484,18 @@ async function evaluate(
       if (operationVisitors.has(rule)) continue
       const partitions = new Map<Setting, LintNode[]>()
       for (const node of nodes) {
+        if (
+          rule === builtinRules['objects/restricted'] &&
+          node.action === 'drop' &&
+          batch.operations?.some(
+            (operation) =>
+              operation.anchor.action === 'drop' &&
+              operation.anchor.kind === node.kind &&
+              operation.anchor.name === node.name &&
+              policyVariant(operation),
+          )
+        )
+          continue
         const effective = effectiveSetting(group, node)
         if (effective.severity === 'off') continue
         const partition = partitions.get(effective) ?? []

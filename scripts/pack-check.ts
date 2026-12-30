@@ -150,23 +150,35 @@ console.log(JSON.stringify(result))
       resolve(cwd, 'safety-migrations/aaaa_index.ts'),
       "throw new Error('private_safety_literal'); export async function up(ctx) { await ctx.db.schema.createIndex('ix').on('items').column('id').execute() }",
     )
+  const qualification = 'zenlev/sql/authored-qualification:warn'
+  const statement = 'zenlev/postgres/statement-budget:warn'
+  const budgets = ['zenlev/postgres/lock-budget:warn', statement]
+  const indexWarnings = ['zenlev/postgres/index-concurrency:warn', ...budgets]
   const cases = parser
     ? ([
-        ['', 0, 0],
+        ['', 0, []],
         [
           "SET lock_timeout = '1s'; SET statement_timeout = '3s'; ALTER TABLE items ADD COLUMN note text",
           0,
-          0,
+          [qualification],
         ],
-        ["SET lock_timeout = '1s'; ALTER TABLE items ADD COLUMN note text", 0, 1],
-        [index, 1, 3, true],
-        [index, 0, 6, false, true],
-        ['', 2, 0],
-        ['BEGIN; CREATE INDEX CONCURRENTLY ix ON items (id); COMMIT', 1, -1],
-        ["SELECT '" + secret + "' FROM", 0, 0],
+        [
+          "SET lock_timeout = '1s'; ALTER TABLE items ADD COLUMN note text",
+          0,
+          [statement, qualification],
+        ],
+        [index, 1, [...indexWarnings, qualification], true],
+        [index, 0, [...indexWarnings, qualification, ...indexWarnings, qualification], false, true],
+        ['', 2, []],
+        [
+          'BEGIN; CREATE INDEX CONCURRENTLY ix ON items (id); COMMIT',
+          1,
+          [...budgets, 'zenlev/postgres/transaction-scope:error', qualification],
+        ],
+        ["SELECT '" + secret + "' FROM", 1, ['zenlev/sql/invalid-syntax:error']],
       ] as const)
-    : ([[index, 0, 0]] as const)
-  for (const [sql, code, count, strict, migrations] of cases) {
+    : ([[index, 0, []]] as const)
+  for (const [sql, code, expected, strict, migrations] of cases) {
     await Bun.write(resolve(cwd, 'safety.sql'), sql)
     config.lint.migrations = migrations === true
     await Bun.write(
@@ -179,12 +191,12 @@ console.log(JSON.stringify(result))
         : await run([process.execPath, 'safety.mjs', ...(strict ? ['strict'] : [])], cwd)
     assert(!api.includes(secret))
     const result = JSON.parse(api)
-    if (result && count >= 0) assert.equal(result.diagnostics.length, count)
-    else if (result)
-      assert(
-        result.diagnostics.some(
-          (d: { ruleId: string }) => d.ruleId === 'zenlev/postgres/transaction-scope',
-        ),
+    if (result)
+      assert.deepEqual(
+        result.diagnostics
+          .map((d: { ruleId: string; severity: string }) => d.ruleId + ':' + d.severity)
+          .sort(),
+        [...expected].sort(),
       )
     if (!parser || sql.includes(secret)) assert(result.coverage.gaps.length)
     for (const alias of ['zenlev', 'zenstack-zenlev']) {

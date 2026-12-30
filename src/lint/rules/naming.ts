@@ -18,6 +18,7 @@ import {
   report,
   record,
 } from './shared'
+import { identifierLength } from '../source/tokens'
 import { singular, plural, template } from './inflection'
 
 const allocatedNaming = new Set([
@@ -129,10 +130,7 @@ const identifier = defineRule((context, config) => {
         (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1)
       )
         throw new TypeError('maxLength must be a positive integer')
-      const length =
-        node.dialect === 'postgresql'
-          ? new TextEncoder().encode(name).length
-          : Array.from(name).length
+      const length = identifierLength(name, node.dialect)
       if (typeof limit === 'number' && length > limit)
         failures.push('stay within ' + limit + ' identifier units')
       if (config.quoted === false) {

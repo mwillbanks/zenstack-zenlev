@@ -1,0 +1,33 @@
+---
+title: 'Invalid syntax'
+description: 'Reject confirmed grammar failures without exposing SQL text.'
+---
+
+Zenlev checks PostgreSQL SQL batches. It reports a missing relation after `SELECT FROM` without splitting the failed batch. An unavailable parser or unsupported grammar leaves a coverage gap.
+
+The opt-in `migration-safety` preset sets this rule to `error`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/sql/invalid-syntax': 'error',
+    },
+  },
+})
+```
+
+## Parameters
+
+Set the severity to `off`, `warn` or `error`. This rule has no additional options.
+
+## Example
+
+```sql
+SELECT 1;
+```

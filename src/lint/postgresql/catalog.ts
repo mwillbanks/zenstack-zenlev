@@ -1,6 +1,7 @@
 import { sql, type Kysely } from 'kysely'
 import { rows, node, identity, columnCapabilities, keyCapabilities } from '../catalog/shared'
-import type { LintInput, LintGap, LintNode } from '../types'
+import type { LintInput, LintGap } from '../types'
+import type { CatalogEvidence } from '../operations/replay'
 
 export async function postgres(
   db: Kysely<any>,
@@ -16,7 +17,7 @@ export async function postgres(
   const selected = schemas
     .map(({ name }) => name)
     .filter((name) => namespaces === undefined || namespaces.includes(name))
-  const nodes: LintNode[] = selected.map((name) => node('postgresql', 'schema', name))
+  const nodes: CatalogEvidence[] = selected.map((name) => node('postgresql', 'schema', name))
   const gaps: LintGap[] = []
   if (namespaces) {
     for (const name of namespaces) {
@@ -56,6 +57,7 @@ export async function postgres(
     const options = table.options ?? []
     nodes.push({
       ...node('postgresql', kind, table.name, table.schema),
+      ...(kind === 'table' ? { partitioned: table.kind === 'p' } : {}),
       ...(kind === 'view'
         ? { security: options.includes('security_invoker=true') ? 'invoker' : 'definer' }
         : {}),
@@ -114,8 +116,9 @@ export async function postgres(
         target_schema: string | null
         target_columns: string[]
         expression: string | null
+        validated: boolean
       }>`
-      SELECT c.conrelid::text AS oid, c.conname AS name, c.contype AS kind,
+      SELECT c.conrelid::text AS oid, c.conname AS name, c.contype AS kind, c.convalidated AS validated,
         ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.num ORDER BY k.ord) AS columns,
         t.relname AS target_table, n.nspname AS target_schema,
@@ -143,6 +146,7 @@ export async function postgres(
       nodes.push({
         ...node('postgresql', kind, constraint.name, table.schema, table.name),
         columns: constraint.columns,
+        validated: constraint.validated,
         ...(constraint.target_table === null ? {} : { targetTable: constraint.target_table }),
         ...(constraint.target_schema === null ? {} : { targetSchema: constraint.target_schema }),
         ...(constraint.kind === 'f' ? { targetColumns: constraint.target_columns } : {}),
@@ -159,12 +163,17 @@ export async function postgres(
         nulls_not_distinct: boolean
         index_type: string
         expression_keys: boolean
+        attachable: boolean
         columns: string[]
       }>`
       SELECT i.indrelid::text AS oid, c.relname AS name, i.indisunique AS "unique",
         i.indnullsnotdistinct AS nulls_not_distinct, am.amname AS index_type,
         (i.indpred IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready OR am.amname <> 'btree') AS partial,
         0 = ANY(i.indkey::smallint[]) AS expression_keys,
+        (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conindid=i.indexrelid AND k.contype IN ('p','u','x'))
+          AND NOT EXISTS (SELECT 1 FROM unnest(i.indoption::smallint[]) AS o(flags) WHERE o.flags <> 0)
+          AND NOT EXISTS (SELECT 1 FROM unnest(i.indclass::oid[]) AS op(id)
+            JOIN pg_catalog.pg_opclass oc ON oc.oid=op.id WHERE NOT oc.opcdefault)) AS attachable,
         ARRAY(SELECT a.attname::text FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(num, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
           WHERE k.ord <= i.indnkeyatts AND NOT EXISTS (
@@ -182,6 +191,7 @@ export async function postgres(
         ...node('postgresql', 'index', index.name, table.schema, table.name),
         columns: index.columns,
         unique: index.unique,
+        attachable: index.attachable && index.unique && !index.partial && !index.expression_keys,
         partial: index.partial,
         ...(index.nulls_not_distinct ? { nullsNotDistinct: true } : {}),
         ...(index.index_type === 'btree' ? {} : { indexType: index.index_type }),

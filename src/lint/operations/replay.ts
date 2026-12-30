@@ -1,5 +1,11 @@
 import type { LintInput, LintNode } from '../types'
-import type { MigrationOperation, OperationFact, Relation } from './types'
+import type {
+  MigrationOperation,
+  OperationFact,
+  Relation,
+  ConstraintEvidence,
+  FieldEvidence,
+} from './types'
 
 export interface ReplayContext {
   readonly dialect?: string | undefined
@@ -9,10 +15,265 @@ export interface ReplayContext {
 }
 type Timeout = Extract<OperationFact, { kind: 'timeout' }>['value'] | 'unset'
 type Settings = Readonly<Record<'lock_timeout' | 'statement_timeout', Timeout>>
+type Column = Pick<FieldEvidence, 'type' | 'nullable'>
+type Constraint = ConstraintEvidence & { validated: boolean | 'unknown' }
+interface TableState {
+  readonly populated?: boolean | 'unknown'
+  readonly partitioned?: boolean
+  readonly columns: ReadonlyMap<string, Column>
+  readonly constraints: ReadonlyMap<string, Constraint>
+  readonly indexes: ReadonlyMap<
+    string,
+    { eligible: boolean | undefined; columns: readonly string[] | undefined }
+  >
+}
+function emptyTable(): TableState {
+  return { columns: new Map(), constraints: new Map(), indexes: new Map() }
+}
+const categories: Readonly<Record<string, ConstraintEvidence['category']>> = {
+  'primary-key': 'primary',
+  unique: 'unique',
+  check: 'check',
+  'foreign-key': 'foreignKey',
+  exclusion: 'other',
+}
+
+export interface CatalogEvidence extends LintNode {
+  readonly partitioned?: boolean
+  readonly validated?: boolean
+  readonly attachable?: boolean
+}
+
+function catalogTables(nodes: readonly CatalogEvidence[] | undefined) {
+  const tables = new Map<string, TableState>()
+  for (const node of nodes ?? []) {
+    if (!node.table && node.kind !== 'table') continue
+    const key = JSON.stringify([node.schema, node.table ?? node.name].filter(Boolean))
+    const table = tables.get(key) ?? emptyTable()
+    if (node.kind === 'column')
+      tables.set(key, { ...table, columns: new Map(table.columns).set(node.name, node) })
+    else if (categories[node.kind])
+      tables.set(key, {
+        ...table,
+        constraints: new Map(table.constraints).set(node.name, {
+          category: categories[node.kind],
+          validated: node.validated ?? 'unknown',
+          enforced: node.validated,
+          proof: node.columns?.find(
+            (column) =>
+              node.check === '(' + column + ' IS NOT NULL)' ||
+              node.check === '("' + column.replaceAll('"', '""') + '" IS NOT NULL)',
+          ),
+        }),
+      })
+    else if (node.kind === 'table' && node.partitioned !== undefined)
+      tables.set(key, { ...table, partitioned: node.partitioned })
+    else if (node.kind === 'index')
+      tables.set(key, {
+        ...table,
+        indexes: new Map(table.indexes).set(node.name, {
+          eligible: node.attachable,
+          columns: node.columns,
+        }),
+      })
+  }
+  return tables
+}
+
+function normalize(operation: MigrationOperation, group: readonly MigrationOperation[]) {
+  const { fact, anchor } = operation
+  if (operation.provenance === 'sql') return operation
+  if (fact.kind === 'constraint')
+    return {
+      ...operation,
+      fact: { ...fact, category: categories[anchor.kind], columns: anchor.columns, enforced: true },
+    }
+  if (fact.kind !== 'column') return operation
+  const primary = group.some(
+    (item) =>
+      item.anchor.kind === 'primary-key' &&
+      item.anchor.table === anchor.table &&
+      item.anchor.schema === anchor.schema &&
+      item.order.slice(0, 4).every((value, i) => value === operation.order[i]) &&
+      item.anchor.columns?.includes(anchor.name),
+  )
+  const literal = anchor.default?.trim()
+  const value: FieldEvidence['value'] = !fact.defaultKnown
+    ? 'unknown'
+    : literal === undefined
+      ? 'absent'
+      : /^null$/i.test(literal)
+        ? 'null'
+        : /^(?:true|false|[-+]?\d+(?:\.\d+)?|'(?:''|[^'])*'|now\s*\(\s*\))$/i.test(literal)
+          ? 'constant'
+          : /^(?:clock_timestamp|random|nextval)\s*\(/i.test(literal)
+            ? 'volatile'
+            : 'unknown'
+  return {
+    ...operation,
+    fact: {
+      ...fact,
+      primary,
+      value,
+      type: anchor.type,
+      nullable: anchor.nullable,
+      transforms: fact.subtype === 'setDataTypeUsing',
+      generation:
+        fact.subtype === 'identity'
+          ? ('identity' as const)
+          : fact.subtype === 'stored'
+            ? ('stored' as const)
+            : fact.subtype === 'virtual'
+              ? ('virtual' as const)
+              : undefined,
+    },
+  }
+}
+
+function qualifiedEnums(state: OperationState) {
+  return {
+    createdEnums: new Set([...state.createdEnums].filter((key) => JSON.parse(key).length > 1)),
+    pendingLabels: new Set(
+      [...state.pendingLabels].filter((key) => JSON.parse(JSON.parse(key)[0]).length > 1),
+    ),
+  }
+}
+function transition(
+  state: OperationState,
+  { fact, anchor }: MigrationOperation,
+  active: boolean,
+): OperationState {
+  if (fact.kind === 'timezone') {
+    if (fact.local && !active) return state
+    return { ...state, utc: fact.utc, sessionUtc: fact.local ? state.sessionUtc : fact.utc }
+  }
+  if (!('relation' in fact)) return state
+  const key = relationKey(fact.relation)
+  if (fact.kind === 'domain') {
+    const domains = new Map(state.domains)
+    if (fact.action === 'other') domains.delete(key)
+    else
+      domains.set(key, { base: fact.base, constrained: fact.action === 'add' || fact.constrained })
+    return { ...state, domains }
+  }
+  if (
+    (fact.kind === 'index' && fact.action === 'drop') ||
+    (fact.kind === 'object' && fact.objectKind === 'index' && fact.destination)
+  ) {
+    const tables = new Map(state.tables)
+    for (const [name, item] of tables) {
+      const indexes = new Map(item.indexes)
+      indexes.delete(anchor.name)
+      tables.set(name, { ...item, indexes })
+    }
+    return { ...state, tables }
+  }
+  if (
+    fact.kind === 'object' &&
+    ['domain', 'type'].includes(fact.objectKind) &&
+    (fact.destination || fact.variant === 'dropDomain' || fact.variant === 'dropType')
+  ) {
+    const domains = new Map(state.domains)
+    domains.delete(key)
+    const createdEnums = new Set(state.createdEnums)
+    createdEnums.delete(key)
+    const pendingLabels = new Set(
+      [...state.pendingLabels].filter((label) => JSON.parse(label)[0] !== key),
+    )
+    return { ...state, domains, createdEnums, pendingLabels }
+  }
+  const table = state.tables.get(key) ?? emptyTable()
+  let next: TableState
+  if (
+    (fact.kind === 'object' && fact.variant === 'truncateCascade') ||
+    (fact.kind === 'table' && fact.subtype === 'truncate')
+  )
+    next = { ...table, populated: false }
+  else if (
+    fact.kind === 'object' &&
+    (fact.variant === 'renameColumn' || fact.objectKind === 'tabconstraint')
+  ) {
+    const validation = new Map(state.validation)
+    for (const entry of validation.keys()) if (entry.startsWith(key + ':')) validation.delete(entry)
+    state = { ...state, validation }
+    next = {
+      ...table,
+      columns: fact.variant === 'renameColumn' ? new Map() : table.columns,
+      constraints: new Map(),
+      indexes: new Map(),
+    }
+  } else if (fact.kind === 'table' && fact.action !== 'alter') {
+    next =
+      fact.action === 'create' && fact.guarded === false
+        ? {
+            ...emptyTable(),
+            populated: false,
+            partitioned: fact.subtype === 'partitioned',
+            columns: new Map(fact.fields?.map((c) => [c.name, c])),
+            constraints: new Map(
+              fact.constraints?.flatMap((c) => (c.name ? [[c.name, c] as const] : [])),
+            ),
+          }
+        : emptyTable()
+  } else if (fact.kind === 'rows') next = { ...table, populated: fact.populated }
+  else if (fact.kind === 'constraint') {
+    const constraints = new Map(table.constraints)
+    if (fact.action === 'rename') constraints.clear()
+    else if (fact.name) {
+      const prior = constraints.get(fact.name)
+      if (fact.action === 'drop') constraints.delete(fact.name)
+      else if (
+        fact.action === 'alter' &&
+        prior &&
+        fact.enforced !== undefined &&
+        fact.category !== 'timing'
+      )
+        constraints.set(fact.name, { ...prior, enforced: fact.enforced, validated: false })
+      else if (fact.action === 'validate' && prior)
+        constraints.set(fact.name, { ...prior, validated: true })
+      else if (fact.action === 'add') constraints.set(fact.name, fact)
+    }
+    const indexes = new Map(table.indexes)
+    if (fact.usingIndex) indexes.delete(fact.usingIndex)
+    next = { ...table, constraints, indexes }
+  } else if (fact.kind === 'column') {
+    const columns = new Map(table.columns)
+    const old = columns.get(anchor.name)
+    if (fact.action === 'rename') columns.clear()
+    else if (fact.action === 'drop' || fact.guarded) columns.delete(anchor.name)
+    else
+      columns.set(anchor.name, {
+        type: fact.type ?? old?.type,
+        nullable: fact.nullable ?? old?.nullable,
+      })
+    next = {
+      ...table,
+      columns,
+      ...(fact.action === 'drop' || fact.action === 'rename'
+        ? { constraints: new Map(), indexes: new Map() }
+        : {}),
+    }
+  } else if (fact.kind === 'index') {
+    next = {
+      ...table,
+      indexes: new Map(table.indexes).set(anchor.name, {
+        eligible: fact.eligible,
+        columns: fact.columns,
+      }),
+    }
+  } else return state
+  return { ...state, tables: new Map(state.tables).set(key, next) }
+}
 export interface OperationState {
+  readonly tables: ReadonlyMap<string, TableState>
+  readonly domains: ReadonlyMap<string, { base: string | undefined; constrained: boolean }>
+  readonly utc: boolean | 'unknown'
+  readonly sessionUtc: boolean | 'unknown'
   readonly transaction: 'managed' | 'explicit' | 'none' | 'unknown'
   readonly settings: Settings
   readonly session: Settings
+  readonly createdEnums: ReadonlySet<string>
+  readonly pendingLabels: ReadonlySet<string>
   readonly fresh: ReadonlySet<string>
   readonly restricted: ReadonlySet<string>
   readonly validation: ReadonlyMap<string, boolean | 'unknown'>
@@ -34,8 +295,14 @@ function initial(transaction: OperationState['transaction']): OperationState {
   const session: Settings = { lock_timeout: value, statement_timeout: value }
   return {
     transaction,
+    tables: new Map(),
+    domains: new Map(),
+    utc: 'unknown',
+    sessionUtc: 'unknown',
     session,
     settings: session,
+    createdEnums: new Set(),
+    pendingLabels: new Set(),
     fresh: new Set(),
     restricted: new Set(),
     validation: new Map(),
@@ -62,7 +329,9 @@ export function replayOperations(
     points.length = 0
   }
   for (const input of inputs) {
-    for (const operation of input.operations ?? []) {
+    const group = input.operations ?? []
+    for (const raw of group) {
+      const operation = normalize(raw, group)
       const { fact, continuity } = operation
       const dialects = new Set(
         [defaults.dialect, input.dialect, operation.anchor.dialect].filter(Boolean),
@@ -87,10 +356,31 @@ export function replayOperations(
               ? 'managed'
               : 'none',
         )
+        if (continuity !== 'unknown') state = { ...state, tables: catalogTables(context.catalog) }
         if (state.transaction === 'managed') start = state
       }
       frames.push({ operation, before: state, context, conflict, unfinished: false })
       const active = state.transaction === 'managed' || state.transaction === 'explicit'
+      state = transition(state, operation, active)
+      if (active && fact.kind === 'enum' && fact.action === 'create' && !points.length) {
+        state = {
+          ...state,
+          createdEnums: new Set(state.createdEnums).add(relationKey(fact.relation)),
+        }
+      }
+      const addition = operation.enumChange
+      if (active && addition && !addition.guarded) {
+        const version = Number(context.targetVersion?.split('.')[0])
+        const created = state.createdEnums.has(addition.key)
+        if (version >= 12 && !(version >= 17 && created && !points.length)) {
+          state = {
+            ...state,
+            pendingLabels: new Set(state.pendingLabels).add(
+              JSON.stringify([addition.key, addition.label]),
+            ),
+          }
+        }
+      }
       if (fact.kind === 'transaction') {
         switch (fact.action) {
           case 'begin':
@@ -110,6 +400,9 @@ export function replayOperations(
               ...restored,
               transaction: fact.chain && active ? 'explicit' : 'none',
               settings: restored.session,
+              utc: restored.sessionUtc,
+              createdEnums: new Set(),
+              pendingLabels: new Set(),
               fresh: new Set(),
             }
             begin = undefined
@@ -141,13 +434,68 @@ export function replayOperations(
             state = initial('unknown')
         }
       } else if (
-        (fact.kind === 'session' && fact.effect === 'identity') ||
+        (fact.kind === 'object' && fact.objectKind === 'table' && fact.destination) ||
         (fact.kind === 'table' && fact.subtype === 'renameTo')
       ) {
-        state = { ...state, fresh: new Set(), restricted: new Set(), validation: new Map() }
+        const carry = !fact.guarded && fact.relation.length > 1
+        const oldKey = relationKey(fact.relation)
+        const newKey = relationKey(
+          fact.kind === 'object'
+            ? fact.destination!
+            : [
+                ...fact.relation.slice(0, -1),
+                { name: operation.anchor.name, spelling: operation.anchor.spelling },
+              ],
+        )
+        const tables = new Map(state.tables)
+        const prior = tables.get(oldKey)
+        tables.delete(oldKey)
+        tables.delete(newKey)
+        if (prior && carry) tables.set(newKey, prior)
+        const move = (keys: ReadonlySet<string>) => {
+          const updated = new Set(keys)
+          updated.delete(newKey)
+          if (updated.delete(oldKey) && carry) updated.add(newKey)
+          return updated
+        }
+        const validation = new Map(state.validation)
+        for (const [key, value] of state.validation) {
+          if (key.startsWith(newKey + ':')) validation.delete(key)
+          if (key.startsWith(oldKey + ':')) {
+            validation.delete(key)
+            if (carry) validation.set(newKey + key.slice(oldKey.length), value)
+          }
+        }
+        state = {
+          ...state,
+          tables,
+          fresh: move(state.fresh),
+          restricted: move(state.restricted),
+          validation,
+        }
+      } else if (fact.kind === 'session' && fact.effect === 'identity') {
+        state = {
+          ...state,
+          fresh: new Set(),
+          restricted: new Set(),
+          validation: new Map(),
+          tables: new Map(),
+          domains: new Map(),
+          ...qualifiedEnums(state),
+        }
       } else if (fact.kind === 'timeout') {
         if (fact.setting === 'all')
-          state = { ...state, fresh: new Set(), restricted: new Set(), validation: new Map() }
+          state = {
+            ...state,
+            fresh: new Set(),
+            restricted: new Set(),
+            validation: new Map(),
+            tables: new Map(),
+            domains: new Map(),
+            ...qualifiedEnums(state),
+            utc: 'unknown',
+            sessionUtc: 'unknown',
+          }
         if (fact.local && !active) continue
         const change =
           fact.setting === 'all'
@@ -187,7 +535,13 @@ export function replayOperations(
         (fact.kind === 'unknown' && fact.reason === 'semantics') ||
         (fact.kind === 'session' && fact.effect === 'unresolved')
       ) {
-        state = { ...initial('unknown'), transaction: state.transaction }
+        state = {
+          ...initial('unknown'),
+          transaction: state.transaction,
+          ...(fact.kind === 'unknown'
+            ? { createdEnums: state.createdEnums, pendingLabels: state.pendingLabels }
+            : qualifiedEnums(state)),
+        }
       } else if (fact.kind === 'unknown') {
         begin = undefined
         finish()

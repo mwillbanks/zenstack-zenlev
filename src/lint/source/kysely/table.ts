@@ -103,7 +103,14 @@ function alterColumn(call: CallExpression, context: BuilderContext): void {
   }
   if (Object.keys(values).length) {
     const column = emit(context, 'column', name, { ...values, action: 'alter', partial: true })
-    if (modifiers.length === 1) context.columnMethods.set(column, methodOf(modifiers[0]!))
+    if (modifiers.length === 1) {
+      const modifier = modifiers[0]!
+      const method = methodOf(modifier)
+      const hasUsing =
+        method === 'setDataType' &&
+        /\s+using\s+/i.test(staticSql(unwrap(modifier.arguments[0]), context.isSql) ?? '')
+      context.columnMethods.set(column, hasUsing ? 'setDataTypeUsing' : method)
+    }
   }
 }
 
@@ -134,6 +141,23 @@ function addColumn(call: CallExpression, context: BuilderContext): void {
     const method = methodOf(modifier)
     if (method === 'primaryKey') constraint(context, 'primary-key', undefined, [name])
     else if (method === 'notNull') Object.assign(column, { nullable: false })
+    else if (
+      context.dialect === 'postgresql' &&
+      (method === 'generatedAlwaysAsIdentity' || method === 'generatedByDefaultAsIdentity')
+    ) {
+      context.columnMethods.set(column, 'identity')
+      Object.assign(column, { sequential: true, nullable: false })
+    } else if (
+      context.dialect === 'postgresql' &&
+      method === 'generatedAlwaysAs' &&
+      expression(modifier.arguments[0], context) !== undefined
+    ) {
+      context.columnMethods.set(column, 'virtual')
+      Object.assign(column, { generated: true })
+    } else if (method === 'stored' && context.columnMethods.get(column) === 'virtual')
+      context.columnMethods.set(column, 'stored')
+    else if (method === 'check' && expression(modifier.arguments[0], context) !== undefined)
+      constraint(context, 'check', undefined, [name])
     else if (method === 'unique') {
       inlineUnique = true
       constraint(context, 'unique', undefined, [name])

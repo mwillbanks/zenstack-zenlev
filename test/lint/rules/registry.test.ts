@@ -141,7 +141,7 @@ test('recommended preset exposes nine documented defaults and optional families'
     'access',
     'migration-safety',
   ])
-  expect(Object.keys(builtinRules)).toHaveLength(28)
+  expect(Object.keys(builtinRules)).toHaveLength(50)
 })
 
 test('documents every built-in rule once and lists every page in navigation', async () => {

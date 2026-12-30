@@ -1,4 +1,12 @@
+import { correctnessRules } from './rules/correctness'
+import { conventionRules } from './rules/conventions'
+import { tableChangeRules } from './rules/table-changes'
+import { validationRules } from './rules/validation'
+import { accessChangeRules } from './rules/access-change'
+import { optionChangeRules } from './rules/option-change'
+import { operationPolicyRules } from './rules/operation-policy'
 import { indexSafetyRules } from './rules/index-safety'
+import { maintenanceRules } from './rules/maintenance'
 import { namingRules } from './rules/naming'
 import { keysRules } from './rules/keys'
 import { constraintsRules } from './rules/constraints'
@@ -21,4 +29,12 @@ export const builtinRules: Readonly<Record<string, LintRule>> = {
   ...policiesRules,
   ...queryRules,
   ...indexSafetyRules,
+  ...maintenanceRules,
+  ...tableChangeRules,
+  ...validationRules,
+  ...operationPolicyRules,
+  ...accessChangeRules,
+  ...optionChangeRules,
+  ...conventionRules,
+  ...correctnessRules,
 }

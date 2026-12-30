@@ -1,0 +1,33 @@
+---
+title: 'Repeated assignment'
+description: 'Use distinct column names and avoid conflicting update targets.'
+---
+
+Zenlev checks PostgreSQL SQL table declarations, view outputs and UPDATE targets, including tuple assignments. It also checks static builder and generated table declarations. Distinct subfields do not conflict. SQLite uses the rightmost assignment instead.
+
+The opt-in `migration-safety` preset sets this rule to `error`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/sql/repeated-assignment': ['error', { variants: { updateTarget: 'warn' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.tableColumn`, `variants.viewColumn` and `variants.updateTarget` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+UPDATE totals SET (x, y) = (1, 2);
+```

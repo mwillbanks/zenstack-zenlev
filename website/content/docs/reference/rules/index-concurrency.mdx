@@ -28,7 +28,9 @@ export default defineConfig({
 
 ## Parameters
 
-`variants.create` and `variants.drop` accept `off`, `warn` or `error`. Omitted variants inherit the rule severity. Setting the rule to `off` disables both.
+`variants.create`, `variants.drop` and `variants.reindex` accept `off`, `warn` or `error`. Omitted variants inherit the rule severity. Setting the rule to `off` disables all variants.
+
+PostgreSQL 12 introduced `REINDEX CONCURRENTLY`. Run it outside transactions. Exclude system catalogs, temporary targets and exclusion indexes. Only `REINDEX INDEX` can rebuild an invalid index concurrently. Check partitioned relations and skipped indexes separately for table, schema or database rebuilds.
 
 ## Example
 

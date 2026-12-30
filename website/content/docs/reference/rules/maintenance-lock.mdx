@@ -1,0 +1,33 @@
+---
+title: 'Maintenance locks'
+description: 'Plan for exclusive locks during PostgreSQL rewrites.'
+---
+
+VACUUM FULL and CLUSTER rewrite tables. Schedule a maintenance window. Plain VACUUM avoids the full rewrite but does not reclaim the same space. On PostgreSQL 19 or later, consider REPACK CONCURRENTLY only outside a transaction for a named logged heap with a primary key or index replica identity and available replication slots. Allow for a final exclusive lock. Exclude materialized views and partitioned parents. Supply catalog nodes `logged-heap` and `primary-key` or `replica-identity-index` for the same schema and table, plus `replication-slot-capacity` with `enabled: true`.
+
+Zenlev checks recognized PostgreSQL statements in SQL and migration or generated plans with equivalent evidence.
+The `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    rules: {
+      'zenlev/postgres/maintenance-lock': ['warn', { variants: { cluster: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+`variants.cluster` and `variants.vacuumFull`: choose `warn`, `error` or `off`. Omitted variants inherit the rule severity. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+VACUUM orders;
+```

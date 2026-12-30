@@ -1,0 +1,36 @@
+---
+title: 'Column rewrite'
+description: 'Identify column changes that can rewrite existing rows.'
+---
+
+PostgreSQL 11 introduced fast nonvolatile defaults. Volatile expressions still require row work. PostgreSQL 12 can avoid a timestamp conversion rewrite in UTC. Unknown type, timezone or volatility evidence leaves a coverage gap.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/column-rewrite': ['warn', { variants: { default: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.default`, `variants.serialPrimary`, `variants.identity`, `variants.generated`, `variants.constrainedDomain`, `variants.typeChange` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+Set a future default without changing old rows.
+
+```sql
+ALTER TABLE orders ALTER COLUMN active SET DEFAULT false;
+```

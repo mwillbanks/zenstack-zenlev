@@ -6,6 +6,7 @@ export const families = {
   columns: 'Columns',
   objects: 'Objects',
   postgres: 'PostgreSQL',
+  sql: 'SQL',
   zenstack: 'Policies',
   queries: 'Application queries',
 }

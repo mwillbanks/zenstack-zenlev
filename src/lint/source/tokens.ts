@@ -162,6 +162,95 @@ export function typeName(tokens: readonly Token[]): string {
   return words(tokens).replace(/\s*([(),.[\]])\s*/g, '$1')
 }
 
+/** Track only recognized relation clauses in parser-accepted portable SQL. */
+function portableReference(tokens: readonly Token[]) {
+  const scopes = [{ from: false, aliases: new Set<string>(), query: true }]
+  for (const [i, t] of tokens.entries()) {
+    const scope = scopes.at(-1)!
+    const next = tokens[i + 1]
+    if (keyword(t, '(')) {
+      scopes.push({
+        from: false,
+        aliases: new Set(scope.aliases),
+        query: keyword(next, 'SELECT') || keyword(next, 'WITH'),
+      })
+      continue
+    }
+    if (keyword(t, ')')) {
+      scopes.pop()
+      continue
+    }
+    if (t.quoted) continue
+    const word = t.value.toUpperCase()
+    if (word === 'WITH' || word === 'RECURSIVE' || (word === ',' && !scope.from)) {
+      if (next && keyword(tokens[i + 2], 'AS') && keyword(tokens[i + 3], '('))
+        scope.aliases.add(next.value.toLowerCase())
+    }
+    if (['WHERE', 'GROUP', 'ORDER', 'LIMIT', 'SET', 'RETURNING', 'UNION'].includes(word))
+      scope.from = false
+    if (word === 'FROM' && (!scope.query || keyword(tokens[i - 1], 'DISTINCT'))) continue
+    if (word === 'FROM') scope.from = true
+    const reference = word === 'FROM' || word === 'JOIN' || (word === ',' && scope.from)
+    if (
+      !reference &&
+      word !== 'REFERENCES' &&
+      !(word === 'UPDATE' && i === 0) &&
+      !(word === 'INTO' && keyword(tokens[0], 'INSERT')) &&
+      !(
+        word === 'ON' &&
+        keyword(tokens[0], 'CREATE') &&
+        tokens.slice(0, i).some((t) => keyword(t, 'INDEX'))
+      )
+    )
+      continue
+    const item = identifier(tokens, i + 1)
+    if (
+      item &&
+      !item.schema &&
+      !(reference && (scope.aliases.has(item.name.toLowerCase()) || keyword(tokens[item.end], '(')))
+    )
+      return true
+  }
+  return false
+}
+
+export function identifierLength(name: string, dialect: string | undefined) {
+  return dialect === 'postgresql' ? new TextEncoder().encode(name).length : Array.from(name).length
+}
+
+export function exceedsIdentifierLimit(name: string, dialect: string) {
+  return dialect === 'postgresql'
+    ? identifierLength(name, dialect) > 63
+    : dialect === 'mysql' && identifierLength(name, dialect) > 64
+}
+
+/** Keep original components even when a parser normalizes or truncates names. */
+export function authoredNames(
+  tokens: readonly Token[],
+  nodes: readonly LintNode[],
+  dialect: string,
+  text: string,
+  source: LintSource,
+  parsed?: boolean,
+) {
+  // Avoid computing spans for every token in a long statement.
+  const identifiers = tokens
+    .filter((t) => exceedsIdentifierLimit(t.value, dialect))
+    .filter(
+      (t) =>
+        (t.quoted && !(dialect === 'mysql' && t.text.startsWith('"'))) || /^[\p{L}_]/u.test(t.text),
+    )
+    .map((t) => ({
+      name: t.value,
+      spelling: t.text,
+      source: sourceAt(source, text, t.start, t.end),
+    }))
+  if (parsed !== undefined) return { identifiers, unqualified: parsed }
+  const unqualified =
+    nodes.some((n) => n.kind === 'table' && !n.schema) || portableReference(tokens)
+  return { identifiers, unqualified }
+}
+
 export type EmitNode = (
   kind: string,
   item: NonNullable<ReturnType<typeof identifier>>,

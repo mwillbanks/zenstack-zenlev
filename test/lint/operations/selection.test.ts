@@ -56,6 +56,36 @@ test('contradictory target evidence produces nonblocking, independently addressa
   expect(result.diagnostics).toHaveLength(0)
   expect(new Set(result.coverage.gaps.map((g) => g.fingerprint)).size).toBe(2)
 })
+test('field findings use precise locations without changing operation identity', async () => {
+  const check = async (column: number, exceptions: NonNullable<LintConfig['exceptions']> = []) => {
+    const field = operationRule(meta, (_, emit) => {
+      for (const gap of [false, true]) {
+        const source = {
+          ...op.anchor.source,
+          column: gap ? column + 3 : column,
+          localFingerprint: 'same',
+        }
+        emit({ hazard: 'field', messageId: 'specific', specificity: 1, gap, source })
+      }
+    })
+    const run = await runner({
+      plugins: [{ meta: { name: 'probe' }, rules: { field } }],
+      rules: { 'probe/field': 'error' },
+      exceptions,
+    })
+    return run([{ ...input, operations: [op] }])
+  }
+  const result = await check(8)
+  expect(result.diagnostics[0]).toMatchObject({ identity: 't', source: { column: 8 } })
+  expect(result.coverage.gaps[0]).toMatchObject({ identity: 't', source: { column: 11 } })
+  const exceptions = [result.diagnostics[0]!, result.coverage.gaps[0]!].map((item) => ({
+    ruleId: item.ruleId,
+    reason: 'reviewed field',
+    fingerprint: item.fingerprint!,
+  }))
+  expect((await check(8, exceptions)).suppressed).toBe(2)
+  expect((await check(9, exceptions)).suppressed).toBe(0)
+})
 test('reused operations retain the inclusion filter of each occurrence', async () => {
   const run = await runner({ rules: { 'probe/broad': 'error' } })
   const excluded = { ...input, includeRule: () => false }

@@ -1,0 +1,36 @@
+---
+title: 'Required addition'
+description: 'Detect required additions without a usable value for existing rows.'
+---
+
+An absent default and an explicit NULL cannot populate a required field. Unknown occupancy or uncertain defaults leave coverage gaps.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/columns/required-addition': ['warn', { variants: { requiredField: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.requiredField` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+Supply a non-null value. False is a value, not a missing default.
+
+```sql
+ALTER TABLE orders ADD active boolean NOT NULL DEFAULT false;
+```

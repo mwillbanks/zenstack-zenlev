@@ -1,0 +1,35 @@
+---
+title: 'PostgreSQL option changes'
+description: 'Review persistent settings and attributes by administrative scope.'
+---
+
+Zenlev checks parsed PostgreSQL migration SQL. Both recommended and migration-safety leave this rule off.
+
+Select a scope to review its SET, RESET and attribute edits. Zenlev distinguishes overloaded functions by signature.
+Renames and ownership transfers do not count as option edits. Diagnostics omit assigned values.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/postgres/option-change': ['warn', { variants: { system: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Use `off`, `warn` or `error` for each variant. Missing variants inherit the rule level. Disabling the rule disables every variant.
+
+`function`, `view`, `role`, `database`, `system`.
+
+## Example
+
+```sql
+ALTER ROLE app_reader SET lock_timeout = '1s';
+```
+
+Session `SET` is not a persistent edit. Role and database defaults do not establish current session budgets. Run `ALTER SYSTEM` outside transactions.

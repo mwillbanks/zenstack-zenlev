@@ -1,7 +1,8 @@
-import type { LintRule } from '../types'
+import type { LintRule, LintSource } from '../types'
 import type { OperationFrame } from './replay'
 
 export interface OperationFinding {
+  readonly source?: LintSource | undefined
   readonly hazard: string
   readonly variant?: string
   readonly messageId: string

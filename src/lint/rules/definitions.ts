@@ -1,4 +1,5 @@
 import type { LintRule } from '../types'
+import { accessVariants, optionVariants, policyVariants } from '../operations/types'
 
 export interface RuleDefinition {
   readonly description: string
@@ -361,10 +362,20 @@ export const ruleDefinitions = {
     {},
   ),
   'postgres/transaction-scope': operationDefinition(
-    'Keep concurrent index operations outside transactions.',
+    'Keep restricted PostgreSQL operations outside transactions.',
     {
+      enumTransaction: 'On this PostgreSQL version, add enum labels outside the transaction.',
+      enumVisibility: 'Commit the new enum label before using it.',
+      enumUnknown:
+        'Confirm the PostgreSQL version and transaction scope before adding or using enum labels.',
       illegal:
         'Concurrent index operations cannot run in a transaction. Move this operation outside the transaction.',
+      database:
+        'DROP DATABASE cannot run in a transaction or against the current database. Connect to a different database outside a transaction.',
+      maintenance:
+        'This PostgreSQL operation cannot run in a transaction. Run it separately without a migration wrapper.',
+      unresolved:
+        'Cannot verify transaction scope. Confirm that this operation runs outside a transaction.',
       unknown:
         'Cannot verify transaction scope. Confirm that the concurrent index operation runs outside a transaction.',
     },
@@ -375,10 +386,15 @@ export const ruleDefinitions = {
       create:
         'Index creation can block writes. Check for a permanent, nonpartitioned table before using CREATE INDEX CONCURRENTLY outside a transaction.',
       drop: 'Index deletion can block access. Verify a standalone, permanent, nonpartitioned index before using DROP INDEX CONCURRENTLY outside a transaction.',
+      unsupported:
+        'REINDEX CONCURRENTLY requires PostgreSQL 12 or later. Use a maintenance window on older servers.',
+      versionUnknown: 'Verify PostgreSQL 12 or later before using REINDEX CONCURRENTLY.',
+      reindex:
+        'Rebuilding indexes can block writes. Verify eligible permanent targets and use REINDEX CONCURRENTLY outside a transaction. Check skipped indexes separately.',
       restricted:
         'Index work can block access. Review target restrictions and schedule a maintenance window.',
     },
-    ['create', 'drop'],
+    ['create', 'drop', 'reindex'],
   ),
   'postgres/lock-budget': operationDefinition('Bound lock waits before PostgreSQL operations.', {
     missing:
@@ -390,5 +406,230 @@ export const ruleDefinitions = {
       missing:
         'No positive statement_timeout was verified in this plan. Set a positive statement_timeout before execution or verify the inherited value.',
     },
+  ),
+  'postgres/transaction-balance': operationDefinition(
+    'Check explicit PostgreSQL transaction boundaries.',
+    {
+      nested: 'A transaction is already active. Use a savepoint instead of a nested BEGIN.',
+      unfinished: 'An explicit transaction remains open. Finish it with COMMIT or ROLLBACK.',
+    },
+    ['nested', 'unfinished'],
+  ),
+  'postgres/partition-concurrency': operationDefinition(
+    'Limit blocking when detaching a partition.',
+    {
+      unsupported:
+        'DETACH PARTITION CONCURRENTLY requires PostgreSQL 14 or later. Use a maintenance window on older servers.',
+      versionUnknown: 'Verify PostgreSQL 14 or later before using DETACH PARTITION CONCURRENTLY.',
+      detach:
+        'Partition detach takes an exclusive lock. Verify no default partition or pending detach before using DETACH PARTITION CONCURRENTLY outside a transaction.',
+      restricted:
+        'Partition detach can block access. Review parent restrictions and pending work before scheduling a maintenance window.',
+    },
+    ['detach'],
+  ),
+  'postgres/maintenance-lock': operationDefinition(
+    'Check exclusive maintenance locks.',
+    {
+      blocking: 'This rewrite takes an exclusive lock. Schedule a maintenance window.',
+      repack:
+        'Consider REPACK CONCURRENTLY outside a transaction. Allow for a final exclusive lock.',
+    },
+    ['vacuumFull', 'cluster'],
+  ),
+  'postgres/column-rewrite': operationDefinition(
+    'Identify column changes that can rewrite existing rows.',
+    {
+      default:
+        'Adding this default can rewrite existing rows. Set the future default separately and backfill in batches.',
+      serialPrimary:
+        'Adding a serial primary key generates values for existing rows. Plan a staged backfill.',
+      identity: 'Adding an identity column assigns values to existing rows. Plan the rewrite.',
+      generated: 'Stored generation computes existing rows. Schedule the rewrite.',
+      constrainedDomain:
+        'Adding a constrained domain can rewrite existing rows. Review domain checks first.',
+      typeChange:
+        'This conversion can rewrite existing rows. Consider a shadow column and staged backfill.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+    ['default', 'serialPrimary', 'identity', 'generated', 'constrainedDomain', 'typeChange'],
+  ),
+  'postgres/constraint-scan': operationDefinition(
+    'Review immediate checks of existing rows separately from writer restrictions.',
+    {
+      notNull:
+        'Existing rows may need a null check. Verify a retained validated CHECK before tightening nullability.',
+      check: 'This CHECK can scan existing rows. Consider NOT VALID and validate separately.',
+      foreignKey:
+        'This foreign key can scan existing rows. Verify staging support for the target table.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+      staged: 'Verify staged validation support. This operation needs PostgreSQL 18 or later.',
+    },
+    ['notNull', 'check', 'foreignKey'],
+  ),
+  'columns/required-addition': operationDefinition(
+    'Detect required additions without a usable value for existing rows.',
+    {
+      requiredField:
+        'A required column without a value conflicts with existing rows. Add it nullable and backfill before enforcing NOT NULL.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+    ['requiredField'],
+  ),
+  'postgres/unique-build': operationDefinition(
+    'Check unique and primary key builds on existing tables.',
+    {
+      unique:
+        'Review the unique index build and verify attachment eligibility before switching strategies.',
+      primary:
+        'Review the primary key build. Confirm index eligibility and non-null key columns before attachment.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+    ['unique', 'primary'],
+  ),
+  'postgres/domain-validation': operationDefinition(
+    'Separate new domain compatibility from validation of existing domain values.',
+    {
+      createConstrained: 'Review compatibility with the new domain restrictions before adoption.',
+      addConstraint:
+        'A new domain restriction can scan existing values. Review dependent columns and validation timing.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+    ['createConstrained', 'addConstraint'],
+  ),
+  'constraints/write-tightening': operationDefinition(
+    'Identify newly enforced restrictions on application writes.',
+    {
+      nullability:
+        'Writers must supply non-null values. Update writers before tightening nullability.',
+      check: 'New writes must satisfy this CHECK even when validation is deferred.',
+      foreignKey: 'New writes must reference an existing key even when validation is deferred.',
+      unique: 'Writers must maintain unique keys. Check duplicate handling before rollout.',
+      timing: 'This change can require earlier constraint checks. Review deferred writers.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+    ['nullability', 'check', 'foreignKey', 'unique', 'timing'],
+  ),
+  'constraints/foreign-key-removal': operationDefinition(
+    'Review removal of proven foreign keys before losing referential integrity.',
+    {
+      removal:
+        'Removing this foreign key removes referential protection. Verify replacement safeguards before dropping it.',
+      unknown:
+        'Insufficient evidence to assess this transition. Verify the target state before proceeding.',
+    },
+  ),
+  'objects/operation-policy': {
+    ...operationDefinition(
+      'Restrict explicit migration operations by target.',
+      {
+        ...Object.fromEntries(
+          policyVariants.map((variant) => [
+            variant,
+            'Policy prohibits ' + variant + '. Review compatibility before applying this change.',
+          ]),
+        ),
+        unsupported: 'Verify the PostgreSQL version before using this operation.',
+      },
+      policyVariants,
+    ),
+    targets: ['Migration operation'],
+  },
+  'postgres/access-change': operationDefinition(
+    'Review PostgreSQL grants, policy clauses and row security transitions.',
+    Object.fromEntries(
+      accessVariants.map((variant) => [
+        variant,
+        'Review access change ' + variant + ' against the intended permissions.',
+      ]),
+    ),
+    accessVariants,
+  ),
+  'postgres/option-change': operationDefinition(
+    'Review persistent PostgreSQL configuration and attribute changes.',
+    Object.fromEntries(
+      optionVariants.map((variant) => [
+        variant,
+        'Review persistent ' + variant + ' changes before applying them.',
+      ]),
+    ),
+    optionVariants,
+  ),
+  'columns/type-preference': {
+    ...operationDefinition(
+      'Review column types with padding, range, length or time zone implications.',
+      {
+        fixedChar: 'Review blank padding before choosing fixed-width character data.',
+        integer: 'Confirm that the integer range permits future growth.',
+        smallint: 'Confirm that the small integer range permits future growth.',
+        boundedText: 'Verify that the text length limit is a business requirement.',
+        timestamp: 'Use a zone-aware timestamp for instants.',
+      },
+      ['fixedChar', 'integer', 'smallint', 'boundedText', 'timestamp'],
+    ),
+    targets: ['Migration operation'],
+  },
+  'postgres/identity-generation': operationDefinition(
+    'Review sequence-backed serial declarations.',
+    {
+      serial:
+        'Consider identity generation on PostgreSQL 10 or later. Enforce uniqueness separately.',
+    },
+    ['serial'],
+  ),
+  'sql/retry-safety': {
+    ...operationDefinition(
+      'Review unguarded operations that can survive a failed migration.',
+      {
+        create:
+          'Check existing definitions and inspect residual invalid indexes before retrying creation.',
+        drop: 'Check object identity and guard deletion before retrying.',
+      },
+      ['create', 'drop'],
+    ),
+    targets: ['Migration operation'],
+  },
+  'postgres/enum-position': operationDefinition('Review implicit enum ordering.', {
+    append: 'Confirm that the new enum label should sort last or specify BEFORE or AFTER.',
+  }),
+  'sql/authored-qualification': {
+    ...operationDefinition(
+      'Require explicit schema names for authored table references.',
+      { tableReference: 'Specify the intended schema on the table reference.' },
+      ['tableReference'],
+    ),
+    targets: ['Migration operation'],
+  },
+  'sql/identifier-limit': {
+    ...operationDefinition('Check decoded identifiers before database truncation.', {
+      limit: 'Shorten this identifier to fit the database limit.',
+    }),
+    targets: ['Migration operation'],
+  },
+  'sql/invalid-syntax': operationDefinition('Reject proven SQL syntax errors.', {
+    syntax: 'Correct the SQL syntax before applying this batch.',
+    gap: 'Check the parser and target grammar before relying on syntax analysis.',
+  }),
+  'sql/invalid-reference': operationDefinition(
+    'Check references against closed query projections.',
+    {
+      invalid: 'Select a column exported by the common table expression.',
+      gap: 'Resolve external or ambiguous columns against the target catalog.',
+    },
+  ),
+  'sql/repeated-assignment': operationDefinition(
+    'Reject duplicate declarations and conflicting column assignments.',
+    {
+      tableColumn: 'Declare each table column only once.',
+      viewColumn: 'Give each view column a distinct name.',
+      updateTarget: 'Assign the whole column only once without separate field updates.',
+    },
+    ['tableColumn', 'viewColumn', 'updateTarget'],
   ),
 }

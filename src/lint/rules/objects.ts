@@ -10,29 +10,36 @@ import {
   report,
 } from './shared'
 
-const restrictedObjects = defineRule((context, config) => {
+import type { LintNode } from '../types'
+import { type Options } from './shared'
+
+export function restriction(node: LintNode, config: Options) {
   const kinds = strings(config.kinds)
   const actions = strings(config.actions)
-  const allow = strings(config.allow)
+  if (!selected(node, config)) return
+  if (!kinds.length && !optionDefaults.restrictedKinds.some((kind) => kind === node.kind)) return
+  const action = node.action ?? 'existing'
+  if (actions.length ? !actions.includes(action) : action === 'drop' || action === 'call') return
+  const identity = node.identity ?? qualified(node) + (node.signature ?? '')
+  if (strings(config.allow).some((pattern) => matches(identity, pattern))) return
   const languages = strings(config.languages)
-  return {
-    '*': (node) => {
-      if (!selected(node, config)) return
-      if (kinds.length === 0 && !optionDefaults.restrictedKinds.some((kind) => kind === node.kind))
-        return
-      const action = node.action ?? 'existing'
-      if (actions.length ? !actions.includes(action) : action === 'drop' || action === 'call')
-        return
-      const identity = node.identity ?? qualified(node) + (node.signature ?? '')
-      if (allow.some((pattern) => matches(identity, pattern))) return
-      if (languages.length) {
-        if (!node.language) return context.gap('Stored-object language is unavailable.', node)
-        if (!languages.includes(node.language)) return
-      }
-      report(context, node, 'Policy prohibits ' + action + ' ' + node.kind + ' ' + identity + '.')
-    },
+  if (languages.length) {
+    if (!node.language) return { gap: true, message: 'Stored-object language is unavailable.' }
+    if (!languages.includes(node.language)) return
   }
-})
+  return {
+    gap: false,
+    message: 'Policy prohibits ' + action + ' ' + node.kind + ' ' + identity + '.',
+  }
+}
+
+const restrictedObjects = defineRule((context, config) => ({
+  '*': (node) => {
+    const finding = restriction(node, config)
+    if (finding?.gap) context.gap(finding.message, node)
+    else if (finding) report(context, node, finding.message)
+  },
+}))
 
 const objectSecurity = defineRule((context, config) => ({
   '*': (node) => {

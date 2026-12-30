@@ -47,6 +47,17 @@ export function readStatementEvidence(
       guarded: false,
       cascade: false,
       subtype: operation.kind,
+      columnMethods: new Map(
+        authored
+          .filter(
+            (node) =>
+              operation.kind === 'add-column' &&
+              node.kind === 'column' &&
+              node.dialect === 'postgresql' &&
+              node.sequential,
+          )
+          .map((node) => [node, 'identity']),
+      ),
       ...(operation.kind === 'add-column'
         ? {
             additions: new Set(

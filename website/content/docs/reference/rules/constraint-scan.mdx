@@ -1,0 +1,37 @@
+---
+title: 'Constraint scan'
+description: 'Review immediate checks of existing rows separately from writer restrictions.'
+---
+
+PostgreSQL 12 can reuse a retained validated non-null CHECK. PostgreSQL 18 supports staged NOT NULL and staged partitioned foreign keys. A later validation still reads data; it does not add another immediate constraint.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/constraint-scan': ['warn', { variants: { notNull: 'error' } }],
+    },
+  },
+})
+```
+
+## Parameters
+
+Set `variants.notNull`, `variants.check`, `variants.foreignKey` to `off`, `warn` or `error`. Omitted variants inherit the rule level. Disabling the rule disables all variants.
+
+## Example
+
+Defer the initial scan while enforcing the check for new writes.
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT positive CHECK (amount > 0) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT positive;
+```

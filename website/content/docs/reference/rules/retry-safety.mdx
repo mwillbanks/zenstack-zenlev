@@ -1,0 +1,32 @@
+---
+title: 'Retry safety'
+description: 'Review unguarded operations that can survive a failed migration.'
+---
+
+Review unguarded operations that can survive a failed migration. The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+
+Zenlev checks migration SQL, static builders and generated plans with matching evidence.
+
+## Configuration
+
+```ts
+export default {
+  lint: {
+    rules: {
+      'zenlev/sql/retry-safety': ['warn', { variants: { create: 'error' } }],
+    },
+  },
+}
+```
+
+## Parameters
+
+Set `create`, `drop` under `variants` to `off`, `warn` or `error`. Omitted variants inherit the level. Disabling the rule disables all variants.
+
+## Example
+
+```sql
+CREATE INDEX CONCURRENTLY item_code ON app.item (code);
+```
+
+For non-atomic work, inspect the definition and validity of any residual index before retrying. `IF NOT EXISTS` does not verify equivalence. `DROP TABLE IF EXISTS app.old_item` tolerates absence. MySQL can commit DDL implicitly. Temporary table DDL cannot roll back even without an implicit commit.
