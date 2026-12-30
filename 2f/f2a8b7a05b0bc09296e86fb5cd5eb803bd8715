@@ -1,0 +1,154 @@
+test/lint/source/operations.test.ts
+  s_81b84a639c3dad::t_c63104b7aa327b 4,230-237
+  s_81b84a639c3dad::t_e4c42435d016f1 224,226-228
+  s_81b84a639c3dad::t_134e088d944036 223,225,229,238
+test/lint/rules/correctness.test.ts
+  s_81b84a639c3dad::t_fee4dfdf8566b1 132-134
+  s_81b84a639c3dad::t_134e088d944036 131,135
+  s_81b84a639c3dad::t_e129ec4247dbc2 136-138
+src/lint/rules/validation.ts
+  s_81b84a639c3dad::t_f7b0af31a8a019 1,17,49,56-61,76,94
+src/lint/source/query.ts
+  s_81b84a639c3dad::t_b77822ee49bb4a 44-46
+src/lint/runner.ts
+  s_81b84a639c3dad::t_611d4975d5b2a7 393
+website/content/docs/reference/rules/foreign-key-removal.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 32,35-37
+test/lint/operations/replay.test.ts
+  s_81b84a639c3dad::t_bd7f03daef6003 58-62,159-167
+  s_81b84a639c3dad::t_b46ddc3d3fe6b7 89,100-103,157-158,168-173
+  s_81b84a639c3dad::t_b8dc4d05ef40b3 2,51-57,63-77,174
+src/lint/source/statement.ts
+  s_81b84a639c3dad::t_084631f0398e7c 16,23-27,295-296,303-305
+  s_81b84a639c3dad::t_793ddb171e8ba4 292-294,298-300
+src/lint/source/migration.ts
+  s_81b84a639c3dad::t_7fcb92bb123764 211-214
+  s_81b84a639c3dad::t_6e68da00272b18 219-224
+src/lint/source/tokens.ts
+  s_81b84a639c3dad::t_6e68da00272b18 168-170
+  s_81b84a639c3dad::t_0c0ce04e9ffd76 167,171,191-195,210-211
+  s_81b84a639c3dad::t_084631f0398e7c 196-199
+website/scripts/verify-build.ts
+  s_81b84a639c3dad::t_1942acebc1c4b3 286-293
+src/lint/source/sql.ts
+  s_81b84a639c3dad::t_7fcb92bb123764 139
+  s_81b84a639c3dad::t_6e68da00272b18 103-110
+website/content/docs/reference/rules/enum-position.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 32
+src/lint/postgresql/access.ts
+  s_81b84a639c3dad::t_77591b840b643a 66-67,73-77
+  s_81b84a639c3dad::t_af7eb4901dfed3 2,22-24,29,62-63,78,85,89-90,110,191
+  s_81b84a639c3dad::t_e4c42435d016f1 60-61,68-72,79-84,86-88,115,176,182
+test/lint/operations/selection.test.ts
+  s_81b84a639c3dad::t_48ced769630ed3 55-56
+test/lint/rules/authored-conventions.test.ts
+  s_81b84a639c3dad::t_48ced769630ed3 80-81
+test/lint/rules/validation.test.ts
+  s_81b84a639c3dad::t_611d4975d5b2a7 19-26
+  s_81b84a639c3dad::t_b46ddc3d3fe6b7 82-85,213-215
+src/lint/source/kysely/table.ts
+  s_81b84a639c3dad::t_6e68da00272b18 111-115
+  s_81b84a639c3dad::t_7fcb92bb123764 72
+test/lint/parser-guidance.test.ts
+  s_81b84a639c3dad::t_5c3b7a51cdb1b5 47-49
+  s_81b84a639c3dad::t_48ced769630ed3 4,33-34,36-43,50
+  s_81b84a639c3dad::t_700639d6033c83 35,44-46
+src/lint/postgresql/correctness.ts
+  s_81b84a639c3dad::t_e4c42435d016f1 131
+  s_81b84a639c3dad::t_af7eb4901dfed3 2,117-118,130,132
+  s_81b84a639c3dad::t_fee4dfdf8566b1 119-129
+  s_81b84a639c3dad::t_7de9d5410f95f7 133-134
+website/content/docs/reference/rules/transaction-balance.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 6
+website/content/docs/reference/rules/authored-qualification.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 8
+src/lint/rules/maintenance.ts
+  s_81b84a639c3dad::t_f7b0af31a8a019 1,24,31,104,124
+  s_81b84a639c3dad::t_bd7f03daef6003 39-40
+src/lint/rules/table-changes.ts
+  s_81b84a639c3dad::t_f7b0af31a8a019 1,17-19,27,101,124
+  s_81b84a639c3dad::t_bd7f03daef6003 75-78
+  s_81b84a639c3dad::t_0b417d3ed78932 34,63
+test/lint/rules/operation-policy.test.ts
+  s_81b84a639c3dad::t_e4c42435d016f1 136-138,154,338-341,343,345-349
+  s_81b84a639c3dad::t_af7eb4901dfed3 133-135,139,142
+  s_81b84a639c3dad::t_134e088d944036 153,155,336-337,342,344
+  s_81b84a639c3dad::t_b0baf63dc92dbc 350
+test/lint/rules/access-change.test.ts
+  s_81b84a639c3dad::t_134e088d944036 131,231-232,235,244,246-248
+  s_81b84a639c3dad::t_e4c42435d016f1 132-135,143,233-234,236-243,245
+  s_81b84a639c3dad::t_81c89ad906fe7c 249
+website/content/docs/reference/rules/maintenance-lock.mdx
+  s_81b84a639c3dad::t_2d87c409e08819 32-36
+  s_81b84a639c3dad::t_1942acebc1c4b3 6
+src/lint/source/portable-operations.ts
+  s_81b84a639c3dad::t_6e68da00272b18 50-53,55-101,136-140
+  s_81b84a639c3dad::t_91f00562b4fd32 2,21,35,132-135,141-142
+  s_81b84a639c3dad::t_793ddb171e8ba4 37-42
+  s_81b84a639c3dad::t_084631f0398e7c 43,110
+test/lint/source/regressions.test.ts
+  s_81b84a639c3dad::t_084631f0398e7c 42-44,62-68
+  s_81b84a639c3dad::t_6e68da00272b18 14,17-19,25-41,76-80,82-85
+  s_81b84a639c3dad::t_4f77b08b378961 45-61
+  s_81b84a639c3dad::t_793ddb171e8ba4 15-16,69-71
+  s_81b84a639c3dad::t_97c71828ee1bf3 6-13,20-24,72-75,81,86-88
+src/lint/operations/replay.ts
+  s_81b84a639c3dad::t_f7b0af31a8a019 44,62,172,175-176,241,281,307-312,379,471-472,479,510,522,543,560
+  s_81b84a639c3dad::t_bd7f03daef6003 152-156,166-168,173-174,380-384,465-470
+  s_81b84a639c3dad::t_b8dc4d05ef40b3 236,564
+test/lint/source/migration.test.ts
+  s_81b84a639c3dad::t_ee297787df5e23 34-35
+  s_81b84a639c3dad::t_6e68da00272b18 36-38,47-50
+  s_81b84a639c3dad::t_97c71828ee1bf3 28-33,39-46,51-52
+test/lint/rules/maintenance.test.ts
+  s_81b84a639c3dad::t_bd7f03daef6003 29-31,33-39
+  s_81b84a639c3dad::t_b46ddc3d3fe6b7 17-28,32,40
+src/lint/source/kysely/context.ts
+  s_81b84a639c3dad::t_7fcb92bb123764 67
+test/lint/rules/table-changes.test.ts
+  s_81b84a639c3dad::t_b8dc4d05ef40b3 98,105
+  s_81b84a639c3dad::t_b46ddc3d3fe6b7 94-97
+website/content/docs/reference/rules/identity-generation.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 32
+src/lint/postgresql/operation-policy.ts
+  s_81b84a639c3dad::t_af7eb4901dfed3 2,29-30,96
+src/lint/postgresql/operations.ts
+  s_81b84a639c3dad::t_af7eb4901dfed3 45
+src/lint/rules/definitions.ts
+  s_81b84a639c3dad::t_611d4975d5b2a7 615-622,627-640
+  s_81b84a639c3dad::t_5eae288f71bf51 623,626
+src/lint/rules/index-safety.ts
+  s_81b84a639c3dad::t_f7b0af31a8a019 1,104,113,127,138-139
+website/content/docs/reference/rules/lock-budget.mdx
+  s_81b84a639c3dad::t_1942acebc1c4b3 28
+src/lint/plugin.ts
+  s_81b84a639c3dad::t_3d7cb91c26f923 160
+src/lint/postgresql/catalog.ts
+  s_81b84a639c3dad::t_9ac9a445338e0e 120,123,152
+src/lint/postgresql/table-changes.ts
+  s_81b84a639c3dad::t_67d4b87427e1de 25-31
+src/lint/rules/correctness.ts
+  s_81b84a639c3dad::t_732826131302f0 1,35
+test/lint/rules/catalog-inventory.test.ts
+  s_81b84a639c3dad::t_ecf6fb10e7ac8c 83-84
+website/content/docs/reference/rules/access-change.mdx
+  s_81b84a639c3dad::t_f756412901a863 8
+website/content/docs/reference/rules/operation-policy.mdx
+  s_81b84a639c3dad::t_56f5082b795163 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2ff2a8b7a05b0bc09296e86fb5cd5eb803bd8715",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
