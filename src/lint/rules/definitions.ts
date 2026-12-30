@@ -7,6 +7,24 @@ export interface RuleDefinition {
   readonly schema: NonNullable<LintRule['meta']['schema']>
 }
 
+export function variantSchema(names: readonly string[]) {
+  return [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        variants: {
+          type: 'object',
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            names.map((name) => [name, { enum: ['off', 'warn', 'error'] }]),
+          ),
+        },
+      },
+    },
+  ]
+}
+
 const stringList = { type: 'array', items: { type: 'string' }, uniqueItems: true }
 const stringValue = { type: 'string' }
 const booleanValue = { type: 'boolean' }

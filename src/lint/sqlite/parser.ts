@@ -7,7 +7,13 @@ export async function sqliteStatements(text: string): Promise<StatementRange[]> 
   )
   const result = parse(text)
   if (result.status === 'error')
-    throw new Error(result.errors.map(({ message }) => message).join('\n'))
+    return [
+      {
+        start: result.errors[0]?.span.offset ?? 0,
+        end: result.errors[0]?.span.offset ?? 0,
+        rejected: 'unsupported',
+      },
+    ]
   return result.root.cmds.map(({ span }) => ({
     start: span.offset,
     end: span.offset + span.length,

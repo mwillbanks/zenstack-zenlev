@@ -12,6 +12,8 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { identity as qualifiedIdentity } from '../identity'
 import { resolveIndexDrops } from './indexes'
+import { replayOperations } from './operations/replay'
+import { operationVisitors } from './operations/rules'
 import { builtinRules } from './rules'
 import type {
   LintConfig,
@@ -27,7 +29,6 @@ import type {
   LintRulePlugin,
   LintSelector,
   LintSource,
-  LintTrustedSink,
   LintTrustedSinkUse,
 } from './types'
 
@@ -42,6 +43,8 @@ interface RuleGroup {
 }
 
 export interface LintBatch extends LintInput {
+  readonly transactional?: boolean | undefined
+  readonly targetVersion?: string | undefined
   readonly context?: readonly LintNode[]
   readonly includeRule?: (id: string) => boolean
   readonly includeObjectKind?: true
@@ -187,6 +190,14 @@ function validateConfig(config: LintConfig): void {
     (typeof config.dialect !== 'string' || !config.dialect.trim())
   )
     throw new TypeError('lint.dialect must be a nonempty string')
+  if (
+    config.targetVersion !== undefined &&
+    (!config.dialect ||
+      typeof config.targetVersion !== 'string' ||
+      !/^[1-9]\d*(?:\.(?:0|[1-9]\d*)){0,2}$/.test(config.targetVersion) ||
+      config.targetVersion.split('.').some((part) => !Number.isSafeInteger(Number(part))))
+  )
+    throw new TypeError('lint.targetVersion requires a dialect and a numeric engine version')
   for (const key of ['sql', 'source', 'namespaces', 'presets'] as const)
     if (config[key] !== undefined) strings(config[key], 'lint.' + key)
   if (config.rules !== undefined) record(config.rules, 'lint.rules')
@@ -275,8 +286,7 @@ export async function createLintRunner(config: LintConfig, cwd: string, base = c
     batches: readonly LintBatch[],
     options: LintOptions = {},
     files = 0,
-  ): Promise<LintResult> =>
-    evaluate(groups, batches, cwd, exceptions, config.trustedSinks ?? [], options, files)
+  ): Promise<LintResult> => evaluate(groups, batches, cwd, exceptions, config, options, files)
   return Object.assign(run, {
     requiredOptionsFor(id: string, node: LintNode): unknown {
       const group = groups.find((group) => group.id === id)
@@ -296,10 +306,12 @@ async function evaluate(
   batches: readonly LintBatch[],
   cwd: string,
   exceptions: readonly LintException[],
-  trustedSinks: readonly LintTrustedSink[],
+  config: LintConfig,
   options: LintOptions,
   files: number,
 ): Promise<LintResult> {
+  const trustedSinks = config.trustedSinks ?? []
+  const ordinal = new WeakMap<LintGap, string>()
   const trustedSinkUses: LintTrustedSinkUse[] = []
   lintOptions(options)
   const diagnostics: LintDiagnostic[] = []
@@ -326,6 +338,109 @@ async function evaluate(
     }
     return cached
   }
+  const operationGroups = groups.filter((group) => operationVisitors.has(group.rule))
+  if (operationGroups.length) {
+    const owners = batches.flatMap((batch) => (batch.operations ?? []).map(() => batch))
+    const frames = replayOperations(batches, {
+      dialect: config.dialect,
+      targetVersion: config.targetVersion,
+    })
+    for (const [index, frame] of frames.entries()) {
+      const batch = owners[index]!
+      const node = frame.operation.anchor
+      const source = relativeSource(cwd, node.source)
+      const identity = lintIdentity(node)
+      const selected = new Map<string, { specificity: number; diagnostic: LintDiagnostic }>()
+      const position = [...frame.operation.order, index]
+        .map((n) => String(n).padStart(12, '0'))
+        .join('.')
+      for (const group of operationGroups) {
+        const { id, rule } = group
+        if (batch.includeRule && !batch.includeRule(id)) continue
+        const setting = effectiveSetting(group, node)
+        if (setting.severity === 'off') continue
+        const options = setting.options[0] as
+          { variants?: Record<string, Setting['severity']> } | undefined
+        if (frame.conflict) {
+          const gap = {
+            source,
+            identity,
+            ruleId: id,
+            message: 'Conflicting dialect or target version evidence for this operation',
+          }
+          ordinal.set(gap, position + '\0' + id)
+          gaps.push(gap)
+          continue
+        }
+        const pending: import('./operations/rules').OperationFinding[] = []
+        operationVisitors.get(rule)!(frame, (finding) => pending.push(finding))
+        for (const finding of pending) {
+          const severity =
+            (finding.variant &&
+            options?.variants &&
+            Object.hasOwn(options.variants, finding.variant)
+              ? options.variants[finding.variant]
+              : undefined) ?? setting.severity
+          if (severity === 'off') continue
+          const message = rule.meta.messages[finding.messageId]
+          if (typeof message !== 'string')
+            throw new TypeError('Unknown message ' + finding.messageId + ' for ' + id)
+          const sortKey = position + '\0' + id + '\0' + finding.hazard
+          const objectKind = batch.includeObjectKind ? node.kind : undefined
+          if (finding.gap) {
+            const gap = {
+              ruleId: id,
+              message,
+              source,
+              identity,
+              ...(objectKind ? { objectKind } : {}),
+            }
+            ordinal.set(gap, sortKey)
+            gaps.push(gap)
+            continue
+          }
+          const base =
+            localFingerprint(source, id, identity, message, node.kind) ??
+            fingerprint(source, id, identity, await fileHash(source), undefined, objectKind)
+          const key = createHash('sha256')
+            .update(JSON.stringify([base, frame.operation.order, finding.hazard]))
+            .digest('hex')
+          const matching = exceptions.filter(
+            (entry) =>
+              entry.ruleId === id &&
+              (entry.identity === undefined || entry.identity === identity) &&
+              (entry.fingerprint === undefined || entry.fingerprint === key),
+          )
+          if (matching.length) {
+            suppressed++
+            for (const exception of matching) appliedExceptions.add(exception)
+            continue
+          }
+          const prior = selected.get(finding.hazard)
+          const strongest = prior?.diagnostic.severity === 'error' ? 'error' : severity
+          const candidate = {
+            ruleId: id,
+            message,
+            identity,
+            source,
+            fingerprint: key,
+            ...(objectKind ? { objectKind } : {}),
+          }
+          const retain =
+            prior &&
+            (prior.specificity > finding.specificity ||
+              (prior.specificity === finding.specificity && prior.diagnostic.ruleId < id))
+          const diagnostic = { ...(retain ? prior.diagnostic : candidate), severity: strongest }
+          ordinal.set(diagnostic, position + '\0' + diagnostic.ruleId + '\0' + finding.hazard)
+          selected.set(finding.hazard, {
+            specificity: retain ? prior.specificity : finding.specificity,
+            diagnostic,
+          })
+        }
+      }
+      for (const { diagnostic } of selected.values()) diagnostics.push(diagnostic)
+    }
+  }
   for (const batch of batches) {
     const catalog = structuredClone(batch.context ?? [])
     const nodes = resolveIndexDrops(structuredClone(batch.nodes), catalog)
@@ -343,6 +458,7 @@ async function evaluate(
     for (const group of groups) {
       const { id, rule } = group
       if (batch.includeRule && !batch.includeRule(id)) continue
+      if (operationVisitors.has(rule)) continue
       const partitions = new Map<Setting, LintNode[]>()
       for (const node of nodes) {
         const effective = effectiveSetting(group, node)
@@ -436,6 +552,7 @@ async function evaluate(
       item.source?.path ?? '',
       item.source?.line.toString().padStart(12, '0') ?? '',
       item.source?.column.toString().padStart(12, '0') ?? '',
+      ordinal.get(item) ?? '',
       item.identity ?? '',
       item.objectKind ?? '',
       item.message,
@@ -462,7 +579,12 @@ async function evaluate(
             ]),
           )
           .digest('hex')
-    const key = localFingerprint(source, ruleId, objectId, message, objectKind) ?? legacyKey
+    const baseKey = localFingerprint(source, ruleId, objectId, message, objectKind) ?? legacyKey
+    const key = ordinal.has(gap)
+      ? createHash('sha256')
+          .update(baseKey + ordinal.get(gap))
+          .digest('hex')
+      : baseKey
     const matching = exceptions.filter(
       (entry) =>
         entry.ruleId === ruleId &&

@@ -1,3 +1,4 @@
+import type { MigrationOperation, OperationFact } from '../../operations/types'
 import type { Node } from 'oxc-parser'
 import { identity } from '../../../identity'
 import type { LintGap, LintNode, LintSource } from '../../types'
@@ -5,11 +6,88 @@ import { extractExpressionCalls } from '../query'
 import { identifier, keyword, tokenize, words } from '../tokens'
 import { staticSql } from './ast'
 
+/** Both schema diff and authored builders compile ordinary, nonconcurrent DDL. */
+export function schemaOperations(
+  nodes: readonly LintNode[],
+  source: LintSource,
+  provenance: 'builder' | 'generated',
+  modifiers: {
+    guarded: boolean
+    cascade: boolean
+    subtype?: string
+    additions?: ReadonlySet<string>
+    columnMethods?: ReadonlyMap<LintNode, string>
+    uncertain?: boolean
+  },
+): MigrationOperation[] {
+  const operations: MigrationOperation[] = []
+  for (const node of nodes) {
+    const { kind, action, name, schema } = node
+    const target =
+      kind === 'index' && action === 'drop' ? name : (node.table ?? node.previousName ?? name)
+    const relation = [...(schema ? [schema] : []), target].map((name) => ({ name, spelling: name }))
+    const guarded = modifiers.guarded
+    const subtype = modifiers.subtype ? { subtype: modifiers.subtype } : {}
+    let fact: OperationFact
+    if (kind === 'index' && (action === 'create' || action === 'drop'))
+      fact = {
+        kind,
+        action,
+        relation,
+        guarded,
+        cascade: modifiers.cascade,
+        concurrent: false,
+        targets: 1,
+      }
+    else if ((kind === 'schema' || kind === 'enum') && (action === 'create' || action === 'drop'))
+      fact = { kind, action, relation, guarded }
+    else if (kind === 'table' && (action === 'create' || action === 'alter' || action === 'drop'))
+      fact = { kind, action, relation, guarded, ...subtype }
+    else if (
+      kind === 'column' &&
+      (action === 'create' || action === 'alter' || action === 'drop' || action === 'rename')
+    )
+      fact = {
+        kind,
+        action: modifiers.additions?.has(name) ? 'add' : action,
+        relation,
+        guarded,
+        ...subtype,
+        ...(modifiers.columnMethods?.has(node)
+          ? { subtype: modifiers.columnMethods.get(node)! }
+          : {}),
+        defaultKnown:
+          'default' in node ||
+          (!node.partial && (action === 'create' || modifiers.additions?.has(name) === true)),
+        nullableKnown: node.nullable !== undefined,
+      }
+    else if (['primary-key', 'unique', 'foreign-key', 'check', 'constraint'].includes(kind))
+      fact = {
+        kind: 'constraint',
+        action: action === 'drop' || action === 'rename' ? action : 'add',
+        relation,
+        name: name || undefined,
+        validated: true,
+      }
+    else continue
+    operations.push({
+      anchor: { ...node, source: node.source ?? source },
+      order: [0, 0, 0, 0, operations.length, 0],
+      continuity: operations.length ? 'same' : 'new',
+      provenance,
+      fact: modifiers.uncertain ? { kind: 'unknown', reason: 'semantics' } : fact,
+    })
+  }
+  return operations
+}
+
 export interface BuilderContext {
   readonly dialect: string | undefined
   readonly schema: string | undefined
   readonly table: string
   readonly source: LintSource
+  readonly location: (node: Node) => LintSource
+  readonly columnMethods: Map<LintNode, string>
   readonly nodes: LintNode[]
   readonly gaps: LintGap[]
   readonly isSql: (node: Node) => boolean

@@ -2,7 +2,7 @@ import type { CallExpression, Node } from 'oxc-parser'
 import { identity } from '../../identity'
 import type { LintInput, LintSource } from '../types'
 import { chainOf, memberName, methodOf, qualified, staticSql, staticString } from './kysely/ast'
-import { emit, type BuilderContext } from './kysely/context'
+import { emit, schemaOperations, type BuilderContext } from './kysely/context'
 import { readTable } from './kysely/table'
 
 export { memberName, staticString } from './kysely/ast'
@@ -198,15 +198,21 @@ export function readKyselyBuilder(
       method === 'createIndex' || method === 'dropIndex'
         ? { name: objectName, schema }
         : qualified(objectName, schema)
+    let uncertain = false
     const context: BuilderContext = {
       dialect,
       schema: target.schema,
       table: target.name,
       source: location(expression),
+      location,
+      columnMethods: new Map(),
       nodes: [],
       gaps: [],
       isSql,
-      gap,
+      gap(node, message) {
+        uncertain = true
+        gap(node, message)
+      },
     }
     if (method === 'createIndex') readIndex(chain.slice(1), context, target.name, first)
     else if (method === 'dropIndex') {
@@ -230,7 +236,7 @@ export function readKyselyBuilder(
       for (const call of chain.slice(1)) {
         const modifier = methodOf(call)
         if (modifier !== 'ifNotExists')
-          gap(call, 'Kysely schema modifier is outside static analysis: ' + modifier)
+          context.gap(call, 'Kysely schema modifier is outside static analysis: ' + modifier)
       }
       emit(context, 'schema', objectName, {
         table: undefined,
@@ -253,7 +259,33 @@ export function readKyselyBuilder(
           else if (node.action === 'create') Object.assign(node, { action: 'alter' })
       }
     }
-    addInput({ nodes: context.nodes, gaps: context.gaps })
+    const methods = chain.map(methodOf)
+    const drops = method === 'dropIndex' || method === 'dropTable'
+    if (
+      drops &&
+      methods.slice(1).some((name) => !['ifExists', 'cascade', 'on', 'restrict'].includes(name))
+    )
+      context.gap(first, 'Kysely drop modifier requires manual review.')
+    const additions = new Set<string>()
+    if (method === 'alterTable')
+      for (const call of chain) {
+        const name = staticString(call.arguments[0])
+        if (methodOf(call) === 'addColumn' && name) additions.add(name)
+      }
+    const operations = schemaOperations(context.nodes, context.source, 'builder', {
+      guarded: methods.includes('ifNotExists') || methods.includes('ifExists'),
+      cascade: methods.includes('cascade'),
+      additions,
+      columnMethods: context.columnMethods,
+      uncertain,
+      ...(method === 'alterTable' && methods[1] ? { subtype: methods[1] } : {}),
+    })
+    // Existing object rules use the full builder span, not a child method.
+    addInput({
+      nodes: context.nodes.map((node) => ({ ...node, source: context.source })),
+      gaps: context.gaps,
+      operations,
+    })
     return true
   }
 }

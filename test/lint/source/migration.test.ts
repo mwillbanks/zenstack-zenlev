@@ -1037,11 +1037,11 @@ test('Kysely alterTable columns keep SQL defaults as column evidence', async () 
 
 test('Kysely alterTable operations outside static analysis remain gaps', async () => {
   const input = await migration(
-    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').dropColumn('old').execute(); }",
+    "export async function up(ctx) { await ctx.db.schema.alterTable('seeds').unrecognized('old').execute(); }",
     'postgresql',
   )
   expect(input.gaps.map(({ message }) => message)).toEqual([
-    'Kysely schema modifier is outside static analysis: dropColumn',
+    'Kysely schema modifier is outside static analysis: unrecognized',
   ])
 })
 

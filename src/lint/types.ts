@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { Environment } from '../types'
+import type { MigrationOperation } from './operations/types'
 
 export interface LintSource {
   readonly path: string
@@ -77,6 +78,11 @@ export interface LintNode {
 }
 
 export interface LintInput {
+  /** Digest of the generated statement, including slots without operation facts. */
+  readonly statementFingerprint?: string
+  /** The producer cannot prove continuity beyond the final operation. */
+  readonly interrupted?: boolean
+  readonly operations?: readonly MigrationOperation[]
   readonly dialect?: string | undefined
   readonly defaultSchema?: string | undefined
   readonly nodes: readonly LintNode[]
@@ -170,6 +176,7 @@ export interface LintCatalogProvider {
 }
 
 export interface LintConfig {
+  readonly targetVersion?: string
   readonly presets?: readonly string[]
   readonly rules?: LintRuleSettings
   readonly dialect?: string

@@ -447,5 +447,6 @@ test('sends registry SQL evidence to write hooks instead of reading a virtual mi
   expect(
     (await service.run((context) => applyRegistryMigration(context, async () => source))).status,
   ).toBe('ok')
-  expect(observed).toHaveBeenCalledWith(source.writePlan)
+  expect(observed).toHaveBeenCalledWith({ ...source.writePlan, transactional: true })
+  expect(source.writePlan).not.toHaveProperty('transactional')
 })

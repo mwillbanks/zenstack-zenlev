@@ -3,11 +3,19 @@ import { postgresStatements } from '../postgresql/parser'
 import { mysqlStatements } from '../mysql/parser'
 import { sqliteStatements } from '../sqlite/parser'
 import { extractStatement } from './statement'
-import { sourceAt, tokenize } from './tokens'
+import { sourceAt, tokenize, type Token } from './tokens'
+import type { MigrationOperation } from '../operations/types'
 
 export interface StatementRange {
   start: number
   end: number
+  rejected?: 'syntax' | 'unsupported'
+  operations?: (
+    text: string,
+    tokens: readonly Token[],
+    source: LintSource,
+    statement: number,
+  ) => MigrationOperation[]
 }
 
 const parse = { postgresql: postgresStatements, mysql: mysqlStatements, sqlite: sqliteStatements }
@@ -17,36 +25,70 @@ export async function parseSqlLintInput(
   dialect: string | undefined,
   source: LintSource,
 ): Promise<LintInput> {
-  if (!dialect || !Object.hasOwn(parse, dialect))
-    return { nodes: [], gaps: [{ message: 'SQL analysis requires a supported dialect.', source }] }
+  function rejected(reason: 'unavailable' | 'syntax' | 'unsupported', start = 0): LintInput {
+    const location = sourceAt(source, sql, start)
+    return {
+      nodes: [],
+      gaps: [
+        {
+          message:
+            reason === 'unavailable'
+              ? 'SQL parser is unavailable.'
+              : reason === 'syntax'
+                ? 'SQL parser rejected the statement.'
+                : 'SQL grammar is not supported.',
+          source: location,
+        },
+      ],
+      operations: [
+        {
+          anchor: { name: 'statement', kind: 'unknown', dialect, origin: 'sql', source: location },
+          fact: { kind: 'unknown', reason },
+          order: [0, 0, 0, 0, 0, 0],
+          continuity: 'unknown',
+          provenance: 'sql',
+        },
+      ],
+    }
+  }
+  if (!dialect || !Object.hasOwn(parse, dialect)) return rejected('unsupported')
+  const operations: MigrationOperation[] = []
   const nodes: LintNode[] = []
   const gaps: LintGap[] = []
   let slices: StatementRange[]
   try {
     slices = await parse[dialect as keyof typeof parse](sql)
-  } catch (error) {
-    return {
-      nodes,
-      gaps: [
-        {
-          message:
-            'SQL parser could not analyze input: ' +
-            (error instanceof Error ? error.message : String(error)),
-          source,
-        },
-      ],
-    }
+  } catch {
+    return rejected('unavailable')
   }
-  for (const slice of slices) {
+  for (const [ordinal, slice] of slices.entries()) {
+    if (slice.rejected) return rejected(slice.rejected, slice.start)
     const text = sql.slice(slice.start, slice.end)
-    const input = extractStatement(
-      text,
-      tokenize(text, dialect),
-      dialect,
-      sourceAt(source, sql, slice.start),
-    )
+    const tokens = tokenize(text, dialect)
+    const location = sourceAt(source, sql, slice.start)
+    const input = extractStatement(text, tokens, dialect, location)
+    if (slice.operations) operations.push(...slice.operations(text, tokens, location, ordinal))
+    else
+      operations.push({
+        anchor: {
+          kind: 'unknown',
+          name: 'statement',
+          dialect,
+          origin: 'sql',
+          source: sourceAt(location, text, tokens[0]?.start ?? 0, text.length),
+        },
+        order: [0, 0, 0, ordinal, 0, 0],
+        provenance: 'sql',
+        continuity: ordinal ? 'same' : 'new',
+        fact: { kind: 'unknown', reason: 'semantics' },
+      })
     nodes.push(...input.nodes)
     gaps.push(...input.gaps)
   }
-  return { nodes, gaps, capabilities: ['sql-objects', 'sql-columns', 'sql-constraints'] }
+  return {
+    nodes,
+    gaps,
+    operations,
+    capabilities: ['sql-objects', 'sql-columns', 'sql-constraints'],
+  }
 }
