@@ -147,7 +147,20 @@ export function postgresOperations(
       token,
     )
   } else if (create)
-    emit({ kind: 'table', action: 'create', relation, guarded: !!create.if_not_exists }, name)
+    emit(
+      {
+        kind: 'table',
+        action: 'create',
+        relation,
+        guarded: !!create.if_not_exists,
+        ...(table?.relpersistence === 't'
+          ? { subtype: 'temporary' }
+          : create.partspec
+            ? { subtype: 'partitioned' }
+            : {}),
+      },
+      name,
+    )
   else if (alter?.objtype === 'OBJECT_TABLE') {
     alter.cmds?.forEach((node, child) => {
       const cmd = 'AlterTableCmd' in node ? node.AlterTableCmd : undefined

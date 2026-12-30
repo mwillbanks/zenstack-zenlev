@@ -58,6 +58,14 @@ export const builtinPresets: Readonly<Record<string, LintConfig>> = {
       'zenlev/zenstack/policies': ['error', { noBroad: true }],
     },
   },
+  'migration-safety': {
+    rules: {
+      'zenlev/postgres/transaction-scope': 'error',
+      'zenlev/postgres/index-concurrency': 'warn',
+      'zenlev/postgres/lock-budget': 'warn',
+      'zenlev/postgres/statement-budget': 'warn',
+    },
+  },
 }
 
 const severities: readonly LintSeverity[] = ['off', 'warn', 'error']

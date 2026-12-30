@@ -1,0 +1,40 @@
+---
+title: 'Statement duration budget'
+description: 'Check for a positive PostgreSQL statement timeout before lock-taking statements.'
+---
+
+`statement_timeout` limits the whole statement, including lock waits. A lock timeout alone does not bound execution. The rule checks authored safeguards, not inherited session values.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/statement-budget': 'warn',
+    },
+  },
+})
+```
+
+## Parameters
+
+No rule-specific options. Zero disables the timeout. A reset or a rolled-back setting cannot establish a new positive budget.
+
+## Example
+
+A change with only a lock budget can continue running after it acquires the lock. Set the statement budget before the change. Use `SET LOCAL` inside a transaction.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
+ALTER TABLE orders ADD COLUMN shipped_at timestamptz;
+COMMIT;
+```

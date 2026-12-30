@@ -101,6 +101,22 @@ export function relationshipJoins(joins: unknown): readonly unknown[] {
   return joins
 }
 
+function operationDefinition(
+  description: string,
+  messages: Readonly<Record<string, string>>,
+  variants?: readonly string[],
+): RuleDefinition & Pick<LintRule['meta'], 'messages'> {
+  return {
+    description,
+    messages,
+    targets: ['PostgreSQL migration operation'],
+    evidence: ['Ordered SQL, static migration builders and generated write plans'],
+    schema: variants
+      ? variantSchema(variants)
+      : [{ type: 'object', additionalProperties: false, properties: {} }],
+  }
+}
+
 export const ruleDefinitions = {
   'naming/model-case': definition(
     'Require the configured identifier case.',
@@ -343,5 +359,36 @@ export const ruleDefinitions = {
     'application query',
     'Statically classified application query source',
     {},
+  ),
+  'postgres/transaction-scope': operationDefinition(
+    'Keep concurrent index operations outside transactions.',
+    {
+      illegal:
+        'Concurrent index operations cannot run in a transaction. Move this operation outside the transaction.',
+      unknown:
+        'Cannot verify transaction scope. Confirm that the concurrent index operation runs outside a transaction.',
+    },
+  ),
+  'postgres/index-concurrency': operationDefinition(
+    'Limit blocking during index creation and deletion.',
+    {
+      create:
+        'Index creation can block writes. Check for a permanent, nonpartitioned table before using CREATE INDEX CONCURRENTLY outside a transaction.',
+      drop: 'Index deletion can block access. Verify a standalone, permanent, nonpartitioned index before using DROP INDEX CONCURRENTLY outside a transaction.',
+      restricted:
+        'Index work can block access. Review target restrictions and schedule a maintenance window.',
+    },
+    ['create', 'drop'],
+  ),
+  'postgres/lock-budget': operationDefinition('Bound lock waits before PostgreSQL operations.', {
+    missing:
+      'No positive lock_timeout was verified in this plan. Set a positive lock_timeout before acquiring locks or verify the inherited value.',
+  }),
+  'postgres/statement-budget': operationDefinition(
+    'Bound statement execution before PostgreSQL operations.',
+    {
+      missing:
+        'No positive statement_timeout was verified in this plan. Set a positive statement_timeout before execution or verify the inherited value.',
+    },
   ),
 }

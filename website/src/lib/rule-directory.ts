@@ -5,7 +5,7 @@ export const families = {
   constraints: 'Constraints',
   columns: 'Columns',
   objects: 'Objects',
-  postgres: 'Row-level security',
+  postgres: 'PostgreSQL',
   zenstack: 'Policies',
   queries: 'Application queries',
 }

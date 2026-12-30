@@ -14,6 +14,7 @@ export interface OperationState {
   readonly settings: Settings
   readonly session: Settings
   readonly fresh: ReadonlySet<string>
+  readonly restricted: ReadonlySet<string>
   readonly validation: ReadonlyMap<string, boolean | 'unknown'>
 }
 export interface OperationFrame {
@@ -31,7 +32,14 @@ export function relationKey(relation: Relation) {
 function initial(transaction: OperationState['transaction']): OperationState {
   const value = transaction === 'unknown' ? 'unknown' : 'unset'
   const session: Settings = { lock_timeout: value, statement_timeout: value }
-  return { transaction, session, settings: session, fresh: new Set(), validation: new Map() }
+  return {
+    transaction,
+    session,
+    settings: session,
+    fresh: new Set(),
+    restricted: new Set(),
+    validation: new Map(),
+  }
 }
 
 export function replayOperations(
@@ -136,9 +144,10 @@ export function replayOperations(
         (fact.kind === 'session' && fact.effect === 'identity') ||
         (fact.kind === 'table' && fact.subtype === 'renameTo')
       ) {
-        state = { ...state, fresh: new Set(), validation: new Map() }
+        state = { ...state, fresh: new Set(), restricted: new Set(), validation: new Map() }
       } else if (fact.kind === 'timeout') {
-        if (fact.setting === 'all') state = { ...state, fresh: new Set(), validation: new Map() }
+        if (fact.setting === 'all')
+          state = { ...state, fresh: new Set(), restricted: new Set(), validation: new Map() }
         if (fact.local && !active) continue
         const change =
           fact.setting === 'all'
@@ -158,7 +167,14 @@ export function replayOperations(
         const validation = new Map(state.validation)
         for (const constraint of validation.keys())
           if (constraint.startsWith(key + ':')) validation.delete(constraint)
-        state = { ...state, fresh, validation }
+        const restricted = new Set(state.restricted)
+        if (
+          fact.action === 'create' &&
+          (fact.subtype === 'temporary' || fact.subtype === 'partitioned')
+        )
+          restricted.add(key)
+        else restricted.delete(key)
+        state = { ...state, fresh, restricted, validation }
       } else if (fact.kind === 'constraint') {
         const prefix = relationKey(fact.relation) + ':'
         const validation = new Map(state.validation)

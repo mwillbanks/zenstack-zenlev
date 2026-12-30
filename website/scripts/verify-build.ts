@@ -98,7 +98,7 @@ for (const marker of [
 const builder = readFileSync(join(root, 'tools', 'conventions', 'index.html'), 'utf8')
 for (const label of [
   'Rule categories',
-  'Row-level security',
+  'PostgreSQL',
   'Manual review',
   'Scoped overrides',
   'Preview standards',

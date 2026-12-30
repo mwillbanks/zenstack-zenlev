@@ -102,6 +102,34 @@ test('round trips edited rule controls and manual review without dropping hidden
   expect(rules[rls]).toEqual(['off', { noBroad: true }])
 })
 
+test('round trips nested migration variants and restores inherited severity', () => {
+  const id = 'zenlev/postgres/index-concurrency'
+  const state = editPolicy(createEditor(), {
+    dialects: ['postgresql'],
+    presets: ['recommended', 'migration-safety'],
+  })
+  const inherited = inheritedSetting(state.policy, id)
+  expect(inherited).toBe('warn')
+  const schema = conventionCatalog.rules[id]!.schema[0] as OptionSchema
+  const variants = schema.properties!.variants!
+  const { create, drop } = variants.properties!
+  const first = setOptionField({}, 'create', inputOption(create!, 'error'))
+  const both = setOptionField(first, 'drop', inputOption(drop!, 'off'))
+  const setting = updateRuleOption(inherited, 'variants', both)
+  const edited = editPolicy(state, { rules: { [id]: setting } })
+  const imported = importPolicy(editorOutput(edited)!.json)
+  expect(imported.policy.rules[id]).toEqual([
+    'warn',
+    { variants: { create: 'error', drop: 'off' } },
+  ])
+  const remaining = setOptionField(both, 'create', inputOption(create!, ''))
+  expect(updateRuleOption(setting, 'variants', remaining)).toEqual([
+    'warn',
+    { variants: { drop: 'off' } },
+  ])
+  expect(updateRuleOption(setting, 'variants', undefined)).toBe('warn')
+})
+
 test('preserves override precedence and standalone inheritance', () => {
   const id = 'zenlev/queries/no-direct-kysely'
   const standalone = editPolicy(createEditor(), { clientMode: 'standalone' })

@@ -1,0 +1,39 @@
+---
+title: 'Index concurrency'
+description: 'Review ordinary PostgreSQL index builds and drops that can block writes.'
+---
+
+Review ordinary index operations on existing relations. A table created unconditionally in the same transaction can avoid build contention. `IF NOT EXISTS` does not prove freshness.
+
+The opt-in `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.
+Zenlev checks recognized PostgreSQL operations from parsed SQL, static builders and generated plans.
+
+## Configuration
+
+```ts
+import { defineConfig } from '@mwillbanks/zenstack-zenlev'
+
+export default defineConfig({
+  lint: {
+    presets: ['recommended', 'migration-safety'],
+    rules: {
+      'zenlev/postgres/index-concurrency': [
+        'warn',
+        { variants: { create: 'error', drop: 'warn' } },
+      ],
+    },
+  },
+})
+```
+
+## Parameters
+
+`variants.create` and `variants.drop` accept `off`, `warn` or `error`. Omitted variants inherit the rule severity. Setting the rule to `off` disables both.
+
+## Example
+
+An ordinary build on an existing permanent, nonpartitioned table can block writes. Run the concurrent alternative outside a transaction. For a drop, confirm the index is standalone and drop only one at a time. Check temporary and partitioned targets, constraint ownership and `CASCADE` before choosing a strategy.
+
+```sql
+CREATE INDEX CONCURRENTLY orders_customer_idx ON orders (customer_id);
+```

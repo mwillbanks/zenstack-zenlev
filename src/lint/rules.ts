@@ -1,3 +1,4 @@
+import { indexSafetyRules } from './rules/index-safety'
 import { namingRules } from './rules/naming'
 import { keysRules } from './rules/keys'
 import { constraintsRules } from './rules/constraints'
@@ -19,4 +20,5 @@ export const builtinRules: Readonly<Record<string, LintRule>> = {
   ...rlsRules,
   ...policiesRules,
   ...queryRules,
+  ...indexSafetyRules,
 }

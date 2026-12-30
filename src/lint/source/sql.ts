@@ -18,13 +18,21 @@ export interface StatementRange {
   ) => MigrationOperation[]
 }
 
-const parse = { postgresql: postgresStatements, mysql: mysqlStatements, sqlite: sqliteStatements }
+const parsers = {
+  postgresql: { parse: postgresStatements, dependency: 'libpg-query' },
+  mysql: { parse: mysqlStatements, dependency: 'dt-sql-parser' },
+  sqlite: { parse: sqliteStatements, dependency: 'sqlite3-parser' },
+}
 
 export async function parseSqlLintInput(
   sql: string,
   dialect: string | undefined,
   source: LintSource,
 ): Promise<LintInput> {
+  const parser =
+    dialect && Object.hasOwn(parsers, dialect)
+      ? parsers[dialect as keyof typeof parsers]
+      : undefined
   function rejected(reason: 'unavailable' | 'syntax' | 'unsupported', start = 0): LintInput {
     const location = sourceAt(source, sql, start)
     return {
@@ -33,7 +41,9 @@ export async function parseSqlLintInput(
         {
           message:
             reason === 'unavailable'
-              ? 'SQL parser is unavailable.'
+              ? 'SQL parser is unavailable. Check the optional dependency ' +
+                parser?.dependency +
+                '.'
               : reason === 'syntax'
                 ? 'SQL parser rejected the statement.'
                 : 'SQL grammar is not supported.',
@@ -51,13 +61,13 @@ export async function parseSqlLintInput(
       ],
     }
   }
-  if (!dialect || !Object.hasOwn(parse, dialect)) return rejected('unsupported')
+  if (!dialect || !parser) return rejected('unsupported')
   const operations: MigrationOperation[] = []
   const nodes: LintNode[] = []
   const gaps: LintGap[] = []
   let slices: StatementRange[]
   try {
-    slices = await parse[dialect as keyof typeof parse](sql)
+    slices = await parser.parse(sql)
   } catch {
     return rejected('unavailable')
   }
