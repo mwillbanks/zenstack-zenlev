@@ -93,7 +93,10 @@ export function objectOperations(stmt: Statement, tokens: readonly Token[], emit
       objectKind === 'function' && variant !== 'replaceFunction' && keyword(tokens[item.end], '(')
         ? groups(tokens, item.end).map(words).join(',')
         : undefined
-    const parent = variant === 'dropTrigger' ? identifier(tokens, item.end + 1) : undefined
+    const parent =
+      variant === 'dropTrigger' || (rename?.relation && keyword(tokens[item.end], 'ON'))
+        ? identifier(tokens, item.end + 1)
+        : undefined
     const subject = parent
       ? [
           ...(parent.schema ? [{ name: parent.schema, spelling: tokens[item.end + 1]?.text }] : []),

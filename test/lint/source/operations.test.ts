@@ -163,3 +163,59 @@ test.each([
     change === 'RESET ALL' ? 'reset' : change.includes('set_config') ? 'unknown' : 'positive',
   )
 })
+
+test.each([
+  'WITH x AS (INSERT INTO t VALUES (1) RETURNING *) INSERT INTO u SELECT * FROM x',
+  'WITH x AS (DELETE FROM t RETURNING *) INSERT INTO u SELECT * FROM x',
+  "INSERT INTO u SELECT set_config('lock_timeout','0',false)",
+  "INSERT INTO u VALUES (set_config('lock_timeout','0',false))",
+])('invalidates nested INSERT effects before the outer row change: %s', async (statement) => {
+  const seed = statement.includes('DELETE') ? 'INSERT INTO t VALUES (1);' : ''
+  const input = await sql(
+    "BEGIN; SET lock_timeout='5s'; CREATE TABLE t(id int);" +
+      seed +
+      statement +
+      '; ALTER TABLE t ADD COLUMN a int NOT NULL',
+  )
+  const frames = replayOperations([input], { transactional: false })
+  const row = frames.find(
+    (f) => f.operation.fact.kind === 'rows' && f.operation.anchor.name === 'u',
+  )!
+  expect(row.before.tables.get('["t"]')?.populated).toBeUndefined()
+  expect(row.before.settings.lock_timeout).toBe('unknown')
+  expect(row.before.transaction).toBe('explicit')
+  expect(frames.at(-1)!.before.tables.get('["u"]')?.populated).toBe(
+    statement.startsWith('INSERT INTO u VALUES') ? true : 'unknown',
+  )
+})
+test('plain INSERT VALUES keeps independent session and row evidence', async () => {
+  const frames = replayOperations(
+    [
+      await sql(
+        "SET lock_timeout='5s';CREATE TABLE t(id int);INSERT INTO u VALUES (1);ALTER TABLE t ADD COLUMN a int NOT NULL",
+      ),
+    ],
+    { transactional: false },
+  )
+  const before = frames.at(-1)!.before
+  expect(before.settings.lock_timeout).toBe('positive')
+  expect(before.tables.get('["t"]')?.populated).toBe(false)
+  expect(before.tables.get('["u"]')?.populated).toBe(true)
+})
+
+test.each(['TRIGGER', 'RULE', 'POLICY'])(
+  'preserves the qualified parent separately from a renamed %s',
+  async (kind) => {
+    const input = await sql('ALTER ' + kind + ' child ON "app.v1"."T" RENAME TO other')
+    expect(input.operations?.[0]).toMatchObject({
+      anchor: { name: 'child', schema: 'app.v1', table: 'T' },
+      fact: {
+        variant: 'renameObject',
+        relation: [
+          { name: 'app.v1', spelling: '"app.v1"' },
+          { name: 'T', spelling: '"T"' },
+        ],
+      },
+    })
+  },
+)

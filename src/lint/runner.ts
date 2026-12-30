@@ -352,7 +352,24 @@ async function evaluate(
     })
     for (const [index, frame] of frames.entries()) {
       const batch = owners[index]!
-      const node = frame.operation.anchor
+      const { anchor, fact } = frame.operation
+      const child =
+        [
+          'column',
+          'constraint',
+          'tabconstraint',
+          'domconstraint',
+          'attribute',
+          'trigger',
+          'policy',
+          'rule',
+        ].includes(anchor.kind) ||
+        (fact.kind === 'index' && fact.action === 'create') ||
+        (fact.kind === 'access' && /policy/i.test(fact.variant))
+      const node =
+        child && !anchor.identity && anchor.table && anchor.table === anchor.name
+          ? { ...anchor, identity: qualifiedIdentity(anchor.schema, anchor.table, anchor.name) }
+          : anchor
       const anchorSource = relativeSource(cwd, node.source)
       const identity = lintIdentity(node)
       const selected = new Map<string, { specificity: number; diagnostic: LintDiagnostic }>()

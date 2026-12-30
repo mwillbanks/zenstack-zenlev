@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { operationRule } from '../../../src/lint/operations/rules'
 import { variantSchema } from '../../../src/lint/rules/definitions'
 import { createLintRunner } from '../../../src/lint/runner'
+import { parseSqlLintInput } from '../../../src/lint/source'
 import type { MigrationOperation } from '../../../src/lint/operations/types'
 import type { LintConfig } from '../../../src/lint/types'
 
@@ -85,6 +86,46 @@ test('field findings use precise locations without changing operation identity',
   }))
   expect((await check(8, exceptions)).suppressed).toBe(2)
   expect((await check(9, exceptions)).suppressed).toBe(0)
+})
+test('same-named children retain table scope for selectors and exceptions', async () => {
+  const batch = await parseSqlLintInput(
+    'ALTER TABLE app.t ADD COLUMN t serial, DROP COLUMN t, DROP CONSTRAINT t; DROP TRIGGER t ON app.t; DROP POLICY t ON app.t; DROP TABLE app.t',
+    'postgresql',
+    op.anchor.source,
+  )
+  const run = await runner({
+    rules: { 'probe/broad': 'warn' },
+    overrides: [{ identities: ['app.t.t'], rules: { 'probe/broad': 'error' } }],
+    exceptions: [{ ruleId: 'probe/broad', identity: 'app.t', reason: 'table only' }],
+  })
+  const result = await run([batch])
+  expect(result.suppressed).toBe(1)
+  expect(result.diagnostics.map((item) => [item.identity, item.severity])).toEqual(
+    Array(5).fill(['app.t.t', 'error']),
+  )
+})
+test('rename targets distinguish children from standalone objects', async () => {
+  const batch = await parseSqlLintInput(
+    [
+      'ALTER TABLE app.t RENAME CONSTRAINT t TO other',
+      'ALTER TABLE app.t RENAME COLUMN t TO other',
+      'ALTER TRIGGER t ON app.t RENAME TO other',
+      'ALTER POLICY t ON app.t RENAME TO other',
+      'ALTER TYPE app.t RENAME ATTRIBUTE t TO other',
+      'ALTER DOMAIN app.t RENAME CONSTRAINT t TO other',
+      'ALTER RULE t ON app.t RENAME TO other',
+      'ALTER INDEX app.t RENAME TO other',
+      'ALTER TABLE app.t RENAME TO other',
+    ].join('; '),
+    'postgresql',
+    op.anchor.source,
+  )
+  const run = await runner({ rules: { 'probe/broad': 'warn' } })
+  expect((await run([batch])).diagnostics.map((item) => item.identity)).toEqual([
+    ...Array(7).fill('app.t.t'),
+    'app.t',
+    'app.t',
+  ])
 })
 test('reused operations retain the inclusion filter of each occurrence', async () => {
   const run = await runner({ rules: { 'probe/broad': 'error' } })

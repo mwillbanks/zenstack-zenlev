@@ -50,7 +50,7 @@ function enabled(options: Options, name: string) {
 
 function references(
   node: unknown,
-  evidence: { uses: string[]; unqualified: boolean },
+  evidence: { uses: string[]; unqualified: boolean; sideEffects: boolean },
   visible: ReadonlySet<string>,
   field = '',
 ) {
@@ -62,6 +62,12 @@ function references(
     (field !== 'RangeVar' || !visible.has(node.relname))
   )
     evidence.unqualified = true
+  if (
+    'FuncCall' in node ||
+    (field === 'ctequery' &&
+      ('InsertStmt' in node || 'UpdateStmt' in node || 'DeleteStmt' in node || 'MergeStmt' in node))
+  )
+    evidence.sideEffects = true
   if ('TypeCast' in node) {
     const cast = (node as Extract<Statement, { TypeCast: unknown }>).TypeCast
     const value = cast.arg && 'A_Const' in cast.arg ? cast.arg.A_Const.sval?.sval : undefined
@@ -80,7 +86,7 @@ function references(
       []
     if (clause?.recursive) for (const entry of entries) aliases.add(entry.ctename!)
     for (const entry of entries) {
-      references(entry.ctequery, evidence, aliases)
+      references(entry.ctequery, evidence, aliases, 'ctequery')
       aliases.add(entry.ctename!)
     }
     visible = aliases
@@ -102,7 +108,7 @@ export function postgresOperations(
 ): MigrationOperation[] {
   const result: MigrationOperation[] = []
   const uses: string[] = []
-  const evidence = { uses, unqualified: false }
+  const evidence = { uses, unqualified: false, sideEffects: false }
   references(stmt, evidence, new Set())
   if ('DropStmt' in stmt && stmt.DropStmt.removeType === 'OBJECT_TABLE')
     evidence.unqualified = !!stmt.DropStmt.objects?.some(
@@ -206,6 +212,7 @@ export function postgresOperations(
   } else if ('CreateDomainStmt' in stmt || 'AlterDomainStmt' in stmt) domainChange(stmt, emit)
   else if (insert) {
     const query = insert.selectStmt
+    if (evidence.sideEffects) emit({ kind: 'session', effect: 'unresolved' }, 'insert')
     emit(
       {
         kind: 'rows',
@@ -216,6 +223,7 @@ export function postgresOperations(
             : 'unknown',
       },
       name,
+      result.length,
     )
   } else if (reindex) {
     const scope = reindex.kind?.replace('REINDEX_OBJECT_', '') ?? ''
