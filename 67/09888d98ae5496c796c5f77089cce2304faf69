@@ -1,0 +1,19 @@
+website/content/docs/reference/rules/access-change.mdx
+  s_81b84a639c3dad::t_84f990d8092ed6 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6709888d98ae5496c796c5f77089cce2304faf69",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
