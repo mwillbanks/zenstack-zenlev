@@ -117,15 +117,21 @@ test('migration safety category and search include every preset rule even when d
 })
 
 test('the migration safety preset requires PostgreSQL even in mixed projects', () => {
-  for (const dialects of [
-    ['mysql'],
-    ['sqlite'],
-    ['mysql', 'sqlite'],
-    ['mysql', 'postgresql'],
+  for (const [dialects, expected] of [
+    [['mysql'], false],
+    [['sqlite'], false],
+    [['mysql', 'sqlite'], false],
+    [['postgresql'], true],
+    [['mysql', 'postgresql'], true],
+    [['sqlite', 'postgresql'], true],
+    [['mysql', 'sqlite', 'postgresql'], true],
   ] as const) {
     const state = editPolicy(createEditor(), { dialects })
+    expect(editorOutput(state)).toBeDefined()
+    expect(canEnableMigrationSafety(state.policy)).toBe(expected)
     const enabled = editPolicy(state, { presets: ['recommended', 'migration-safety'] })
-    expect(canEnableMigrationSafety(state.policy)).toBe(Boolean(editorOutput(enabled)))
+    expect(Boolean(editorOutput(enabled))).toBe(expected)
+    if (!expected) expect(enabled.error).toContain('requires PostgreSQL')
   }
 })
 
