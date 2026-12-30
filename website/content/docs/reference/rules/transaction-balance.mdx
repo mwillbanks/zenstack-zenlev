@@ -3,7 +3,7 @@ title: 'Transaction balance'
 description: 'Detect nested or unfinished PostgreSQL transactions.'
 ---
 
-A second `BEGIN` does not add depth. One `COMMIT` closes the explicit block. Zenlev points to the nested opener or the opener still active at end of input. An engine wrapper alone does not require a closing statement. Use a savepoint for partial recovery.
+A second `BEGIN` does not add depth. An ordinary `COMMIT` or `ROLLBACK` closes the explicit block. `AND CHAIN` immediately starts another transaction. Zenlev points to the nested opener or the opener still active at end of input. An engine wrapper alone does not require a closing statement. Use a savepoint for partial recovery.
 
 Zenlev checks recognized PostgreSQL statements in SQL and migration or generated plans with equivalent evidence.
 The `migration-safety` preset sets this rule to `warn`. The recommended preset leaves it off.

@@ -69,7 +69,7 @@ function columnType(argument: Node | undefined, context: BuilderContext): string
 function alteredType(argument: Node | undefined, context: BuilderContext): string | undefined {
   const node = unwrap(argument)
   const literal = staticString(node)
-  if (literal !== undefined) return literal
+  if (literal !== undefined) return literal.split(/\s+using\s+/i)[0]
   if (context.dialect !== 'postgresql') return
   const fragment = staticSql(node, context.isSql)
   if (fragment === undefined) return
@@ -108,7 +108,11 @@ function alterColumn(call: CallExpression, context: BuilderContext): void {
       const method = methodOf(modifier)
       const hasUsing =
         method === 'setDataType' &&
-        /\s+using\s+/i.test(staticSql(unwrap(modifier.arguments[0]), context.isSql) ?? '')
+        /\s+using\s+/i.test(
+          staticString(unwrap(modifier.arguments[0])) ??
+            staticSql(unwrap(modifier.arguments[0]), context.isSql) ??
+            '',
+        )
       context.columnMethods.set(column, hasUsing ? 'setDataTypeUsing' : method)
     }
   }

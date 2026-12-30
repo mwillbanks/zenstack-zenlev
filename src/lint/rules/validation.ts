@@ -1,4 +1,4 @@
-import { relationKey } from '../operations/replay'
+import { tableKey } from '../operations/replay'
 import { operationRule } from '../operations/rules'
 import { ruleDefinitions } from './definitions'
 import { finding } from './table-changes'
@@ -14,7 +14,7 @@ export const validationRules = {
         (fact.category !== 'unique' && fact.category !== 'primary')
       )
         return
-      const table = before.tables.get(relationKey(fact.relation))
+      const table = before.tables.get(tableKey(fact.relation, before))
       if (fact.usingIndex) {
         const index = table?.indexes.get(fact.usingIndex)
         if (index?.eligible && table?.partitioned === false) return
@@ -46,18 +46,19 @@ export const validationRules = {
         if (
           fact.action === 'alter' &&
           fact.nullable === false &&
-          before.tables.get(relationKey(fact.relation))?.columns.get(anchor.name)?.nullable !==
+          before.tables.get(tableKey(fact.relation, before))?.columns.get(anchor.name)?.nullable !==
             false
         )
           emit(finding('write-tightening', 'nullability'))
         return
       }
       if (fact.kind !== 'constraint') return
-      const category =
-        fact.category ??
-        (fact.action === 'alter'
-          ? before.tables.get(relationKey(fact.relation))?.constraints.get(fact.name!)?.category
-          : undefined)
+      const prior =
+        fact.action === 'alter'
+          ? before.tables.get(tableKey(fact.relation, before))?.constraints.get(fact.name!)
+          : undefined
+      if (fact.enforced && prior?.enforced && fact.category !== 'timing') return
+      const category = fact.category ?? prior?.category
       if (fact.action === 'alter' && fact.enforced && !category) {
         emit(finding('write-tightening', 'check', true))
         return
@@ -72,7 +73,7 @@ export const validationRules = {
       if (
         fact.action === 'add' &&
         anchor.action === 'create' &&
-        before.tables.get(relationKey(fact.relation))?.populated === false
+        before.tables.get(tableKey(fact.relation, before))?.populated === false
       )
         return
       emit(
@@ -90,7 +91,7 @@ export const validationRules = {
         return
       const category =
         fact.category ??
-        before.tables.get(relationKey(fact.relation))?.constraints.get(fact.name!)?.category
+        before.tables.get(tableKey(fact.relation, before))?.constraints.get(fact.name!)?.category
       if (!category || category === 'foreignKey')
         emit({
           hazard: 'foreign-key-removal',

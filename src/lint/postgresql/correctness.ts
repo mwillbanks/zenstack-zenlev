@@ -1,5 +1,5 @@
 import type { OperationFact } from '../operations/types'
-import { position, type Token } from '../source/tokens'
+import { keyword, position, topLevel, type Token } from '../source/tokens'
 
 type Statement = NonNullable<
   NonNullable<Awaited<ReturnType<typeof import('libpg-query').parse>>['stmts']>[number]['stmt']
@@ -114,10 +114,24 @@ export function correctness(
         const item = select.targetList![i]!
         if ('ResTarget' in item) {
           const first = at(item.ResTarget.location!)
-          const token =
-            item.ResTarget.name && first
-              ? tokens.find((t) => t.start >= first.start && t.value === name)
-              : first
+          let token = first
+          if (item.ResTarget.name && first) {
+            const next = select.targetList![i + 1]
+            const boundary = next && 'ResTarget' in next ? at(next.ResTarget.location!) : undefined
+            const target = topLevel(
+              tokens.slice(tokens.indexOf(first), boundary && tokens.indexOf(boundary)),
+            )
+            const end = target.findIndex(
+              (t, index) =>
+                !keyword(target[index - 1], 'AS') &&
+                !(keyword(t, 'FROM') && keyword(target[index - 1], 'DISTINCT')) &&
+                !t.quoted &&
+                /^(?:FROM|WHERE|GROUP|HAVING|WINDOW|ORDER|LIMIT|OFFSET|FETCH|FOR|WITH|;)$/i.test(
+                  t.value,
+                ),
+            )
+            token = target.slice(0, end < 0 ? undefined : end).findLast((t) => t.value === name)
+          }
           declare('viewColumn', name, i, token)
         }
       })

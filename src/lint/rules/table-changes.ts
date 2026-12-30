@@ -1,4 +1,4 @@
-import { relationKey, type OperationFrame } from '../operations/replay'
+import { tableKey, type OperationFrame } from '../operations/replay'
 import { operationRule, type OperationFinding } from '../operations/rules'
 import type { OperationFact } from '../operations/types'
 import { ruleDefinitions } from './definitions'
@@ -14,10 +14,9 @@ export function version(frame: OperationFrame) {
 const serial = /^(?:smallserial|serial|bigserial|serial[248])$/i
 function canonical(type: string) {
   return type
-    .toLowerCase()
-    .replace(/^character varying$/, 'varchar')
-    .replace(/^timestamp without time zone$/, 'timestamp')
-    .replace(/^timestamp with time zone$/, 'timestamptz')
+    .replace(/^character varying(?=\(|$)/, 'varchar')
+    .replace(/^timestamp(\(\d+\))? without time zone$/, 'timestamp$1')
+    .replace(/^timestamp(\(\d+\))? with time zone$/, 'timestamptz$1')
     .replace(/^integer$/, 'int4')
     .replace(/^bigint$/, 'int8')
 }
@@ -25,20 +24,20 @@ function canonical(type: string) {
 function conversion(frame: OperationFrame, fact: Column, emit: Emit) {
   const { before, operation } = frame
   const prior = before.tables
-    .get(relationKey(fact.relation))
+    .get(tableKey(fact.relation, before))
     ?.columns.get(operation.anchor.name)?.type
   const target = canonical(fact.type!)
   const warn = (gap = false) => emit(finding('column-rewrite', 'typeChange', gap))
   if (fact.transforms) return warn()
   if (!prior) return warn(true)
   const source = canonical(prior)
+  if (source === target && !target.includes('?')) return
   const domain = before.domains.get(JSON.stringify(target.split('.')))
   if (domain) {
     if (domain.constrained) return warn()
     if (domain.base === source) return
     return warn(true)
   }
-  if (source === target && !target.includes('(')) return
   if (/^(text|varchar)(\(.*\))?$/.test(source) && ['text', 'varchar'].includes(target)) return
   if (
     ['timestamp', 'timestamptz'].includes(source) &&
@@ -55,14 +54,13 @@ function conversion(frame: OperationFrame, fact: Column, emit: Emit) {
       'numeric',
       'text',
       'varchar',
-      'varchar()',
       'float8',
       'float4',
       'date',
       'timestamp',
       'timestamptz',
       'uuid',
-    ].includes(target),
+    ].includes(target.replace(/\(-?\d+(?:,-?\d+)*\)$/, '')),
   )
 }
 
@@ -74,7 +72,10 @@ function rewrite(frame: OperationFrame, emit: Emit) {
   } = frame
   if (context.dialect !== 'postgresql' || fact.kind !== 'column') return
   if (fact.action === 'alter' && fact.type) return conversion(frame, fact, emit)
-  if (fact.action !== 'add' || before.tables.get(relationKey(fact.relation))?.populated === false)
+  if (
+    fact.action !== 'add' ||
+    before.tables.get(tableKey(fact.relation, before))?.populated === false
+  )
     return
   const type = fact.type ?? ''
   const warn = (variant: string, gap = false) => emit(finding('column-rewrite', variant, gap))
@@ -97,7 +98,7 @@ function required({ context, before, operation: { fact } }: OperationFrame, emit
     serial.test(fact.type ?? '')
   )
     return
-  const populated = before.tables.get(relationKey(fact.relation))?.populated
+  const populated = before.tables.get(tableKey(fact.relation, before))?.populated
   if (populated === false || fact.value === 'constant' || fact.value === 'volatile') return
   emit(
     finding('required-addition', 'requiredField', populated !== true || fact.value === 'unknown'),
@@ -120,7 +121,7 @@ function scan(frame: OperationFrame, emit: Emit) {
   } = frame
   if (context.dialect !== 'postgresql' || (fact.kind !== 'constraint' && fact.kind !== 'column'))
     return
-  const table = before.tables.get(relationKey(fact.relation))
+  const table = before.tables.get(tableKey(fact.relation, before))
   let columns: readonly string[] | undefined
   if (fact.kind === 'column') {
     if (fact.action !== 'alter' || fact.nullable !== false) return

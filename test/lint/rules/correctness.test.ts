@@ -128,3 +128,11 @@ test('structured create declarations and independent variant levels', async () =
   )
   expect((await run([input])).diagnostics.map((d) => d.severity)).toEqual(['error'])
 })
+
+test.each(['COALESCE(x, 0)', 'x IS DISTINCT FROM x', 'ARRAY[x, x]'])(
+  'anchors duplicate view aliases after %s',
+  async (expression) => {
+    const sql = 'CREATE VIEW v AS SELECT 1 AS x, ' + expression + ' AS x FROM x'
+    expect((await inspect(sql)).alerts[0]?.source?.column).toBe(sql.lastIndexOf('x FROM') + 1)
+  },
+)

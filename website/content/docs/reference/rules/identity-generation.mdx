@@ -29,4 +29,4 @@ Set `serial` under `variants` to `off`, `warn` or `error`. Omitted variants inhe
 CREATE TABLE app.item (id serial PRIMARY KEY, batch bigserial);
 ```
 
-On PostgreSQL 10 or later, consider `bigint GENERATED ALWAYS AS IDENTITY`. Identity does not enforce uniqueness. Unknown and earlier versions receive no identity recommendation.
+On PostgreSQL 10 or later, preserve the column width. Use `integer GENERATED ALWAYS AS IDENTITY` for `serial`, `bigint GENERATED ALWAYS AS IDENTITY` for `bigserial` and `smallint GENERATED ALWAYS AS IDENTITY` for `smallserial`. Identity does not enforce uniqueness. Unknown and earlier versions receive no identity recommendation.

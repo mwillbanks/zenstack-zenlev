@@ -64,6 +64,7 @@ export function schemaOperations(
     else if (['primary-key', 'unique', 'foreign-key', 'check', 'constraint'].includes(kind))
       fact = {
         kind: 'constraint',
+        guarded,
         action: action === 'drop' || action === 'rename' ? action : 'add',
         relation,
         name: name || undefined,

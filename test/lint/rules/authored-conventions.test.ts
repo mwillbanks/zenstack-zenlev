@@ -77,8 +77,8 @@ test('enum position is independent from use and legality', async () => {
   expect(await inspect('postgres/enum-position', add)).toHaveLength(1)
   for (const position of [" BEFORE 'a'", " AFTER 'a'"])
     expect(await inspect('postgres/enum-position', add + position)).toEqual([])
-  for (const version of ['', '11', '12', '13', '16', '17', '18']) {
-    expect(await scope(add, version)).toHaveLength(version === '11' ? 1 : 0)
+  for (const version of ['', '9.6', '10', '11', '12', '13', '16', '17', '18']) {
+    expect(await scope(add, version)).toHaveLength(version && Number(version) < 12 ? 1 : 0)
     expect(await scope(add + use, version)).toHaveLength(version ? 1 : 0)
     expect(await scope(create + add + use, version)).toHaveLength(
       Number(version) >= 12 && Number(version) < 17 ? 1 : 0,

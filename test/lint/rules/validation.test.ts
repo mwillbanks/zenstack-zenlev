@@ -16,6 +16,14 @@ async function assess(sql: string, id: string, version?: string, context: LintNo
     },
     process.cwd(),
   )
+  // Legacy node coverage can be narrower than the ordered operation stream.
+  for (const gap of input.gaps)
+    expect([
+      'ALTER TABLE state changes require catalog or manual review.',
+      'SQL object operation is outside supported analysis.',
+    ]).toContain(gap.message)
+  expect(input.operations?.length).toBeGreaterThan(0)
+  expect(input.operations?.some(({ fact }) => fact.kind === 'unknown')).toBe(false)
   const result = await run([{ ...input, context }])
   return {
     alerts: result.diagnostics.filter((d) => d.ruleId === key).map((d) => d.message),
@@ -70,6 +78,10 @@ test('stored generation does not establish non-nullability', async () => {
       )
     ).alerts,
   ).toHaveLength(1)
+})
+test('repeating enforcement does not tighten writes', async () => {
+  const sql = alter + 'ADD ' + fk + ' NOT VALID;' + alter + 'ALTER CONSTRAINT f ENFORCED'
+  expect((await assess(sql, write, '18')).alerts).toHaveLength(1)
 })
 test('enabling a staged restriction tightens writes', async () => {
   expect(
@@ -198,6 +210,9 @@ test('checks attachment ownership, shape and primary nullability independently',
   ])
     expect((await assess(table + bad + ';' + attach, unique)).alerts).toHaveLength(1)
   expect((await assess(table + index + attach, unique)).alerts).toHaveLength(0)
+  const included = 'CREATE TABLE t(x int NOT NULL, y int);CREATE UNIQUE INDEX i ON t(x) INCLUDE(y);'
+  expect(await assess(included + attach, unique)).toEqual({ alerts: [], gaps: 0 })
+  expect(await assess(included + attach, scan)).toEqual({ alerts: [], gaps: 0 })
   expect((await assess(table + index + attach, scan)).alerts).toHaveLength(1)
   expect(
     (await assess(table.replace('int', 'int NOT NULL') + index + attach, scan)).alerts,

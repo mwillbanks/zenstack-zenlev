@@ -612,24 +612,30 @@ export const ruleDefinitions = {
     }),
     targets: ['Migration operation'],
   },
-  'sql/invalid-syntax': operationDefinition('Reject proven SQL syntax errors.', {
-    syntax: 'Correct the SQL syntax before applying this batch.',
-    gap: 'Check the parser and target grammar before relying on syntax analysis.',
-  }),
-  'sql/invalid-reference': operationDefinition(
-    'Check references against closed query projections.',
-    {
+  'sql/invalid-syntax': {
+    ...operationDefinition('Reject proven SQL syntax errors.', {
+      syntax: 'Correct the SQL syntax before applying this batch.',
+      gap: 'Check the parser and target grammar before relying on syntax analysis.',
+    }),
+    targets: ['Migration operation'],
+  },
+  'sql/invalid-reference': {
+    ...operationDefinition('Check references against closed query projections.', {
       invalid: 'Select a column exported by the common table expression.',
       gap: 'Resolve external or ambiguous columns against the target catalog.',
-    },
-  ),
-  'sql/repeated-assignment': operationDefinition(
-    'Reject duplicate declarations and conflicting column assignments.',
-    {
-      tableColumn: 'Declare each table column only once.',
-      viewColumn: 'Give each view column a distinct name.',
-      updateTarget: 'Assign the whole column only once without separate field updates.',
-    },
-    ['tableColumn', 'viewColumn', 'updateTarget'],
-  ),
+    }),
+    targets: ['Migration operation'],
+  },
+  'sql/repeated-assignment': {
+    ...operationDefinition(
+      'Reject duplicate declarations and conflicting column assignments.',
+      {
+        tableColumn: 'Declare each table column only once.',
+        viewColumn: 'Give each view column a distinct name.',
+        updateTarget: 'Assign the whole column only once without separate field updates.',
+      },
+      ['tableColumn', 'viewColumn', 'updateTarget'],
+    ),
+    targets: ['Migration operation'],
+  },
 }

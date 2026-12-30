@@ -80,6 +80,8 @@ test('publishes only the legacy and opt-in rule inventory with matching runtime 
     const meta = builtinRules[id]!.meta
     expect<object>(meta).toEqual(conventionCatalog.rules['zenlev/' + id]!)
     expect(meta.description).toBeTruthy()
+    if (id.startsWith('sql/'))
+      expect(ruleDefinitions[id as keyof typeof safety].targets).toEqual(['Migration operation'])
     expect(Object.keys(meta.messages).length).toBeGreaterThan(0)
     expect(meta.schema).toEqual(ruleDefinitions[id as keyof typeof safety].schema)
     const [options] = meta.schema as {

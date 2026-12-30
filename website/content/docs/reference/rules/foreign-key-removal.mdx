@@ -29,9 +29,10 @@ No options. Choose `off`, `warn` or `error`.
 
 ## Example
 
-Dropping a known CHECK does not remove a foreign key.
+Dropping a known foreign key removes referential protection.
 
 ```sql
-ALTER TABLE orders ADD CONSTRAINT positive CHECK (amount > 0);
-ALTER TABLE orders DROP CONSTRAINT positive;
+ALTER TABLE orders ADD CONSTRAINT orders_customer_fk
+  FOREIGN KEY (customer_id) REFERENCES customers (id);
+ALTER TABLE orders DROP CONSTRAINT orders_customer_fk;
 ```

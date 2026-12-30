@@ -1,5 +1,5 @@
 import type { MigrationOperation, PolicyVariant } from '../operations/types'
-import type { LintSource } from '../types'
+import type { LintNode, LintSource } from '../types'
 import { identifier, keyword, sourceAt, topLevel, type Token } from './tokens'
 
 const drops: Readonly<Record<string, PolicyVariant>> = {
@@ -18,6 +18,7 @@ export function portableOperations(
   source: LintSource,
   statement: number,
   dialect: string,
+  nodes: readonly LintNode[],
 ) {
   const result: MigrationOperation[] = []
   const alter = keyword(tokens[0], 'ALTER') && keyword(tokens[1], 'TABLE')
@@ -31,16 +32,73 @@ export function portableOperations(
     item: typeof subject,
     child: number,
     target: number,
+    destination?: typeof subject,
   ) => {
-    const relation = objectKind === 'column' ? subject : item
+    const table =
+      objectKind === 'column' || (alter && objectKind === 'index')
+        ? subject
+        : dialect === 'mysql' && objectKind === 'index' && keyword(tokens[item.end], 'ON')
+          ? identifier(tokens, item.end + 1)
+          : undefined
+    const relation = table ?? item
     const parts = [
       ...(relation.schema
         ? [{ name: relation.schema, spelling: tokens[relation.end - 3]?.text }]
         : []),
       { name: relation.name, spelling: relation.token.text },
     ]
+    const column =
+      variant === 'addColumn'
+        ? nodes.find((node) => node.kind === 'column' && node.name === item.name)
+        : undefined
     result.push({
-      fact: { kind: 'object', variant, objectKind, relation: parts, guarded, cascade: false },
+      fact:
+        objectKind === 'column'
+          ? {
+              kind: 'column',
+              action:
+                variant === 'addColumn'
+                  ? 'add'
+                  : variant === 'dropColumn'
+                    ? 'drop'
+                    : variant === 'renameColumn'
+                      ? 'rename'
+                      : 'alter',
+              subtype: variant,
+              relation: parts,
+              guarded,
+              type: column?.type,
+              nullable: column?.nullable,
+              nullableKnown: column?.nullable !== undefined,
+              defaultKnown: variant === 'setDefault' || variant === 'dropDefault' || !!column,
+              value:
+                variant === 'dropDefault' || (column && column.default === undefined)
+                  ? 'absent'
+                  : 'unknown',
+            }
+          : {
+              kind: 'object',
+              variant,
+              objectKind,
+              relation: parts,
+              guarded,
+              cascade: false,
+              ...(destination
+                ? {
+                    destination: [
+                      ...(destination.schema
+                        ? [
+                            {
+                              name: destination.schema,
+                              spelling: tokens[destination.end - 3]?.text,
+                            },
+                          ]
+                        : parts.slice(0, -1)),
+                      { name: destination.name, spelling: destination.token.text },
+                    ],
+                  }
+                : {}),
+            },
       order: [0, 0, 0, statement, child, target],
       continuity: statement || child || target ? 'same' : 'new',
       provenance: 'sql',
@@ -49,7 +107,7 @@ export function portableOperations(
         dialect,
         name: item.name,
         schema: relation.schema,
-        table: objectKind === 'column' ? subject.name : undefined,
+        table: table?.name,
         action: variant.startsWith('drop') ? 'drop' : 'alter',
         origin: 'sql',
         spelling: item.token.text,
@@ -71,7 +129,17 @@ export function portableOperations(
       const word = tail[i]
       const next = tail[i + 1]
       if (keyword(word, 'RENAME') && (keyword(next, 'TO') || keyword(next, 'AS'))) {
-        emit('renameTable', 'table', subject, child, 0)
+        const destination = identifier(tokens, tokens.indexOf(next!) + 1)
+        if (destination) emit('renameTable', 'table', subject, child, 0, destination)
+        continue
+      }
+      if (
+        dialect === 'mysql' &&
+        keyword(word, 'DROP') &&
+        (keyword(next, 'INDEX') || keyword(next, 'KEY'))
+      ) {
+        const index = identifier(tail, i + 2)
+        if (index) emit('dropIndex', 'index', index, child, 0)
         continue
       }
       if (

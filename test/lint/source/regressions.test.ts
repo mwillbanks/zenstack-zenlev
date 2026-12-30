@@ -3,6 +3,89 @@ import { parseSqlLintInput } from '../../../src/lint/source'
 import { node, source } from './fixtures'
 
 describe('SQL source evidence regressions', () => {
+  test('qualifies CTE write targets without treating column-list aliases as tables', async () => {
+    for (const [command, unqualified] of [
+      ['SELECT * FROM q', false],
+      ['UPDATE items SET n=1', true],
+      ['UPDATE main.items SET n=1', false],
+      ['INSERT INTO items SELECT * FROM q', true],
+      ['INSERT INTO main.items SELECT * FROM q', false],
+    ] as const) {
+      const input = await parseSqlLintInput(
+        'WITH p(n) AS MATERIALIZED (SELECT 1), q(n) AS NOT MATERIALIZED (SELECT * FROM p) ' +
+          command,
+        'sqlite',
+        source,
+      )
+      expect(input.gaps).toEqual([])
+      expect(input.operations?.[0]?.authored?.unqualified).toBe(unqualified)
+    }
+  })
+
+  test.each(['mysql', 'sqlite'])('retains %s table and column replay evidence', async (dialect) => {
+    const input = await parseSqlLintInput(
+      'CREATE TABLE items (id integer NOT NULL, n text); ALTER TABLE items ADD COLUMN x text NOT NULL; ALTER TABLE items DROP COLUMN n; ALTER TABLE items RENAME TO updated;',
+      dialect,
+      source,
+    )
+    expect(input.operations?.map(({ fact }) => fact)).toMatchObject([
+      {
+        kind: 'table',
+        fields: [
+          { name: 'id', nullable: false },
+          { name: 'n', nullable: true },
+        ],
+      },
+      { kind: 'column', action: 'add', type: 'text', nullable: false },
+      { kind: 'column', action: 'drop' },
+      { kind: 'object', variant: 'renameTable', destination: [{ name: 'updated' }] },
+    ])
+  })
+
+  test('retains inherited and explicit schemas on portable table renames', async () => {
+    for (const [dialect, destination, schema] of [
+      ['sqlite', 'updated', 'main'],
+      ['mysql', 'shop.updated', 'shop'],
+    ] as const) {
+      const input = await parseSqlLintInput(
+        'ALTER TABLE main.items RENAME TO ' + destination,
+        dialect,
+        source,
+      )
+      expect(input.operations?.[0]?.fact).toMatchObject({
+        variant: 'renameTable',
+        destination: [{ name: schema }, { name: 'updated' }],
+      })
+    }
+  })
+
+  test('keeps MySQL column definitions and index owners separate', async () => {
+    const input = await parseSqlLintInput(
+      'ALTER TABLE items ADD COLUMN x int, ADD COLUMN y varchar(20) NOT NULL; DROP INDEX idx ON shop.items;',
+      'mysql',
+      source,
+    )
+    expect(input.operations).toMatchObject([
+      { fact: { kind: 'column', type: 'int', nullable: true } },
+      { fact: { kind: 'column', type: 'varchar(20)', nullable: false } },
+      { anchor: { schema: 'shop', table: 'items', name: 'idx' }, fact: { variant: 'dropIndex' } },
+    ])
+  })
+
+  test('distinguishes MySQL index and default changes from column drops', async () => {
+    const input = await parseSqlLintInput(
+      'ALTER TABLE items DROP INDEX idx, DROP KEY alt, ALTER COLUMN n SET DEFAULT 3, ALTER COLUMN id DROP DEFAULT;',
+      'mysql',
+      source,
+    )
+    expect(input.operations).toMatchObject([
+      { anchor: { table: 'items', name: 'idx' }, fact: { kind: 'object', variant: 'dropIndex' } },
+      { anchor: { table: 'items', name: 'alt' }, fact: { kind: 'object', variant: 'dropIndex' } },
+      { fact: { kind: 'column', action: 'alter', subtype: 'setDefault', defaultKnown: true } },
+      { fact: { kind: 'column', action: 'alter', subtype: 'dropDefault', value: 'absent' } },
+    ])
+  })
+
   test('infers MySQL SERIAL unique keys without duplicating inline constraints', async () => {
     for (const [column, tableConstraint, count] of [
       ['SERIAL NULL', '', 1],

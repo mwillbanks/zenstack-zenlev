@@ -390,6 +390,7 @@ async function evaluate(
             source: anchorSource,
             identity,
             ruleId: id,
+            ...(batch.includeObjectKind ? { objectKind: node.kind } : {}),
             message: 'Conflicting dialect or target version evidence for this operation',
           }
           ordinal.set(gap, position + '\0' + id)

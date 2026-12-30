@@ -117,8 +117,10 @@ export async function postgres(
         target_columns: string[]
         expression: string | null
         validated: boolean
+        enforced: boolean
       }>`
       SELECT c.conrelid::text AS oid, c.conname AS name, c.contype AS kind, c.convalidated AS validated,
+        COALESCE((to_jsonb(c)->>'conenforced')::boolean, true) AS enforced,
         ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.num ORDER BY k.ord) AS columns,
         t.relname AS target_table, n.nspname AS target_schema,
@@ -147,6 +149,7 @@ export async function postgres(
         ...node('postgresql', kind, constraint.name, table.schema, table.name),
         columns: constraint.columns,
         validated: constraint.validated,
+        enforced: constraint.enforced,
         ...(constraint.target_table === null ? {} : { targetTable: constraint.target_table }),
         ...(constraint.target_schema === null ? {} : { targetSchema: constraint.target_schema }),
         ...(constraint.kind === 'f' ? { targetColumns: constraint.target_columns } : {}),

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { parseSqlLintInput } from '../../../src/lint/source/sql'
 import { replayOperations, relationKey } from '../../../src/lint/operations/replay'
 import type { MigrationOperation, OperationFact } from '../../../src/lint/operations/types'
 
@@ -47,6 +48,33 @@ test('reset all, ambiguous controls and invalid savepoints cannot establish prot
   expect(frames[5]!.before.transaction).toBe('unknown')
   expect(frames[6]!.before.transaction).toBe('unknown')
 })
+test('portable drops and renames retain unrelated index evidence', async () => {
+  const input = await parseSqlLintInput(
+    'DROP INDEX t ON t; ALTER TABLE other RENAME TO moved; ALTER TABLE moved DROP INDEX t',
+    'mysql',
+    { path: 'scope.sql', line: 1, column: 1 },
+  )
+  const context = ['t', 'other'].map((table) => ({
+    kind: 'index',
+    origin: 'catalog' as const,
+    name: 't',
+    table,
+    attachable: true,
+  }))
+  const frames = replayOperations([{ ...input, context }], { dialect: 'mysql' })
+  expect(frames[1]!.before.tables.get('["t"]')?.indexes.has('t')).toBe(false)
+  expect(frames[1]!.before.tables.get('["other"]')?.indexes.has('t')).toBe(true)
+  expect(frames[2]!.before.tables.has('["other"]')).toBe(false)
+  expect(frames[2]!.before.tables.get('["moved"]')?.indexes.has('t')).toBe(true)
+})
+test('guarded constraint additions cannot establish proof', () => {
+  const frames = replay([
+    { kind: 'constraint', action: 'add', name: 'c', relation, guarded: true, validated: true },
+    table,
+  ])
+  expect(frames[1]!.before.tables.get(relationKey(relation))?.constraints.size).toBe(0)
+  expect(frames[1]!.before.validation.size).toBe(0)
+})
 test('constraint validation changes are scoped to their table', () => {
   const add: OperationFact = {
     kind: 'constraint',
@@ -58,6 +86,7 @@ test('constraint validation changes are scoped to their table', () => {
   const frames = replay(
     [
       begin,
+      { ...add, relation: [{ name: 'other', spelling: 'other' }] },
       add,
       { ...add, action: 'validate' },
       { ...add, action: 'drop' },
@@ -68,9 +97,10 @@ test('constraint validation changes are scoped to their table', () => {
     ],
     false,
   )
-  expect([...frames[3]!.before.validation.values()]).toEqual([true])
-  expect(frames[4]!.before.validation.size).toBe(0)
-  expect(frames[6]!.before.validation.size).toBe(0)
+  const other = '["other"]:check'
+  expect(frames[4]!.before.validation.get(relationKey(relation) + ':check')).toBe(true)
+  for (const index of [4, 5, 7]) expect(frames[index]!.before.validation.get(other)).toBe(false)
+  for (const index of [5, 7]) expect(frames[index]!.before.validation.size).toBe(1)
 })
 test('chained commits end freshness and leave a new transaction open', () => {
   const frames = replay(
@@ -123,6 +153,24 @@ test('savepoint snapshots restore local settings, creation and validation withou
   expect(frames[8]!.before.transaction).toBe('explicit')
   expect(frames[10]!.before.settings.lock_timeout).toBe('positive')
   expect(frames[10]!.before.fresh.size).toBe(0)
+})
+test('release leaves changes subject to outer rollback', () => {
+  const frames = replay(
+    [
+      begin,
+      transaction('savepoint'),
+      timeout,
+      table,
+      transaction('release'),
+      transaction('rollback'),
+      table,
+    ],
+    false,
+  )
+  expect(frames[5]!.before.settings.lock_timeout).toBe('positive')
+  expect(frames[5]!.before.tables.has(relationKey(relation))).toBe(true)
+  expect(frames[6]!.before.settings.lock_timeout).toBe('unset')
+  expect(frames[6]!.before.tables.has(relationKey(relation))).toBe(false)
 })
 test('ordinary SET survives commit, not rollback or a session boundary', () => {
   const frames = replay(

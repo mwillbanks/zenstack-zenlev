@@ -91,13 +91,18 @@ test('distinguishes binary compatibility, explicit transformations and unknown t
     ['text', 'varchar', 0],
     ['text', 'text', 0],
     ['text', 'varchar(20)', 1],
+    ['varchar(20)', 'varchar(20)', 0],
+    ['varchar(20)', 'varchar(10)', 1],
+    ['numeric(12,0)', 'numeric(12,0)', 0],
+    ['numeric(12,0)', 'numeric(12,2)', 1],
+    ['integer', '"MixedCase"', 1],
     ['text', 'varchar using lower(x)', 1],
     ['text', 'varchar using x', 0],
     ['integer', 'plain', 0],
     ['integer', 'positive', 1],
   ] as const) {
     const sql =
-      'CREATE DOMAIN plain AS int;CREATE DOMAIN positive AS int CHECK(VALUE>0);CREATE TABLE t(x ' +
+      'CREATE DOMAIN plain AS int;CREATE DOMAIN positive AS int CHECK(VALUE>0);CREATE DOMAIN "MixedCase" AS int CHECK(VALUE>0);CREATE TABLE t(x ' +
       from +
       ');ALTER TABLE t ALTER x TYPE ' +
       to

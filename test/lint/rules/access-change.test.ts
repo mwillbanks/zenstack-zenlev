@@ -128,6 +128,11 @@ test('requires independent transaction and current budget checks with both polic
     'postgresql',
     source,
   )
+  const result = await run([{ ...input, transactional: true }])
+  expect(
+    result.diagnostics.find((d) => d.ruleId === 'zenlev/postgres/transaction-scope')?.source
+      ?.column,
+  ).toBe(74)
   const checked = [
     access,
     option,
@@ -135,11 +140,7 @@ test('requires independent transaction and current budget checks with both polic
     'zenlev/postgres/lock-budget',
     'zenlev/postgres/statement-budget',
   ]
-  expect(
-    (await run([{ ...input, transactional: true }])).diagnostics
-      .map((d) => d.ruleId)
-      .filter((id) => checked.includes(id)),
-  ).toEqual([
+  expect(result.diagnostics.map((d) => d.ruleId).filter((id) => checked.includes(id))).toEqual([
     'zenlev/postgres/transaction-scope',
     'zenlev/postgres/lock-budget',
     'zenlev/postgres/statement-budget',
@@ -226,4 +227,23 @@ test('ignores missing targets and other dialects', async () => {
     expect(
       (await inspect('GRANT SELECT ON t TO r; ALTER ROLE r LOGIN;', dialect)).diagnostics,
     ).toEqual([])
+})
+
+test('tracks default privileges and SQL role names', async () => {
+  const sql =
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA app, audit GRANT SELECT ON TABLES TO PUBLIC; ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM CURRENT_USER; ALTER ROLE ALL RESET ALL; GRANT USAGE ON SCHEMA app TO SESSION_USER, CURRENT_ROLE, "ROLESPEC_PUBLIC"'
+  const input = await parseSqlLintInput(sql, 'postgresql', source)
+  expect(input.operations?.map((op) => op.fact)).toMatchObject([
+    {
+      variant: 'grantPrivilege',
+      recipients: ['PUBLIC'],
+      privileges: ['select'],
+      relation: [{ name: 'app' }],
+    },
+    { variant: 'grantPrivilege', recipients: ['PUBLIC'], relation: [{ name: 'audit' }] },
+    { variant: 'revokePrivilege', recipients: ['CURRENT_USER'] },
+    { variant: 'role', relation: [{ name: 'ALL' }] },
+    { variant: 'grantPrivilege', recipients: ['SESSION_USER', 'CURRENT_ROLE', 'ROLESPEC_PUBLIC'] },
+  ])
+  expect((await inspect(sql)).diagnostics).toHaveLength(5)
 })

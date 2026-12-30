@@ -157,6 +157,7 @@ export function lintPlugin() {
             ...(lint.targetVersion ? { targetVersion: lint.targetVersion } : {}),
             gaps: [...gaps, ...catalog.gaps],
             capabilities: [...capabilities, ...(catalog.capabilities ?? [])],
+            defaultSchema: catalog.defaultSchema,
             context: catalog.nodes,
             ...(plan.command === 'db push' && plan.registryNames
               ? { includeRule: (id: string) => !isAllocatedNamingRule(id) }

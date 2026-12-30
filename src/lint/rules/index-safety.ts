@@ -1,4 +1,4 @@
-import { relationKey } from '../operations/replay'
+import { tableKey } from '../operations/replay'
 import { operationRule } from '../operations/rules'
 import { ruleDefinitions } from './definitions'
 import type { OperationFact } from '../operations/types'
@@ -101,7 +101,7 @@ export const indexSafetyRules = {
           fact.concurrent,
           emit,
         )
-        const key = relationKey(fact.relation)
+        const key = tableKey(fact.relation, before)
         if (fact.concurrent || (fact.scope === 'TABLE' && before.fresh.has(key))) return
         const restricted =
           fact.scope === 'SYSTEM' ||
@@ -110,7 +110,7 @@ export const indexSafetyRules = {
             (node) =>
               ((node.kind === 'invalid-index' && fact.scope !== 'INDEX') ||
                 ['exclusion', 'temporary', 'partitioned'].includes(node.kind)) &&
-              node.schema === operation.anchor.schema &&
+              node.schema === (operation.anchor.schema ?? before.defaultSchema) &&
               (fact.scope === 'INDEX' ? node.name : (node.table ?? node.name)) ===
                 operation.anchor.table,
           )
@@ -124,7 +124,7 @@ export const indexSafetyRules = {
         return
       }
       if (fact.kind !== 'index' || fact.concurrent !== false) return
-      const key = relationKey(fact.relation)
+      const key = tableKey(fact.relation, before)
       if (fact.action === 'create' && before.fresh.has(key)) return
       const restricted =
         fact.action === 'create'
@@ -135,7 +135,8 @@ export const indexSafetyRules = {
               (node) =>
                 ['primary-key', 'unique', 'exclusion'].includes(node.kind) &&
                 node.name === fact.relation.at(-1)?.name &&
-                (!operation.anchor.schema || node.schema === operation.anchor.schema),
+                (!(operation.anchor.schema ?? before.defaultSchema) ||
+                  node.schema === (operation.anchor.schema ?? before.defaultSchema)),
             )
       emit({
         hazard: 'index-concurrency',

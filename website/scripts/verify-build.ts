@@ -283,7 +283,14 @@ for (const slug of ['linting', 'testing', 'migrations', 'agent-skills', 'dynamic
     throw new Error('Missing Quick Start navigation: ' + route)
 }
 const lintGuide = readFileSync(join(root, 'docs/guides/linting/index.html'), 'utf8')
-const guidance = lintGuide.replace(/<[^>]+>/g, '')
+let guidance = ''
+new HTMLRewriter()
+  .on('main', {
+    text(chunk) {
+      guidance += chunk.text
+    },
+  })
+  .transform(lintGuide)
 for (const phrase of [
   'migration-safety',
   'dropTable',

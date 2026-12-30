@@ -5,7 +5,7 @@ description: 'Select individual grants, revocations, policy clauses and row secu
 
 Zenlev checks parsed PostgreSQL migration SQL. Both recommended and migration-safety leave this rule off.
 
-Each grant target or role produces a separate finding. Revoking only delegation rights selects `revokeOption`, not the underlying privilege or membership.
+Each grant target or role produces a separate finding. `ALTER DEFAULT PRIVILEGES` uses the grant or revoke variant for each named schema, or one finding for global defaults. Revoking only delegation rights selects `revokeOption`, not the underlying privilege or membership.
 An `ALTER POLICY` can change roles, visibility and write checks together. Zenlev reports each explicit clause separately.
 Opposing row security transitions do not cancel each other.
 

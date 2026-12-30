@@ -29,4 +29,4 @@ No options. Set the rule level to `off`, `warn` or `error`.
 ALTER TYPE app.phase ADD VALUE 'ready';
 ```
 
-Use `ADD VALUE 'ready' AFTER 'waiting'` or `BEFORE` to document ordering. Commit before use when required. Position does not affect visibility.
+Use `ADD VALUE 'ready' AFTER 'waiting'` or `ADD VALUE 'ready' BEFORE 'waiting'` to document ordering. Commit before use when required. Position does not affect visibility.

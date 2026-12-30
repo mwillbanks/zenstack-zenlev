@@ -22,7 +22,13 @@ function typeName(type: Column['typeName']) {
     names(type.names)
       .join('.')
       .replace(/^pg_catalog\./, '') +
-    (type.typmods ? '()' : '') +
+    (type.typmods
+      ? '(' +
+        type.typmods
+          .map((mod) => ('A_Const' in mod && mod.A_Const.ival ? (mod.A_Const.ival.ival ?? 0) : '?'))
+          .join(',') +
+        ')'
+      : '') +
     (type.arrayBounds ? '[]' : '')
   )
 }

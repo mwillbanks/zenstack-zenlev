@@ -208,12 +208,20 @@ export async function readMigrationLintInputs(
     }
     let previous = false
     let interrupted = false
-    for (const statement of statements) {
+    const steps = statements.flatMap<Node>((statement) =>
+      statement.type === 'VariableDeclaration' ? statement.declarations : [statement],
+    )
+    for (const statement of steps) {
       const first = operations.length
       const before = gaps.length
       visit(statement)
       const expression = statement.type === 'ExpressionStatement' ? statement.expression : statement
-      const result = expression.type === 'ReturnStatement' ? expression.argument : expression
+      const result =
+        expression.type === 'ReturnStatement'
+          ? expression.argument
+          : expression.type === 'VariableDeclarator'
+            ? expression.init
+            : expression
       const call =
         result?.type === 'AwaitExpression'
           ? result.argument

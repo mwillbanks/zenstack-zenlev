@@ -1,4 +1,4 @@
-import { relationKey } from '../operations/replay'
+import { tableKey } from '../operations/replay'
 import { operationRule } from '../operations/rules'
 import { ruleDefinitions } from './definitions'
 
@@ -32,7 +32,7 @@ export const correctnessRules = {
           ? fact.variant
           : fact.kind === 'column' &&
               fact.action === 'create' &&
-              before.tables.get(relationKey(fact.relation))?.columns.has(anchor.name)
+              before.tables.get(tableKey(fact.relation, before))?.columns.has(anchor.name)
             ? 'tableColumn'
             : undefined
       if (variant) emit({ hazard: 'duplicate', specificity: 1, messageId: variant, variant })

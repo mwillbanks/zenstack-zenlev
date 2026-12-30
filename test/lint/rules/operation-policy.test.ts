@@ -130,9 +130,16 @@ async function inspect(
     cases.map(([name]) => [name, name === variant ? 'error' : 'off']),
   )
   const run = await createLintRunner({ presets: [], rules: { [id]: ['warn', { variants }] } }, '.')
+  const input = await parseSqlLintInput(sql, dialect, source)
+  if (dialect === 'postgresql') {
+    expect(input.operations?.length).toBeGreaterThan(0)
+    expect(
+      input.operations?.some((op) => op.fact.kind === 'unknown' && op.fact.reason !== 'semantics'),
+    ).toBe(false)
+  }
   return run([
     {
-      ...(await parseSqlLintInput(sql, dialect, source)),
+      ...input,
       ...(targetVersion ? { targetVersion } : {}),
     },
   ])
@@ -143,7 +150,9 @@ for (const [variant, positive, control, count] of cases) {
     expect(result.diagnostics).toHaveLength(count)
     expect(new Set(result.diagnostics.map((d) => d.fingerprint)).size).toBe(count)
     expect(result.diagnostics.every((d) => d.severity === 'error')).toBe(true)
-    expect((await inspect(variant, control, 'postgresql', '18')).diagnostics).toEqual([])
+    const negative = await inspect(variant, control, 'postgresql', '18')
+    expect(negative.coverage.gaps.filter((gap) => gap.ruleId === id)).toEqual([])
+    expect(negative.diagnostics).toEqual([])
   })
 }
 
@@ -323,4 +332,19 @@ test('selects builder and generated changes from authored operations', async () 
     })
     expect((await run(generated)).diagnostics[0]?.message).toContain(variant)
   }
+})
+
+test('recognizes multiword drop targets and canonical function array signatures', async () => {
+  for (const [variant, kind] of [
+    ['dropTable', 'FOREIGN TABLE'],
+    ['dropView', 'MATERIALIZED VIEW'],
+  ] as const) {
+    const result = await inspect(variant, 'DROP ' + kind + ' IF EXISTS app.a, app.b CASCADE')
+    expect(result.diagnostics.map((d) => d.identity)).toEqual(['app.a', 'app.b'])
+  }
+  const result = await inspect('dropFunction', 'DROP FUNCTION app.f(integer[]), app.f(app.t[][])')
+  expect(result.diagnostics.map((d) => d.identity)).toEqual([
+    'app.f(integer[])',
+    'app.f(app.t[][])',
+  ])
 })

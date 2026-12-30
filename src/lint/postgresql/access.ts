@@ -1,5 +1,5 @@
 import type { OperationFact, Relation } from '../operations/types'
-import { groups, identifier, keyword, topLevel, words, type Token } from '../source/tokens'
+import { groups, identifier, keyword, topLevel, typeName, type Token } from '../source/tokens'
 
 type Statement = NonNullable<
   NonNullable<Awaited<ReturnType<typeof import('libpg-query').parse>>['stmts']>[number]['stmt']
@@ -19,11 +19,14 @@ export const rowSecurity: Readonly<Record<string, Access['variant']>> = {
 function relation(...names: (string | undefined)[]): Relation {
   return names.flatMap((name) => (name ? [{ name, spelling: undefined }] : []))
 }
+function roleName(role?: { rolename?: string; roletype?: string }) {
+  return role?.rolename ?? role?.roletype?.replace(/^ROLESPEC_/, '')
+}
 function names(nodes: Node[] = []): string[] {
   return nodes.flatMap((node) => {
     if ('String' in node) return node.String.sval ?? []
     if ('AccessPriv' in node) return node.AccessPriv.priv_name ?? 'all'
-    if ('RoleSpec' in node) return node.RoleSpec.rolename ?? node.RoleSpec.roletype ?? []
+    if ('RoleSpec' in node) return roleName(node.RoleSpec) ?? []
     if ('DefElem' in node) return node.DefElem.defname ?? []
     return []
   })
@@ -54,10 +57,37 @@ function grants(stmt: Statement, tokens: readonly Token[], emit: Emit) {
       ),
     )
   }
-  if ('GrantStmt' in stmt) {
-    const grant = stmt.GrantStmt
+  const defaults =
+    'AlterDefaultPrivilegesStmt' in stmt ? stmt.AlterDefaultPrivilegesStmt : undefined
+  const grant = 'GrantStmt' in stmt ? stmt.GrantStmt : defaults?.action
+  if (grant) {
     const privileges = grant.privileges ? names(grant.privileges) : ['all']
     const recipients = names(grant.grantees)
+    const access = {
+      kind: 'access',
+      variant: grant.is_grant
+        ? 'grantPrivilege'
+        : grant.grant_option
+          ? 'revokeOption'
+          : 'revokePrivilege',
+      objectKind: grant.objtype,
+      privileges,
+      recipients,
+      options: grant.grant_option ? ['grant'] : [],
+    } as const
+    if (defaults) {
+      const schemas =
+        defaults.options?.flatMap((node) => {
+          if (!('DefElem' in node) || node.DefElem.defname !== 'schemas') return []
+          const arg = node.DefElem.arg
+          return arg && 'List' in arg ? names(arg.List.items) : []
+        }) ?? []
+      if (!schemas.length) schemas.push('DEFAULT PRIVILEGES')
+      schemas.forEach((name, target) =>
+        emit({ ...access, relation: relation(name) }, name, 0, target),
+      )
+      return
+    }
     const top = topLevel(tokens)
     let cursor = top.findIndex((token) => keyword(token, 'ON')) + 1
     grant.objects?.forEach((node, target) => {
@@ -77,31 +107,12 @@ function grants(stmt: Statement, tokens: readonly Token[], emit: Emit) {
       if ('ObjectWithArgs' in node && !node.ObjectWithArgs.args_unspecified) {
         const start = top.findIndex((token, i) => i >= cursor && keyword(token, '('))
         if (start >= 0) {
-          signature = groups(tokens, tokens.indexOf(top[start]!)).map(words).join(',')
+          signature = groups(tokens, tokens.indexOf(top[start]!)).map(typeName).join(',')
           cursor = start + 1
         }
       }
       const name = parts.at(-1)?.name
-      if (name)
-        emit(
-          {
-            kind: 'access',
-            variant: grant.is_grant
-              ? 'grantPrivilege'
-              : grant.grant_option
-                ? 'revokeOption'
-                : 'revokePrivilege',
-            objectKind: grant.objtype,
-            signature,
-            relation: parts,
-            privileges,
-            recipients,
-            options: grant.grant_option ? ['grant'] : [],
-          },
-          name,
-          0,
-          target,
-        )
+      if (name) emit({ ...access, signature, relation: parts }, name, 0, target)
     })
   }
 }
@@ -162,22 +173,13 @@ export function accessOperations(stmt: Statement, tokens: readonly Token[], emit
     option('system', relation('system'), action(stmt.AlterSystemStmt.setstmt?.kind))
   else if ('AlterRoleSetStmt' in stmt) {
     const { role, database, setstmt } = stmt.AlterRoleSetStmt
-    option(
-      'role',
-      relation(role?.rolename ?? role?.roletype ?? 'ALL'),
-      action(setstmt?.kind),
-      0,
-      undefined,
-      database,
-    )
+    option('role', relation(roleName(role) ?? 'ALL'), action(setstmt?.kind), 0, undefined, database)
   } else if ('AlterDatabaseSetStmt' in stmt) {
     const { dbname, setstmt } = stmt.AlterDatabaseSetStmt
     option('database', relation(dbname), action(setstmt?.kind))
   } else if ('AlterRoleStmt' in stmt) {
     const { role, options } = stmt.AlterRoleStmt
-    options?.forEach((_, i) =>
-      option('role', relation(role?.rolename ?? role?.roletype), 'attribute', i),
-    )
+    options?.forEach((_, i) => option('role', relation(roleName(role)), 'attribute', i))
   } else if ('AlterDatabaseStmt' in stmt) {
     const { dbname, options } = stmt.AlterDatabaseStmt
     options?.forEach((_, i) => option('database', relation(dbname), 'attribute', i))
@@ -186,7 +188,7 @@ export function accessOperations(stmt: Statement, tokens: readonly Token[], emit
     const item = identifier(tokens, 2)
     const signature =
       item && keyword(tokens[item.end], '(')
-        ? groups(tokens, item.end).map(words).join(',')
+        ? groups(tokens, item.end).map(typeName).join(',')
         : undefined
     actions?.forEach((node, i) => {
       const arg = 'DefElem' in node ? node.DefElem.arg : undefined

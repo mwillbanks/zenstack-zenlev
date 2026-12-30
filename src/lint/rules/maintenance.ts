@@ -1,4 +1,4 @@
-import { relationKey, type OperationFrame } from '../operations/replay'
+import { tableKey, type OperationFrame } from '../operations/replay'
 import { operationRule, type OperationFinding } from '../operations/rules'
 import { ruleDefinitions } from './definitions'
 
@@ -21,14 +21,14 @@ export function supportsConcurrency(
   return supported
 }
 
-function evidence({ context, operation }: OperationFrame, ...kinds: string[]) {
+function evidence({ context, operation, before }: OperationFrame, ...kinds: string[]) {
   const { schema, table } = operation.anchor
   return context.catalog?.some(
     (node) =>
       node.origin === 'catalog' &&
       kinds.includes(node.kind) &&
       node.enabled !== false &&
-      node.schema === schema &&
+      node.schema === (schema ?? before.defaultSchema) &&
       (node.table ?? node.name) === table,
   )
 }
@@ -36,7 +36,8 @@ function evidence({ context, operation }: OperationFrame, ...kinds: string[]) {
 function partitioned(frame: OperationFrame) {
   const { fact } = frame.operation
   return (
-    ('relation' in fact && frame.before.tables.get(relationKey(fact.relation))?.partitioned) ||
+    ('relation' in fact &&
+      frame.before.tables.get(tableKey(fact.relation, frame.before))?.partitioned) ||
     evidence(frame, 'partitioned')
   )
 }
@@ -100,7 +101,7 @@ export const maintenanceRules = {
       const { fact } = operation
       if (context.dialect !== 'postgresql' || fact.kind !== 'detach' || fact.finalize) return
       const supported = supportsConcurrency('detach', context.targetVersion, fact.concurrent, emit)
-      if (fact.concurrent || before.fresh.has(relationKey(fact.relation))) return
+      if (fact.concurrent || before.fresh.has(tableKey(fact.relation, before))) return
       const eligible =
         supported && !evidence(frame, 'default-partition', 'pending-detach', 'temporary')
       emit({
@@ -120,7 +121,7 @@ export const maintenanceRules = {
         context.dialect !== 'postgresql' ||
         fact.kind !== 'maintenance' ||
         fact.action === 'vacuum' ||
-        before.fresh.has(relationKey(fact.relation))
+        before.fresh.has(tableKey(fact.relation, before))
       )
         return
       emit({

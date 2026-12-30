@@ -52,7 +52,8 @@ test('contradictory target evidence produces nonblocking, independently addressa
     targetVersion: '16',
     rules: { 'probe/broad': 'error' },
   })
-  const result = await run([{ ...input, targetVersion: '15' }])
+  const result = await run([{ ...input, targetVersion: '15', includeObjectKind: true }])
+  expect(result.coverage.gaps.map((gap) => gap.objectKind)).toEqual(['table', 'table'])
   expect(result.status).toBe('ok')
   expect(result.diagnostics).toHaveLength(0)
   expect(new Set(result.coverage.gaps.map((g) => g.fingerprint)).size).toBe(2)

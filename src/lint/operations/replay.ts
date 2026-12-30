@@ -41,6 +41,7 @@ const categories: Readonly<Record<string, ConstraintEvidence['category']>> = {
 export interface CatalogEvidence extends LintNode {
   readonly partitioned?: boolean
   readonly validated?: boolean
+  readonly enforced?: boolean
   readonly attachable?: boolean
 }
 
@@ -58,7 +59,7 @@ function catalogTables(nodes: readonly CatalogEvidence[] | undefined) {
         constraints: new Map(table.constraints).set(node.name, {
           category: categories[node.kind],
           validated: node.validated ?? 'unknown',
-          enforced: node.validated,
+          enforced: node.enforced ?? node.validated,
           proof: node.columns?.find(
             (column) =>
               node.check === '(' + column + ' IS NOT NULL)' ||
@@ -148,7 +149,11 @@ function transition(
     return { ...state, utc: fact.utc, sessionUtc: fact.local ? state.sessionUtc : fact.utc }
   }
   if (!('relation' in fact)) return state
-  const key = relationKey(fact.relation)
+  const key =
+    fact.kind === 'domain' ||
+    (fact.kind === 'object' && ['domain', 'type'].includes(fact.objectKind))
+      ? relationKey(fact.relation)
+      : tableKey(fact.relation, state)
   if (fact.kind === 'domain') {
     const domains = new Map(state.domains)
     if (fact.action === 'other') domains.delete(key)
@@ -158,10 +163,17 @@ function transition(
   }
   if (
     (fact.kind === 'index' && fact.action === 'drop') ||
-    (fact.kind === 'object' && fact.objectKind === 'index' && fact.destination)
+    (fact.kind === 'object' &&
+      fact.objectKind === 'index' &&
+      (fact.destination || fact.variant === 'dropIndex'))
   ) {
     const tables = new Map(state.tables)
     for (const [name, item] of tables) {
+      if (!item.indexes.has(anchor.name)) continue
+      if (fact.kind === 'object' && fact.variant === 'dropIndex' && anchor.table && name !== key)
+        continue
+      const schema = anchor.schema ?? state.defaultSchema
+      if (schema && JSON.parse(name).at(-2) !== schema) continue
       const indexes = new Map(item.indexes)
       indexes.delete(anchor.name)
       tables.set(name, { ...item, indexes })
@@ -221,11 +233,12 @@ function transition(
     if (fact.action === 'rename') constraints.clear()
     else if (fact.name) {
       const prior = constraints.get(fact.name)
-      if (fact.action === 'drop') constraints.delete(fact.name)
+      if (fact.action === 'drop' || fact.guarded) constraints.delete(fact.name)
       else if (
         fact.action === 'alter' &&
         prior &&
         fact.enforced !== undefined &&
+        fact.enforced !== prior.enforced &&
         fact.category !== 'timing'
       )
         constraints.set(fact.name, { ...prior, enforced: fact.enforced, validated: false })
@@ -265,6 +278,7 @@ function transition(
   return { ...state, tables: new Map(state.tables).set(key, next) }
 }
 export interface OperationState {
+  readonly defaultSchema?: string | undefined
   readonly tables: ReadonlyMap<string, TableState>
   readonly domains: ReadonlyMap<string, { base: string | undefined; constrained: boolean }>
   readonly utc: boolean | 'unknown'
@@ -288,6 +302,12 @@ export interface OperationFrame {
 
 export function relationKey(relation: Relation) {
   return JSON.stringify(relation.map((part) => part.name))
+}
+
+export function tableKey(relation: Relation, state: OperationState) {
+  return relation.length === 1 && state.defaultSchema
+    ? JSON.stringify([state.defaultSchema, relation[0]!.name])
+    : relationKey(relation)
 }
 
 function initial(transaction: OperationState['transaction']): OperationState {
@@ -356,7 +376,12 @@ export function replayOperations(
               ? 'managed'
               : 'none',
         )
-        if (continuity !== 'unknown') state = { ...state, tables: catalogTables(context.catalog) }
+        if (continuity !== 'unknown')
+          state = {
+            ...state,
+            defaultSchema: input.defaultSchema,
+            tables: catalogTables(context.catalog),
+          }
         if (state.transaction === 'managed') start = state
       }
       frames.push({ operation, before: state, context, conflict, unfinished: false })
@@ -437,15 +462,21 @@ export function replayOperations(
         (fact.kind === 'object' && fact.objectKind === 'table' && fact.destination) ||
         (fact.kind === 'table' && fact.subtype === 'renameTo')
       ) {
-        const carry = !fact.guarded && fact.relation.length > 1
-        const oldKey = relationKey(fact.relation)
-        const newKey = relationKey(
+        const carry =
+          !fact.guarded &&
+          (fact.relation.length > 1 ||
+            !!state.defaultSchema ||
+            context.dialect === 'mysql' ||
+            context.dialect === 'sqlite')
+        const oldKey = tableKey(fact.relation, state)
+        const newKey = tableKey(
           fact.kind === 'object'
             ? fact.destination!
             : [
                 ...fact.relation.slice(0, -1),
                 { name: operation.anchor.name, spelling: operation.anchor.spelling },
               ],
+          state,
         )
         const tables = new Map(state.tables)
         const prior = tables.get(oldKey)
@@ -476,6 +507,7 @@ export function replayOperations(
       } else if (fact.kind === 'session' && fact.effect === 'identity') {
         state = {
           ...state,
+          defaultSchema: undefined,
           fresh: new Set(),
           restricted: new Set(),
           validation: new Map(),
@@ -487,6 +519,7 @@ export function replayOperations(
         if (fact.setting === 'all')
           state = {
             ...state,
+            defaultSchema: undefined,
             fresh: new Set(),
             restricted: new Set(),
             validation: new Map(),
@@ -507,7 +540,7 @@ export function replayOperations(
           session: fact.local ? state.session : { ...state.session, ...change },
         }
       } else if (fact.kind === 'table' && fact.action !== 'alter') {
-        const key = relationKey(fact.relation)
+        const key = tableKey(fact.relation, state)
         const fresh = new Set(state.fresh)
         if (fact.action === 'create' && active && fact.guarded === false && fact.relation.length)
           fresh.add(key)
@@ -524,11 +557,11 @@ export function replayOperations(
         else restricted.delete(key)
         state = { ...state, fresh, restricted, validation }
       } else if (fact.kind === 'constraint') {
-        const prefix = relationKey(fact.relation) + ':'
+        const prefix = tableKey(fact.relation, state) + ':'
         const validation = new Map(state.validation)
         if (fact.name === undefined || fact.action === 'rename') {
           for (const key of validation.keys()) if (key.startsWith(prefix)) validation.delete(key)
-        } else if (fact.action === 'drop') validation.delete(prefix + fact.name)
+        } else if (fact.action === 'drop' || fact.guarded) validation.delete(prefix + fact.name)
         else validation.set(prefix + fact.name, fact.action === 'validate' ? true : fact.validated)
         state = { ...state, validation }
       } else if (

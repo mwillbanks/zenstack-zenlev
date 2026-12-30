@@ -3,7 +3,7 @@ title: 'Exact migration operation policies'
 description: 'Restrict individual destructive or compatibility changes without banning unrelated operations on the same objects.'
 ---
 
-This rule defaults to `off`, including in `migration-safety`. Use `objects/restricted` for a common action list across object kinds. Use this rule for exact operation pairs. Each explicit target counts separately, even with `IF EXISTS`. A cascade does not imply an explicit drop of every dependent.
+This rule defaults to `off`, including in `migration-safety`. Use `objects/restricted` for a common action list across object kinds. Use this rule for exact operation pairs. Each explicit target counts separately, even with `IF EXISTS`. A cascade does not imply an explicit drop of every dependent. On PostgreSQL, `dropView` includes materialized views and `dropTable` includes foreign tables.
 
 ## Configuration
 

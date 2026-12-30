@@ -1,6 +1,7 @@
 import { replayOperations } from '../../../src/lint/operations/replay'
 import { test, expect, spyOn } from 'bun:test'
 import * as postgres from 'libpg-query'
+import { postgresOperations } from '../../../src/lint/postgresql/operations'
 import { parseSqlLintInput } from '../../../src/lint/source/sql'
 
 const source = { path: 'migration.sql', line: 1, column: 1 }
@@ -219,3 +220,19 @@ test.each(['TRIGGER', 'RULE', 'POLICY'])(
     })
   },
 )
+
+test.each(['true', 'false'])('preserves explicit %s maintenance flags', async (flag) => {
+  const input = await sql(`VACUUM (FULL ${flag}) t; REINDEX (CONCURRENTLY ${flag}) INDEX i`)
+  expect(input.operations?.map((op) => op.fact)).toMatchObject([
+    { action: flag === 'true' ? 'vacuumFull' : 'vacuum' },
+    { concurrent: flag === 'true' },
+  ])
+})
+
+test.each([true, false])('accepts a structured Boolean maintenance flag of %s', (boolval) => {
+  const options = [{ DefElem: { defname: 'full', arg: { Boolean: { boolval } } } }]
+  const stmt = { VacuumStmt: { is_vacuumcmd: true, options } }
+  expect(postgresOperations(stmt, 'VACUUM', [], source, 0, 0)[0]?.fact).toMatchObject({
+    action: boolval ? 'vacuumFull' : 'vacuum',
+  })
+})

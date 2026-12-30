@@ -1,5 +1,5 @@
 import type { OperationFact, PolicyVariant, Relation } from '../operations/types'
-import { groups, identifier, keyword, topLevel, words, type Token } from '../source/tokens'
+import { groups, identifier, keyword, topLevel, typeName, type Token } from '../source/tokens'
 
 type Statement = NonNullable<
   NonNullable<Awaited<ReturnType<typeof import('libpg-query').parse>>['stmts']>[number]['stmt']
@@ -26,6 +26,8 @@ export const tablePolicies: Readonly<Record<string, PolicyVariant>> = {
 const drops: Readonly<Record<string, PolicyVariant>> = {
   OBJECT_FUNCTION: 'dropFunction',
   OBJECT_VIEW: 'dropView',
+  OBJECT_MATVIEW: 'dropView',
+  OBJECT_FOREIGN_TABLE: 'dropTable',
   OBJECT_TRIGGER: 'dropTrigger',
   OBJECT_TYPE: 'dropType',
   OBJECT_SEQUENCE: 'dropSequence',
@@ -91,7 +93,7 @@ export function objectOperations(stmt: Statement, tokens: readonly Token[], emit
     }
     const signature =
       objectKind === 'function' && variant !== 'replaceFunction' && keyword(tokens[item.end], '(')
-        ? groups(tokens, item.end).map(words).join(',')
+        ? groups(tokens, item.end).map(typeName).join(',')
         : undefined
     const parent =
       variant === 'dropTrigger' || (rename?.relation && keyword(tokens[item.end], 'ON'))

@@ -14,6 +14,30 @@ function catalog(...kinds: string[]) {
   return kinds.map((kind) => ({ origin: 'catalog' as const, kind, name: 't', enabled: true }))
 }
 
+test('uses only the resolved default schema for unqualified maintenance', async () => {
+  const options = {
+    defaultSchema: 'a',
+    transactional: true,
+    targetVersion: '16',
+    context: [
+      { kind: 'table', name: 't', schema: 'a', origin: 'catalog' as const, partitioned: true },
+      { ...catalog('default-partition')[0]!, schema: 'a' },
+    ],
+  }
+  expect(await inspect('CLUSTER t', 'transaction-scope', options)).toHaveLength(1)
+  expect(await inspect('CLUSTER b.t', 'transaction-scope', options)).toHaveLength(0)
+  expect(
+    await inspect('SET search_path TO b; CLUSTER t', 'transaction-scope', options),
+  ).toHaveLength(0)
+  const detach = 'ALTER TABLE t DETACH PARTITION c'
+  expect((await inspect(detach, 'partition-concurrency', options))[0]?.message).not.toContain(
+    'CONCURRENTLY',
+  )
+  expect(
+    (await inspect(detach, 'partition-concurrency', { ...options, defaultSchema: 'b' }))[0]
+      ?.message,
+  ).toContain('CONCURRENTLY')
+})
 test('balances explicit transactions at the opener without counting nested BEGIN twice', async () => {
   const rule = 'transaction-balance'
   expect(await inspect('BEGIN;\nBEGIN;COMMIT', rule)).toMatchObject([

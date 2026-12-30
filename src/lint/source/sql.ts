@@ -100,7 +100,14 @@ export async function parseSqlLintInput(
         dialect === 'mysql' && keyword(tokens[0], 'DROP') && keyword(tokens[1], 'TEMPORARY')
           ? [tokens[0]!, ...tokens.slice(2)]
           : tokens
-      const portable = portableOperations(text, portableTokens, location, ordinal, dialect)
+      const portable = portableOperations(
+        text,
+        portableTokens,
+        location,
+        ordinal,
+        dialect,
+        input.nodes,
+      )
       const created = input.nodes.find(
         (n) => n.action === 'create' && (n.kind === 'table' || n.kind === 'index'),
       )
@@ -129,7 +136,7 @@ export async function parseSqlLintInput(
                   guarded,
                   fields: input.nodes
                     .filter((n) => n.kind === 'column')
-                    .map((n) => ({ name: n.name, type: n.type })),
+                    .map((n) => ({ name: n.name, type: n.type, nullable: n.nullable })),
                 }
               : {
                   kind: 'index',

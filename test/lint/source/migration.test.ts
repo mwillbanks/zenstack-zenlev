@@ -25,6 +25,31 @@ async function migration(
 }
 
 describe('migration source inspection', () => {
+  test('replays awaited SQL and schema builder initializers in declaration order', async () => {
+    const input = await migration(
+      "import {sql} from 'kysely'; export async function up(ctx) { const first = await sql.raw('DROP TABLE obsolete').execute(ctx.db.kysely), second = await ctx.db.schema.alterTable('items').alterColumn('n', c => c.setDataType('bigint USING n::bigint')).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.operations?.map(({ anchor }) => anchor.name)).toEqual(['obsolete', 'items', 'n'])
+    expect(input.operations?.[2]).toMatchObject({
+      anchor: { type: 'bigint' },
+      fact: { kind: 'column', subtype: 'setDataTypeUsing' },
+    })
+  })
+
+  test('retains the enclosing guard for builder constraints', async () => {
+    const input = await migration(
+      "export async function up(ctx) { const result = await ctx.db.schema.createTable('items').ifNotExists().addColumn('id','integer').addUniqueConstraint('items_id',['id']).execute(); }",
+      'postgresql',
+    )
+    expect(input.gaps).toEqual([])
+    expect(input.operations?.find(({ fact }) => fact.kind === 'constraint')?.fact).toMatchObject({
+      guarded: true,
+      name: 'items_id',
+    })
+  })
+
   test('marks builder identifiers quoted only when unquoted spelling would change them', async () => {
     const input = await migration(
       "export async function up(ctx) { await ctx.db.schema.createTable('audit_log').addColumn('event_id','text').addColumn('EventKind','text').addColumn('select me','text').execute(); }",

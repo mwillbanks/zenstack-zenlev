@@ -42,6 +42,7 @@ function enabled(options: Options, name: string) {
     if (!('DefElem' in option) || option.DefElem.defname !== name) continue
     const arg = option.DefElem.arg
     if (!arg) return true
+    if ('Boolean' in arg) return !!arg.Boolean.boolval
     if ('Integer' in arg) return arg.Integer.ival === 1
     return 'String' in arg && /^(?:true|on|yes|1)$/i.test(arg.String.sval ?? '')
   }

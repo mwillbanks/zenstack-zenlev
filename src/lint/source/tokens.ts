@@ -164,6 +164,11 @@ export function typeName(tokens: readonly Token[]): string {
 
 /** Track only recognized relation clauses in parser-accepted portable SQL. */
 function portableReference(tokens: readonly Token[]) {
+  const command = keyword(tokens[0], 'WITH')
+    ? topLevel(tokens).find((token) =>
+        ['SELECT', 'INSERT', 'UPDATE', 'DELETE'].some((word) => keyword(token, word)),
+      )
+    : tokens[0]
   const scopes = [{ from: false, aliases: new Set<string>(), query: true }]
   for (const [i, t] of tokens.entries()) {
     const scope = scopes.at(-1)!
@@ -183,7 +188,15 @@ function portableReference(tokens: readonly Token[]) {
     if (t.quoted) continue
     const word = t.value.toUpperCase()
     if (word === 'WITH' || word === 'RECURSIVE' || (word === ',' && !scope.from)) {
-      if (next && keyword(tokens[i + 2], 'AS') && keyword(tokens[i + 3], '('))
+      let asIndex = i + 2
+      if (keyword(tokens[asIndex], '(')) {
+        while (asIndex < tokens.length && !keyword(tokens[asIndex], ')')) asIndex++
+        asIndex++
+      }
+      let body = asIndex + 1
+      if (keyword(tokens[body], 'NOT')) body++
+      if (keyword(tokens[body], 'MATERIALIZED')) body++
+      if (next && keyword(tokens[asIndex], 'AS') && keyword(tokens[body], '('))
         scope.aliases.add(next.value.toLowerCase())
     }
     if (['WHERE', 'GROUP', 'ORDER', 'LIMIT', 'SET', 'RETURNING', 'UNION'].includes(word))
@@ -194,8 +207,8 @@ function portableReference(tokens: readonly Token[]) {
     if (
       !reference &&
       word !== 'REFERENCES' &&
-      !(word === 'UPDATE' && i === 0) &&
-      !(word === 'INTO' && keyword(tokens[0], 'INSERT')) &&
+      !(word === 'UPDATE' && t === command) &&
+      !(word === 'INTO' && keyword(command, 'INSERT') && scopes.length === 1) &&
       !(
         word === 'ON' &&
         keyword(tokens[0], 'CREATE') &&

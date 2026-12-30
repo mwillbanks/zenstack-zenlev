@@ -13,13 +13,18 @@ import {
   type Token,
 } from './tokens'
 
-function constraintActions(tokens: readonly Token[]): readonly Token[][] | undefined {
+function alterClauses(tokens: readonly Token[]) {
   const separators = new Set(topLevel(tokens).filter((token) => keyword(token, ',')))
   const clauses: Token[][] = [[]]
   for (const token of tokens) {
     if (separators.has(token)) clauses.push([])
     else clauses.at(-1)!.push(token)
   }
+  return clauses
+}
+
+function constraintActions(tokens: readonly Token[]): readonly Token[][] | undefined {
+  const clauses = alterClauses(tokens)
   return clauses.every((clause) => {
     if (!keyword(clause[1], 'CONSTRAINT') && !keyword(clause[0], 'ADD')) return false
     if (keyword(clause[0], 'ADD')) {
@@ -284,18 +289,20 @@ export function extractStatement(
           ...(force ? { forced: !noForce } : { enabled: !disabling }),
         })
       } else {
-        const add = position(tokens, 'ADD')
-        if (add >= 0) {
-          let start = add + 1
-          if (keyword(tokens[start], 'COLUMN')) start++
+        const additions = alterClauses(tokens.slice(item.end)).filter((clause) =>
+          keyword(clause[0], 'ADD'),
+        )
+        for (const clause of additions) {
+          let start = keyword(clause[1], 'COLUMN') ? 2 : 1
           if (
-            keyword(tokens[start], 'IF') &&
-            keyword(tokens[start + 1], 'NOT') &&
-            keyword(tokens[start + 2], 'EXISTS')
+            keyword(clause[start], 'IF') &&
+            keyword(clause[start + 1], 'NOT') &&
+            keyword(clause[start + 2], 'EXISTS')
           )
             start += 3
-          extractDefinition(tokens.slice(start))
-        } else
+          extractDefinition(clause.slice(start))
+        }
+        if (!additions.length)
           gaps.push({
             message: 'ALTER TABLE state changes require catalog or manual review.',
             source: node.source,
