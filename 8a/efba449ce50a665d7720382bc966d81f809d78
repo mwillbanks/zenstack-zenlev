@@ -1,0 +1,301 @@
+website/content/docs/reference/rules/unique-build.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-37
+src/lint/postgresql/catalog.ts
+  s_81b84a639c3dad::t_d618b0b1c95eee 3
+  s_81b84a639c3dad::t_1bfbd0a7c1d8c7 4,20,60,119,121,149,166,173-176,194
+website/content/docs/reference/rules/invalid-reference.mdx
+  s_81b84a639c3dad::t_ff4f1417e53af3 1-33
+website/content/docs/reference/rules/partition-concurrency.mdx
+  s_81b84a639c3dad::t_f4b04cb4707389 1-33
+website/content/docs/reference/rules/type-preference.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+test/lint/rules/validation.test.ts
+  s_81b84a639c3dad::t_8f3aabbe37c918 228-244
+  s_81b84a639c3dad::t_8f9f47b1d297b2 1,36-109
+  s_81b84a639c3dad::t_a186899393c4a3 2-35,115,120,123-227,245-262
+  s_81b84a639c3dad::t_89540d61b676ee 110-114
+  s_81b84a639c3dad::t_34a6769d1c1180 116-119
+  s_81b84a639c3dad::t_cc1fc5a82f84f1 121-122
+src/lint/runner.ts
+  s_81b84a639c3dad::t_2745b1e8f6b3d0 18
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 343-346,356,369-371,373,383-386,389,392-395,404,407-411,429,487-498
+  s_81b84a639c3dad::t_cb20be0bf7232a 19,387-388,390-391
+test/lint/rules/index-safety.test.ts
+  s_81b84a639c3dad::t_4c24f42bf7a9a7 148-150
+  s_81b84a639c3dad::t_11ed7b02b2b9e2 26-34
+  s_81b84a639c3dad::t_0882add563b7ca 130,142,144
+  s_81b84a639c3dad::t_90be878de941f8 182-186,189-193
+website/content/docs/reference/rules/option-change.mdx
+  s_81b84a639c3dad::t_57b4abf93935b2 1-7,11-35
+  s_81b84a639c3dad::t_569034e833cd60 8-10
+website/content/docs/reference/rules/invalid-syntax.mdx
+  s_81b84a639c3dad::t_ff4f1417e53af3 1-33
+website/content/docs/reference/rules/maintenance-lock.mdx
+  s_81b84a639c3dad::t_ca88a70018d7ba 1-33
+src/lint/rules/operation-policy.ts
+  s_81b84a639c3dad::t_17c60681cb0dcb 1-4,32-33,66
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 5-31,38-58,60,62-65
+  s_81b84a639c3dad::t_cb20be0bf7232a 34-37,59
+  s_81b84a639c3dad::t_f5371c23a08d4f 61
+website/content/docs/reference/rules/transaction-balance.mdx
+  s_81b84a639c3dad::t_f4b04cb4707389 1-36
+website/content/docs/reference/rules/column-rewrite.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-36
+website/content/docs/reference/rules/operation-policy.mdx
+  s_81b84a639c3dad::t_88bb42acc85ebb 1-42
+src/lint/rules/objects.ts
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 16,19-24,26-29,31-32,36-41
+  s_81b84a639c3dad::t_9a7ee363da28ee 13-15,34-35,42
+src/schema/diff/evidence.ts
+  s_81b84a639c3dad::t_d618b0b1c95eee 50-60
+website/content/docs/reference/rules/identity-generation.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+src/lint/postgresql/operation-policy.ts
+  s_81b84a639c3dad::t_ff87cea3e5125c 25
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 2,7-24,26-34,37-56,67-75,78-92,94-217
+  s_81b84a639c3dad::t_cb20be0bf7232a 57-66,76-77,93
+  s_81b84a639c3dad::t_40736fa0091f73 1,3-6,35-36,218
+website/content/docs/reference/rules/constraint-scan.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-37
+website/content/docs/reference/rules/meta.json
+  s_81b84a639c3dad::t_5b106d1385b70b 27-29
+  s_81b84a639c3dad::t_0882add563b7ca 38-39
+  s_81b84a639c3dad::t_4a0e6ca642ae92 46-48
+  s_81b84a639c3dad::t_370e3f070146b5 37
+  s_81b84a639c3dad::t_b9478d53953f93 40-45
+  s_81b84a639c3dad::t_ac643c1cdb8a9c 30-36
+website/content/docs/reference/rules/authored-qualification.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+scripts/pack-check.ts
+  s_81b84a639c3dad::t_6419b6902a6051 164-166,168-169,171,173-176,196-198
+  s_81b84a639c3dad::t_e62f38ac6325f4 153-156,159,163,170,172,178,180-181,194-195,199
+src/lint/rules/index-safety.ts
+  s_81b84a639c3dad::t_30351369eb9861 53,57-63,103
+  s_81b84a639c3dad::t_723d2aa7b8f176 68-70
+  s_81b84a639c3dad::t_2e9bd0e6c338ad 52,56
+  s_81b84a639c3dad::t_c66a49507bf952 64
+  s_81b84a639c3dad::t_11ed7b02b2b9e2 49-50,77,96-97,104-110,113-116,118-123,125-126
+  s_81b84a639c3dad::t_066f74f817a1a8 54-55
+  s_81b84a639c3dad::t_931f2d593a8267 65,78-86,111-112
+  s_81b84a639c3dad::t_e83280d759d65d 27
+  s_81b84a639c3dad::t_5812cf01749f7c 4-26,28-35,42,98-102,117
+src/lint/postgresql/correctness.ts
+  s_81b84a639c3dad::t_4bc9c3b83d56e4 9-15,50-52,58-62,64,66-69,71-74,76-77,80,83-84,88,90,94-95,97-109,114-116,118-129
+  s_81b84a639c3dad::t_536f8047bba2d2 47-48,75,79,85,91
+  s_81b84a639c3dad::t_4fbaf209f373b7 1-8,16-24,27-46,49,53-57,63,65,70,78,81-82,86-87,89,92-93,96,117,130-131
+  s_81b84a639c3dad::t_42e55199dc4f4e 25-26,110-113
+  s_81b84a639c3dad::t_63f0cbf8574383 132-138
+test/lint/rules/operation-policy.test.ts
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 13-120,123-138,140-147
+  s_81b84a639c3dad::t_88bb42acc85ebb 1-2,9-12,121-122,139,148
+  s_81b84a639c3dad::t_771fb25dc35bb2 3-8,150-325
+  s_81b84a639c3dad::t_fab2a2bcf2e3c7 149,326
+src/conventions/catalog.ts
+  s_81b84a639c3dad::t_0882add563b7ca 78-79
+  s_81b84a639c3dad::t_2745b1e8f6b3d0 77
+  s_81b84a639c3dad::t_5b106d1385b70b 67-69
+  s_81b84a639c3dad::t_b9478d53953f93 80-85
+  s_81b84a639c3dad::t_4a0e6ca642ae92 86-88
+  s_81b84a639c3dad::t_908d7752857bcc 70-76
+src/lint/rules/definitions.ts
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 373-374,529-542
+  s_81b84a639c3dad::t_0e4b44dec85f46 375-378,389-393,424-427,435-436
+  s_81b84a639c3dad::t_4bc9c3b83d56e4 439,442,455,457,460,469,471,474,479,481,484,491,493,496,502,504,507,516,518,521,526-527,564-614,619-634
+  s_81b84a639c3dad::t_370e3f070146b5 528,543
+  s_81b84a639c3dad::t_5b106d1385b70b 365,397,410-420,428-434,437-438
+  s_81b84a639c3dad::t_066f74f817a1a8 369-370
+  s_81b84a639c3dad::t_0882add563b7ca 2
+  s_81b84a639c3dad::t_723d2aa7b8f176 544-563
+  s_81b84a639c3dad::t_4a0e6ca642ae92 615-618
+  s_81b84a639c3dad::t_b9478d53953f93 367-368
+  s_81b84a639c3dad::t_9f2ef366e6b39a 421-423,440-441,443-454,456,458-459,461-468,470,472-473,475-478,480,482-483,485-490,492,494-495,497-501,503,505-506,508-515,517,519-520,522-525
+website/content/docs/reference/rules/required-addition.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-36
+src/lint/rules.ts
+  s_81b84a639c3dad::t_5b106d1385b70b 9,32
+  s_81b84a639c3dad::t_370e3f070146b5 7,35
+  s_81b84a639c3dad::t_0882add563b7ca 5-6,36-37
+  s_81b84a639c3dad::t_b9478d53953f93 2,38
+  s_81b84a639c3dad::t_4a0e6ca642ae92 1,39
+  s_81b84a639c3dad::t_45337800c9849c 3-4,33-34
+website/content/docs/reference/rules/enum-position.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+test/lint/source/sql.test.ts
+  s_81b84a639c3dad::t_ee6e80db9be98f 16
+  s_81b84a639c3dad::t_15dfd3266d690c 6-15,17-19
+src/lint/postgresql/access.ts
+  s_81b84a639c3dad::t_89ab9e621d8ca5 1,3-31,33-60,63-75,84-94,96-212,214
+  s_81b84a639c3dad::t_569034e833cd60 2,32,61-62,76-83,95,213
+website/content/docs/reference/rules/access-change.mdx
+  s_81b84a639c3dad::t_569034e833cd60 8-11
+  s_81b84a639c3dad::t_57b4abf93935b2 1-7,12-36
+src/lint/source/portable-operations.ts
+  s_81b84a639c3dad::t_aad380aa03b156 4,13-14,66,101
+  s_81b84a639c3dad::t_abd78e2fb935e8 1-3,5-12,15-65,67-100
+src/lint/rules/conventions.ts
+  s_81b84a639c3dad::t_ece63da4b32f01 34-40,51-57,117-118,120,122
+  s_81b84a639c3dad::t_e834517514a505 65,115
+  s_81b84a639c3dad::t_731191bd6c702a 121
+  s_81b84a639c3dad::t_533329c4b4cb42 3
+  s_81b84a639c3dad::t_b5c51880f57a56 1-2,4-6,10-11,24-26,125
+  s_81b84a639c3dad::t_30351369eb9861 7-9,12-23,27-33,41-50,58-64,66-114,116,119,123-124
+src/lint/source/tokens.ts
+  s_81b84a639c3dad::t_731191bd6c702a 221-224,238
+  s_81b84a639c3dad::t_ece63da4b32f01 166-214,232-234,243-250
+  s_81b84a639c3dad::t_30351369eb9861 228-231,235,237,239-242,251
+  s_81b84a639c3dad::t_d57ac8c4daa9a3 227,252-253
+  s_81b84a639c3dad::t_533329c4b4cb42 217-220,225-226,236
+  s_81b84a639c3dad::t_d8e7aced087883 165,215-216
+src/lint/rules/naming.ts
+  s_81b84a639c3dad::t_533329c4b4cb42 21
+  s_81b84a639c3dad::t_30351369eb9861 133
+test/lint/rules/table-changes.test.ts
+  s_81b84a639c3dad::t_a186899393c4a3 1-148
+website/content/docs/reference/rules/repeated-assignment.mdx
+  s_81b84a639c3dad::t_ff4f1417e53af3 1-33
+src/lint/postgresql/operations.ts
+  s_81b84a639c3dad::t_29485a1887e005 4,174,176-181,207-220,274-285,305,322,332-336
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 140-148,362-376,378-380,382-389,394-408,438-444
+  s_81b84a639c3dad::t_e8b7f703e32575 39-50,171-173,221,226-231,245-246,340,360-361
+  s_81b84a639c3dad::t_1eff23d56298ee 7,71,84-85,87
+  s_81b84a639c3dad::t_ff87cea3e5125c 3,392-393
+  s_81b84a639c3dad::t_4bc9c3b83d56e4 57,65-67,91-92,104,111-114,123-132,202-206
+  s_81b84a639c3dad::t_ece63da4b32f01 51-56,58-64,68-69,72-83,86,88-89,105-110,120-122
+  s_81b84a639c3dad::t_723d2aa7b8f176 149,195,359
+  s_81b84a639c3dad::t_0e4b44dec85f46 175,222-225,232-244,342-343,347-354
+  s_81b84a639c3dad::t_0882add563b7ca 1,196,355-358
+  s_81b84a639c3dad::t_0b1b86a4d17581 2,197-200,452
+  s_81b84a639c3dad::t_4b311fdceed927 70,90,93-94,201
+src/lint/rules/maintenance.ts
+  s_81b84a639c3dad::t_aca1b65f37f0b1 22,24-66,73-74,134
+  s_81b84a639c3dad::t_7b788d512f7587 1-21,23,67-72,75-133
+src/lint/rules/validation.ts
+  s_81b84a639c3dad::t_2871fc22c652c9 1-66,68-80,82-103
+  s_840bdcc35b2ac6::t_38b61ab04ec7ea 67,81
+src/lint/rules/option-change.ts
+  s_81b84a639c3dad::t_57b4abf93935b2 1-13
+src/lint/operations/replay.ts
+  s_81b84a639c3dad::t_c66a49507bf952 370,382-383
+  s_81b84a639c3dad::t_30351369eb9861 275-276,304-305,365-369,371-381,404-405
+  s_81b84a639c3dad::t_19a19bd1a2d610 2-8,18-40,48-59,67-68,71-74,76-92,99-120,129-157,159,163-170,176,184-187,206-224,232-266,268-271,298-301,332-334,359,364,403,477-483,485,488-494,496-498
+  s_81b84a639c3dad::t_2745b1e8f6b3d0 452-453,457,459-460,465,467-468,476
+  s_81b84a639c3dad::t_d995d449d34006 41-47,60-66,69-70,75,93-98,121-128
+  s_81b84a639c3dad::t_066f74f817a1a8 538-542,544
+  s_81b84a639c3dad::t_c12747f89f44c7 543
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 437,441-451,455-456,461-464,469-475
+  s_81b84a639c3dad::t_abd78e2fb935e8 440,454,458,466
+  s_81b84a639c3dad::t_069518485e3105 158,160-162,171-175,177-183,188-205,225-231,484,495
+test/lint/rules/maintenance.test.ts
+  s_81b84a639c3dad::t_85282b127a3f98 1-37,44-91,100-144
+  s_81b84a639c3dad::t_d32bf6cfca2c51 145-175,179-193
+  s_81b84a639c3dad::t_aca1b65f37f0b1 38-43,92-99
+  s_81b84a639c3dad::t_189861df154f39 176-178
+src/lint/source/sql.ts
+  s_81b84a639c3dad::t_d8e7aced087883 103
+  s_81b84a639c3dad::t_e834517514a505 169
+  s_81b84a639c3dad::t_d57ac8c4daa9a3 7,118,143
+  s_81b84a639c3dad::t_ee6e80db9be98f 84-87,96,104-106,108-117,119-142,144,171-172,174
+  s_81b84a639c3dad::t_abd78e2fb935e8 5,98,107,145-158
+  s_81b84a639c3dad::t_ece63da4b32f01 99-102,159-166,168,173
+  s_81b84a639c3dad::t_1eff23d56298ee 78,82-83,170
+  s_81b84a639c3dad::t_15dfd3266d690c 76-77,79-81,88-91
+test/lint/source/planned-operations.test.ts
+  s_81b84a639c3dad::t_8f3aabbe37c918 1-2,33-145
+  s_81b84a639c3dad::t_899a43c8185137 146
+src/lint/operations/types.ts
+  s_81b84a639c3dad::t_370e3f070146b5 76,116-126,187
+  s_81b84a639c3dad::t_ece63da4b32f01 4,24
+  s_81b84a639c3dad::t_cdfab5567d9bd5 11,14-23,26-34,115,127-135,147-148,162,164,168-169,177,188-192
+  s_81b84a639c3dad::t_0b1b86a4d17581 95-96
+  s_81b84a639c3dad::t_e834517514a505 201
+  s_81b84a639c3dad::t_4bc9c3b83d56e4 202-203
+  s_81b84a639c3dad::t_85ed2e8a0a5ddc 12-13,25,35-75
+  s_81b84a639c3dad::t_723d2aa7b8f176 77-93,97-114
+  s_81b84a639c3dad::t_5b106d1385b70b 136-138
+website/src/lib/rule-directory.ts
+  s_81b84a639c3dad::t_b9478d53953f93 9
+website/content/docs/reference/rules/identifier-limit.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+website/content/docs/reference/rules/domain-validation.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-36
+website/content/docs/reference/rules/index-concurrency.mdx
+  s_81b84a639c3dad::t_95f84f7346afac 31-33
+src/lint/rules/access-change.ts
+  s_81b84a639c3dad::t_57b4abf93935b2 1-13
+website/content/docs/reference/rules/retry-safety.mdx
+  s_81b84a639c3dad::t_4cdb08cff8e14d 1-32
+website/content/docs/reference/rules/transaction-scope.mdx
+  s_81b84a639c3dad::t_c66a49507bf952 13-24
+  s_81b84a639c3dad::t_370e3f070146b5 42-43
+  s_81b84a639c3dad::t_0882add563b7ca 40-41
+  s_81b84a639c3dad::t_95f84f7346afac 2,11
+  s_81b84a639c3dad::t_dd38025f368e76 12
+website/content/docs/reference/rules/foreign-key-removal.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-37
+website/content/docs/reference/rules/write-tightening.mdx
+  s_81b84a639c3dad::t_c1dfa907f2996b 1-36
+test/lint/rules/registry.test.ts
+  s_81b84a639c3dad::t_4a0e6ca642ae92 144
+src/lint/rules/table-changes.ts
+  s_81b84a639c3dad::t_2871fc22c652c9 1-167
+test/lint/rules/access-change.test.ts
+  s_81b84a639c3dad::t_1bccc2f52ac8d9 1-45,47-130,147-174,214-229
+  s_81b84a639c3dad::t_84c758e6e8f413 131-146,176-213
+  s_81b84a639c3dad::t_6d88a10e0e3393 46,175
+src/lint/source/kysely/table.ts
+  s_81b84a639c3dad::t_d618b0b1c95eee 106-113,144-160
+src/lint/rules/correctness.ts
+  s_81b84a639c3dad::t_affab0349aae80 1-5,41
+  s_81b84a639c3dad::t_4bc9c3b83d56e4 6-40
+test/lint/rules/correctness.test.ts
+  s_81b84a639c3dad::t_42e55199dc4f4e 6-9,11-18,21-47,50-52,54-75,78-101,104-129
+  s_81b84a639c3dad::t_536f8047bba2d2 53
+  s_81b84a639c3dad::t_87d0e16e60cb07 1-5,10,19-20,48-49,76-77,102-103,130
+src/lint/postgresql/table-changes.ts
+  s_81b84a639c3dad::t_d00a849a56b762 1-90,92-174,178-255
+  s_840bdcc35b2ac6::t_bd09630c731263 91,175-177
+test/lint/rules/authored-conventions.test.ts
+  s_81b84a639c3dad::t_d8e7aced087883 145
+  s_81b84a639c3dad::t_de054f1eb16470 131-132
+  s_81b84a639c3dad::t_30351369eb9861 1-88,93,103,146-152,155,170-237
+  s_81b84a639c3dad::t_c50a2530c71ff4 104,156,168-169,238
+  s_81b84a639c3dad::t_ece63da4b32f01 94-100,106-130,133-144,158-167
+  s_81b84a639c3dad::t_2d055a80a3a9c5 101-102
+  s_81b84a639c3dad::t_c7932fd2f8e5fe 89-92,105,153-154,157
+src/lint/operations/rules.ts
+  s_6b0a1a4821b959::t_cc60a7c0df1074 1,5
+test/lint/operations/selection.test.ts
+  s_6b0a1a4821b959::t_dd000804f0e49d 59-88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8aefba449ce50a665d7720382bc966d81f809d78",
+  "prompts": {},
+  "sessions": {
+    "s_6b0a1a4821b959": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7f2-d7b1-75a0-bb29-262d367b23be",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_840bdcc35b2ac6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7e1-9b10-75b2-8467-b0b7f898a60f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
