@@ -9,6 +9,7 @@ import {
   inheritedSetting,
   initialOption,
   inputOption,
+  isMigrationSafetyRule,
   matchesRule,
   move,
   replaceOptionItem,
@@ -100,6 +101,18 @@ test('round trips edited rule controls and manual review without dropping hidden
   const changed = editPolicy(imported, { rules: { ...imported.policy.rules, [rls]: warning } })
   expect(importPolicy(editorOutput(changed)!.json).policy.rules[rls]).toEqual(warning)
   expect(rules[rls]).toEqual(['off', { noBroad: true }])
+})
+
+test('migration safety category and search include every preset rule even when disabled', () => {
+  const ids = Object.keys(conventionCatalog.rules)
+  const expected = Object.keys(conventionCatalog.presets['migration-safety']?.rules ?? {}).sort()
+  expect(expected).toHaveLength(26)
+  expect(ids.filter(isMigrationSafetyRule).sort()).toEqual(expected)
+  const { policy } = createEditor()
+  for (const query of ['migration safety', 'migration-safety'])
+    expect(ids.filter((id) => matchesRule(policy, id, { query, filter: 'all' })).sort()).toEqual(
+      expected,
+    )
 })
 
 test('round trips nested migration variants and restores inherited severity', () => {

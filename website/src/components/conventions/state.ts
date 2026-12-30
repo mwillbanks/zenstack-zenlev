@@ -181,6 +181,10 @@ export type RuleFilter =
   | 'applicable'
   | 'not-applicable'
 
+export function isMigrationSafetyRule(id: string): boolean {
+  return Object.hasOwn(conventionCatalog.presets['migration-safety']?.rules ?? {}, id)
+}
+
 export function matchesRule(
   policy: ManifestPolicy,
   id: string,
@@ -190,6 +194,7 @@ export function matchesRule(
   if (!rule || criteria.filter === 'manual') return false
   const searchable = [
     id,
+    isMigrationSafetyRule(id) ? 'migration-safety migration safety' : '',
     rule.description,
     ...rule.targets,
     ...rule.evidence,
