@@ -3,6 +3,17 @@ import { parseSqlLintInput } from '../../../src/lint/source'
 import { node, source } from './fixtures'
 
 describe('SQL source evidence regressions', () => {
+  test('preserves PostgreSQL ALTER TABLE additions after an inheritance marker', async () => {
+    const input = await parseSqlLintInput(
+      'ALTER TABLE public.items * ADD COLUMN x integer NOT NULL, ADD COLUMN y text;',
+      'postgresql',
+      source,
+    )
+    expect(input.gaps).toEqual([])
+    expect(node(input, 'column', 'x')).toMatchObject({ type: 'integer', nullable: false })
+    expect(node(input, 'column', 'y')).toMatchObject({ type: 'text', nullable: true })
+  })
+
   test('qualifies CTE write targets without treating column-list aliases as tables', async () => {
     for (const [command, unqualified] of [
       ['SELECT * FROM q', false],

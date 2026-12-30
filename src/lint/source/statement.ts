@@ -130,9 +130,11 @@ export function extractStatement(
     kind = 'materialized-view'
   if (kind === 'event' && keyword(tokens[typeIndex + 1], 'TRIGGER')) kind = 'event-trigger'
   const replaced = keyword(tokens[1], 'OR') && keyword(tokens[2], 'REPLACE')
+  const clauseStart =
+    dialect === 'postgresql' && keyword(tokens[item.end], '*') ? item.end + 1 : item.end
   const constraints =
     dialect === 'postgresql' && kind === 'table' && action === 'alter'
-      ? constraintActions(tokens.slice(item.end))
+      ? constraintActions(tokens.slice(clauseStart))
       : undefined
   const node = make(
     kind,
@@ -289,7 +291,7 @@ export function extractStatement(
           ...(force ? { forced: !noForce } : { enabled: !disabling }),
         })
       } else {
-        const additions = alterClauses(tokens.slice(item.end)).filter((clause) =>
+        const additions = alterClauses(tokens.slice(clauseStart)).filter((clause) =>
           keyword(clause[0], 'ADD'),
         )
         for (const clause of additions) {

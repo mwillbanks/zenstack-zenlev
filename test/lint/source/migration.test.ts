@@ -25,6 +25,23 @@ async function migration(
 }
 
 describe('migration source inspection', () => {
+  test('keeps literal declarators transparent without clearing opaque boundaries', async () => {
+    const path = join(directory, 'migration.ts')
+    await Bun.write(
+      path,
+      `import { sql } from 'kysely'
+      export async function up(ctx) {
+        const first = 1, a = await sql.raw('DROP TABLE a').execute(ctx.db.kysely)
+        let pending
+        const second = 'ok', b = await sql.raw('DROP TABLE b').execute(ctx.db.kysely)
+        const effect = opaque(), third = true, c = await sql.raw('DROP TABLE c').execute(ctx.db.kysely)
+      }`,
+    )
+    const input = await readMigrationLintInputs(path, 'postgresql', ['up'], undefined, true)
+    expect(input.operations?.map((op) => op.continuity)).toEqual(['new', 'same', 'unknown'])
+    expect(input.gaps).toHaveLength(1)
+  })
+
   test('replays awaited SQL and schema builder initializers in declaration order', async () => {
     const input = await migration(
       "import {sql} from 'kysely'; export async function up(ctx) { const first = await sql.raw('DROP TABLE obsolete').execute(ctx.db.kysely), second = await ctx.db.schema.alterTable('items').alterColumn('n', c => c.setDataType('bigint USING n::bigint')).execute(); }",

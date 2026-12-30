@@ -215,6 +215,14 @@ export async function readMigrationLintInputs(
       const first = operations.length
       const before = gaps.length
       visit(statement)
+      if (
+        statement.type === 'VariableDeclarator' &&
+        statement.id.type === 'Identifier' &&
+        (!statement.init ||
+          statement.init.type === 'Literal' ||
+          (statement.init.type === 'TemplateLiteral' && !statement.init.expressions.length))
+      )
+        continue
       const expression = statement.type === 'ExpressionStatement' ? statement.expression : statement
       const result =
         expression.type === 'ReturnStatement'

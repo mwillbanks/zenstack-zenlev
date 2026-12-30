@@ -76,16 +76,23 @@ function grants(stmt: Statement, tokens: readonly Token[], emit: Emit) {
       options: grant.grant_option ? ['grant'] : [],
     } as const
     if (defaults) {
-      const schemas =
+      const scope = (key: string) =>
         defaults.options?.flatMap((node) => {
-          if (!('DefElem' in node) || node.DefElem.defname !== 'schemas') return []
+          if (!('DefElem' in node) || node.DefElem.defname !== key) return []
           const arg = node.DefElem.arg
           return arg && 'List' in arg ? names(arg.List.items) : []
         }) ?? []
-      if (!schemas.length) schemas.push('DEFAULT PRIVILEGES')
-      schemas.forEach((name, target) =>
-        emit({ ...access, relation: relation(name) }, name, 0, target),
-      )
+      const roles = scope('roles')
+      const schemas = scope('schemas')
+      let target = 0
+      for (const role of roles.length ? roles : [undefined]) {
+        for (const schema of schemas.length ? schemas : [undefined]) {
+          const name = role
+            ? 'DEFAULT PRIVILEGES FOR ROLE ' + role
+            : (schema ?? 'DEFAULT PRIVILEGES')
+          emit({ ...access, relation: relation(schema) }, name, 0, target++)
+        }
+      }
       return
     }
     const top = topLevel(tokens)

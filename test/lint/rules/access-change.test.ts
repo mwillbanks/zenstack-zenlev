@@ -247,3 +247,16 @@ test('tracks default privileges and SQL role names', async () => {
   ])
   expect((await inspect(sql)).diagnostics).toHaveLength(5)
 })
+
+test('distinguishes each default privilege owner and schema', async () => {
+  const sql =
+    'ALTER DEFAULT PRIVILEGES FOR ROLE alice, bob IN SCHEMA app, audit GRANT SELECT ON TABLES TO PUBLIC'
+  const { diagnostics } = await inspect(sql)
+  expect(diagnostics.map((d) => d.identity)).toEqual([
+    'app.DEFAULT PRIVILEGES FOR ROLE alice',
+    'audit.DEFAULT PRIVILEGES FOR ROLE alice',
+    'app.DEFAULT PRIVILEGES FOR ROLE bob',
+    'audit.DEFAULT PRIVILEGES FOR ROLE bob',
+  ])
+  expect(new Set(diagnostics.map((d) => d.fingerprint)).size).toBe(4)
+})

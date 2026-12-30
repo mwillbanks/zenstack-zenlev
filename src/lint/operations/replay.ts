@@ -350,6 +350,10 @@ export function replayOperations(
   }
   for (const input of inputs) {
     const group = input.operations ?? []
+    const nodes = input.context ?? defaults.catalog
+    const catalog = input.defaultSchema
+      ? nodes?.map((node) => (node.schema ? node : { ...node, schema: input.defaultSchema }))
+      : nodes
     for (const raw of group) {
       const operation = normalize(raw, group)
       const { fact, continuity } = operation
@@ -360,7 +364,7 @@ export function replayOperations(
       const conflict = dialects.size > 1 || versions.size > 1
       const context: ReplayContext = {
         transactional: input.transactional ?? defaults.transactional,
-        catalog: input.context ?? defaults.catalog,
+        catalog,
         dialect:
           dialects.size > 1
             ? undefined

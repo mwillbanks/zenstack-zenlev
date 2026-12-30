@@ -14,6 +14,23 @@ function catalog(...kinds: string[]) {
   return kinds.map((kind) => ({ origin: 'catalog' as const, kind, name: 't', enabled: true }))
 }
 
+test('resolves schema-less catalog nodes for replay and direct evidence', async () => {
+  const options = {
+    defaultSchema: 'a',
+    transactional: true,
+    targetVersion: '16',
+    context: [{ ...catalog('table')[0]!, partitioned: true }, ...catalog('default-partition')],
+  }
+  for (const table of ['t', 'a.t', 'b.t']) {
+    const expected = table !== 'b.t'
+    expect(await inspect('CLUSTER ' + table, 'transaction-scope', options)).toHaveLength(
+      expected ? 1 : 0,
+    )
+    const sql = 'ALTER TABLE ' + table + ' DETACH PARTITION c'
+    const result = await inspect(sql, 'partition-concurrency', options)
+    expect(result[0]!.message.includes('CONCURRENTLY')).toBe(!expected)
+  }
+})
 test('uses only the resolved default schema for unqualified maintenance', async () => {
   const options = {
     defaultSchema: 'a',
