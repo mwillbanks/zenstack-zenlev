@@ -1,0 +1,48 @@
+test/lint/rules/catalog-inventory.test.ts
+  s_81b84a639c3dad::t_1d8f0f4af7596f 69,76,84
+  s_81b84a639c3dad::t_f383259833accd 1-68,70-75,77-80,82-83,85-107
+  s_81b84a639c3dad::t_f9c62df8ac0308 81
+test/integration/lint/public-matrix.test.ts
+  s_81b84a639c3dad::t_05c57c07cd3d91 1-62
+website/scripts/verify-build.ts
+  s_81b84a639c3dad::t_0a5eff86b5937d 330-332
+  s_81b84a639c3dad::t_daf04c0aaf5d6e 6-7,285-299,307-308,317-329,333-335,337-338
+website/content/docs/guides/linting.mdx
+  s_81b84a639c3dad::t_6e4bb4b527a93f 60-93,241
+website/content/docs/quick-start/linting.mdx
+  s_81b84a639c3dad::t_6e4bb4b527a93f 21-22
+website/content/docs/reference/lint-rules.mdx
+  s_81b84a639c3dad::t_6e4bb4b527a93f 34-35
+test/lint/parser-guidance.test.ts
+  s_81b84a639c3dad::t_ab765a767464e9 1-28,30-33
+  s_81b84a639c3dad::t_daf04c0aaf5d6e 29
+website/content/docs/guides/conventions.mdx
+  s_81b84a639c3dad::t_6e4bb4b527a93f 12-15
+test/fixtures/lint-safety.ts
+  s_81b84a639c3dad::t_d2ed7e2641c0ab 1-71
+scripts/pack-check.ts
+  s_81b84a639c3dad::t_911ad834e87b30 7,134-140,143-144,184,195-199,203-209,217-220
+  s_81b84a639c3dad::t_59a2daf1d5b2c9 141-142
+CHANGELOG.md
+  s_81b84a639c3dad::t_98bee8a57de6e5 9-12
+README.md
+  s_81b84a639c3dad::t_afbc5448ace26d 43-44
+website/content/docs/guides/_skills/zenlev-linting/SKILL.md
+  s_81b84a639c3dad::t_69af1f79263881 57-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf47539525377a307a6759bb7f3fa3c69aed0eb2",
+  "prompts": {},
+  "sessions": {
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
